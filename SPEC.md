@@ -409,7 +409,7 @@ So with an honest service:
 - **A device that removes itself** creates the new generation, so it knows that generation's secret. To be rid of a
   device that cannot be trusted to forget, remove it from another device.
 
-**Open: the owner's call. Who may remove whom (O3).**
+**Ruled by the owner, 2026-10-26: (a). Who may remove whom (O3).**
 - **(a) Any member may remove any member, and so may the code.** A lost phone is removed from any remaining device, at
   once.
 - **(b) Only the code removes a device, and a member may remove only itself.** A thief can then evict no one. But
@@ -418,7 +418,7 @@ So with an honest service:
 - **Recommended: (a).** The code already bounds what (a) allows. (b)'s protection disappears wherever escrow is on, and
   it costs every person who loses a phone.
 
-**Open: the owner's call. Replacing a lost code (O2).**
+**Ruled by the owner, 2026-10-26: (a). Replacing a lost code (O2).**
 - **(a) Only the code replaces the code.**
   - A person who lost the code, and has no escrow, keeps using the vault, but has no recovery.
   - Their way back to a recovery code is to start a new vault from one of their devices, and pair the others to it
@@ -450,7 +450,8 @@ So with an honest service:
 
 **An erase by the code** empties the service at once, and every device that verifies it wipes at once.
 
-**Open: the owner's call. How final a member's erase is (O1).** The case that matters: a thief who knows a device's
+**Ruled by the owner, 2026-10-26: (a) for now, with (c) a planned later change. How final a member's erase is (O1).**
+The thief's erase described under (a) is accepted until (c) lands; §3.7 above describes (a). The case that matters: a thief who knows a device's
 passcode erases the vault.
 
 - **(a) Final at once.**
@@ -947,7 +948,7 @@ hpke_ikm   = HKDF-Expand(PRK_r, "aeyo-vault/1 recovery hpke", 32)     → Derive
 **Showing the code again** from escrow needs the owner's authentication in the app. Escrow holds the code's whole
 authority, and the person's platform account security then guards it (§2.2).
 
-**Open: the owner's call. What happens where escrow is unavailable (O4).** The vault is on by default for everyone,
+**Ruled by the owner, 2026-10-26: (b). What happens where escrow is unavailable (O4).** The vault is on by default for everyone,
 so any gate here stops someone's sync.
 
 - **(a) A gate.** The vault does not start until the person confirms the code, by typing a group of it back.
@@ -1317,6 +1318,14 @@ service is ciphertext, plus only the metadata §13.4 lists.**
   helps. Beyond that, the published sealing code and its independent audit cover what a traffic capture cannot.
 
 ## 15. Open decisions
+
+**Ruled by the owner, 2026-10-26:**
+- **O1:** (a), final at once. (c) is a planned later change, and the risk it closes is accepted until then.
+- **O2:** (a).
+- **O3:** (a).
+- **O4:** (b).
+
+**O5 is open.** Until it is ruled, only remedy (a)'s claim may be made (§11.2).
 
 | | Decision | Options | Recommended | Why, in one line |
 |---|---|---|---|---|
