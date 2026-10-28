@@ -20,13 +20,20 @@ where vault requests go through Oblivious HTTP, it offers a setting that sends t
 5. **Run this repo's inspector** over the vault requests. It is a standard-library Python script, published with the
    reference implementation. It parses each request by `SPEC.md` §5, §6, §7 and §13, and checks that:
    - the clear fields are exactly those `SPEC.md` §3 lists;
-   - every encapsulated key, in a slot or a pairing message, is an X25519 public key: its top bit is zero (RFC 7748
-     §5), and it lies on the curve;
-   - each ciphertext's bytes, and only the ciphertext's, are statistically indistinguishable from random;
+   - each request carries exactly the headers `SPEC.md` §13.1 fixes, with the constant `User-Agent`, and no
+     `Accept-Language` or cookie;
+   - every encapsulated key, in a slot or a pairing message, is a valid X25519 public key (`SPEC.md` §4.4);
+   - each ciphertext's bytes are statistically indistinguishable from random;
    - each envelope's length is a size class (`SPEC.md` §5.4).
+
+   **The random fields carry nothing, and the inspector checks only their place and length:** each envelope's `r`,
+   each log entry's commitment, every encapsulated key, and every signature and code proof. They look random by
+   construction. Every other clear field it checks by value: ids against the log, numbers, counts, labels and sizes.
 
 ## What it proves, and what it does not
 
 - **It proves** that what this device sent, while you watched, was ciphertext plus the metadata `SPEC.md` §3 lists.
 - **It does not prove** that the app will send the same tomorrow, or nothing to another host. Repeating the check
-  helps. Beyond that, the published sealing code and its independent audit cover what a traffic capture cannot.
+  helps. Nor can a capture show that a random field carries nothing, since data sealed under a key it cannot see also
+  looks random, or which key a ciphertext is sealed under. The published sealing code and its independent audit cover
+  what a traffic capture cannot.
