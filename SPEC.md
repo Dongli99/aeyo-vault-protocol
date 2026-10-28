@@ -139,7 +139,8 @@ These are requirements, stated as interfaces. Later sections cite them as M1 to 
 - **Settled premises, which this spec does not reopen:**
   - one vault per person, whose members are that person's own devices;
   - pairing by QR code, with no help from Apple or Google;
-  - a recovery code, plus optional escrow in iCloud Keychain or Android's Block Store.
+  - a recovery code, escrowed in iCloud Keychain or Android's Block Store wherever the platform makes that
+    available.
 
 ## 2. Threat model
 
@@ -163,8 +164,8 @@ These are requirements, stated as interfaces. Later sections cite them as M1 to 
 | **The network** (anyone on the path) | Nothing. | That a device talks to the vault service, and when, and how much. Nothing more while TLS holds, and only §13.4's table if TLS fails. | The same as against the vault service. No guarantee of content or authorship rests on TLS. | Hiding the person's network address. |
 | **The relay operator** (the same company) | Nothing, as far as this protocol is concerned. | Nothing from this protocol. No vault id, key, credential or handle ever reaches the relay, and no relay identifier reaches the vault service. | That the two services share no identifier. | Unlinkability by network address and timing. One operator can hold both logs. M11's remedy, and what it lets Aeyo claim, is open (§11, O5). |
 | **A removed device** | Nothing, from its removal on. | What it held before its removal. Nothing written after. | Every member that holds its removal refuses its later batches. It cannot rewrite its own earlier batches, read anything sealed after its removal, or change the membership (§3.4, §3.5). | Taking back what it already held: no protocol can make a device forget. Undoing what it wrote while a member: those writes stand. |
-| **A stolen device, unlocked, before its removal** | Whatever its thief can reach through it. | Everything in the vault, as any member does. | Without the device owner's authentication (biometry or passcode), it can change neither the membership nor the recovery code, and cannot erase. With that authentication, it can remove the person's other devices, but not for good: the recovery code outranks every device (§3.6). | Its ordinary writes until it is removed: they stand. How far a thief who knows the passcode can erase is open (§3.7, O1). A thief who can also open the person's platform account holds whatever the escrow holds (next row). |
-| **Apple or Google as escrow hosts** | Holding the escrowed recovery code end to end encrypted, where the platform states that it does. | Nothing, while their end-to-end encryption holds. That an item exists. | This layer escrows only where the platform states end-to-end encryption: iCloud Keychain, which Apple lists as end to end encrypted under standard data protection, and Block Store only when it reports end-to-end encryption as available (§8.4). | Protection from anyone who controls the person's platform account and a device passcode. Escrow puts the code's authority inside the platform's own account security. |
+| **A stolen device, unlocked, before its removal** | Whatever its thief can reach through it. | Everything in the vault, as any member does. | Without the device owner's authentication (biometry or passcode), it can change neither the membership nor the recovery code, and cannot erase. Where the device has biometry set up, the code cannot be shown or used without biometry (§8.4). With the owner's authentication, it can remove the person's other devices, but not for good while the thief lacks the code: the recovery code outranks every device (§3.6). | Its ordinary writes until it is removed: they stand. So a thief who knows the passcode can destroy the person's data, by deleting it or by erasing the vault, and the code cannot undo either (§3.7). On a device with no biometry, the passcode also shows the code. Where the platform's theft protection is off (Stolen Device Protection on iOS, Identity Check on Android), the passcode alone can take the person's platform account, and with it the escrowed code (next row). |
+| **Apple or Google as escrow hosts** | Holding the escrowed recovery code end to end encrypted, where the platform states that it does. | Nothing, while their end-to-end encryption holds. That an item exists. | This layer escrows only where the platform states end-to-end encryption: iCloud Keychain, which Apple lists as end to end encrypted under standard data protection, and Block Store only when it reports end-to-end encryption as available (§8.4). | Protection from anyone who controls the person's platform account and a device passcode. Escrow puts the code's authority inside the platform's own account security. A device passcode alone can be enough to take the account where the platform's theft protection is off: Apple recovers an escrowed keychain with the Apple Account and a device passcode. |
 | **The independent time sources** (§9) | Checking the attested time, together with the vault service. | That a device asked for the time, and when, and from which network address. | A wrong source alone makes the check fail, so the device keeps its last good time. It never makes the device use a wrong one. | Protection when the vault service and enough of the sources are wrong together. |
 
 **What the person trusts beyond this table.** Two things sit outside any protocol:
@@ -389,8 +390,8 @@ So with an honest service:
   from landing (§3.5).
 - **No device may replace the code's key or remove it, whatever authentication the device presents.** That is what
   makes a device's eviction of the others temporary: the code can always undo it.
-- **Devices do not keep the code.** It is shown once, when the vault is created. Otherwise it is held by the person, on
-  paper, or in escrow where they turn it on (§8.4).
+- **Devices do not keep the code.** It is shown once, when the vault is created. Otherwise it is held in escrow,
+  which is automatic wherever the platform makes it available (§8.4), or by the person, on paper.
 
 **Members, with the device owner's authentication.**
 - A member may add a device, remove any member including itself, and erase.
@@ -406,6 +407,7 @@ So with an honest service:
 - **What this means for a stolen phone:**
   - A phone snatched while unlocked cannot change the membership or erase without its owner's authentication.
   - A thief who knows the passcode can remove the person's other devices, but only until the code removes the thief.
+    That holds while the thief cannot reach the code, which on a device with biometry set up needs biometry (§8.4).
 - **A device that removes itself** creates the new generation, so it knows that generation's secret. To be rid of a
   device that cannot be trusted to forget, remove it from another device.
 
@@ -413,10 +415,10 @@ So with an honest service:
 - **(a) Any member may remove any member, and so may the code.** A lost phone is removed from any remaining device, at
   once.
 - **(b) Only the code removes a device, and a member may remove only itself.** A thief can then evict no one. But
-  removing a lost phone needs the code at the moment it matters most, and with escrow on, a thief who knows the
-  passcode can read the code anyway.
-- **Recommended: (a).** The code already bounds what (a) allows. (b)'s protection disappears wherever escrow is on, and
-  it costs every person who loses a phone.
+  removing a lost phone needs the code at the moment it matters most, and a thief who reaches the escrowed code
+  (§8.4) holds its authority anyway.
+- **Recommended: (a).** The code already bounds what (a) allows. (b)'s protection disappears wherever a thief can reach
+  the escrow, and it costs every person who loses a phone.
 
 **Ruled by the owner, 2026-10-26: (a). Replacing a lost code (O2).**
 - **(a) Only the code replaces the code.**
@@ -442,7 +444,7 @@ So with an honest service:
 **After an erase:**
 - The service keeps the log, ending in the erase entry, as the vault's tombstone.
 - A device that later reaches the vault reads the erase entry and verifies it against the log it holds. It then
-  wipes, as O1 below rules.
+  wipes at once, as O1 below rules.
 - **A device that finds the vault missing, with no verifiable erase entry, does not wipe** (M7). It reports a missing
   vault. The service cannot forge an erase, since it holds neither a credential's secret nor the code.
 - **Deleting ciphertext is a promise the operator keeps, not a cryptographic property.** A dishonest operator can keep
@@ -450,13 +452,12 @@ So with an honest service:
 
 **An erase by the code** empties the service at once, and every device that verifies it wipes at once.
 
-**Ruled by the owner, 2026-10-26: (a) for now, with (c) a planned later change. How final a member's erase is (O1).**
-The thief's erase described under (a) is accepted until (c) lands; §3.7 above describes (a). The case that matters: a thief who knows a device's
-passcode erases the vault.
+**Ruled by the owner, 2026-10-27: (a). How final a member's erase is (O1).** §3.7 above describes (a). The case that
+mattered: a thief who knows a device's passcode erases the vault.
 
 - **(a) Final at once.**
   - The service drops every batch, and every device wipes on seeing the entry.
-  - The thief's erase is final. It is the one act for which §3.6's "not for good" fails.
+  - The thief's erase is final, as the thief's deletions already are.
 - **(b) The service keeps the ciphertext for N days, and every device wipes at once.**
   - The code alone can undo the erase within N days, and the person's devices then rejoin by pairing or recovery.
   - It protects a person who holds the code.
@@ -466,12 +467,14 @@ passcode erases the vault.
   - Until then, the device can start a new vault from its copy.
   - It protects a person who has a second device, with or without the code.
   - It costs this: an erase-everywhere is not instant on the other devices.
-- **Recommended: (c), with N = 7 days.**
-  - The protection sits where the data already is, on the person's other devices, and needs no code.
-  - The erase at Aeyo's servers is immediate, which is the cleaner promise.
-  - (b) protects one case (c) does not: a person with a single device who holds the code. Against that case the
-    thief's motive is narrow, since an erase hurts the person but gains the thief nothing.
-  - (b) and (c) can be combined, at both of their costs.
+- **Recommended: (a).** (c) was recommended first, and withdrawn after the cold design pass. A wait on the erase
+  guards one route to a loss that has others:
+  - The thief's ordinary writes stand (§2.2), so deleting the data needs no erase at all.
+  - Removing the person's other devices reaches the same loss (§6.6), and so does erasing with the escrowed code.
+  - Platforms do no more for their own apps' data. A passcode holder's deletions in Apple's Reminders reach every
+    device at once. What platforms guard is the account, with biometry and a delay, and this spec does the same for
+    the code (§8.4).
+  - (b) would cost a disclosure, and (c) a pending state on every device, to guard that one route.
 
 ### 3.8 What the vault service learns
 
@@ -945,8 +948,24 @@ hpke_ikm   = HKDF-Expand(PRK_r, "aeyo-vault/1 recovery hpke", 32)     → Derive
 | **iOS, iPadOS, macOS** | The code, as a keychain item marked synchronizable (`kSecAttrSynchronizable`). Apple requires a synchronizable item to use an accessibility class without `ThisDeviceOnly`, and to carry no access-control requirement. Apple lists Passwords and Keychain as end-to-end encrypted under standard data protection. | iCloud Keychain is off, or there is no Apple Account. **This spec found no documented way for an app to learn whether the item is syncing.** It is confirmed only when another of the person's devices reads it. |
 | **Android** | The code, in Block Store, with cloud backup asked for only when `isEndToEndEncryptionAvailable()` is true. That needs Android 9 or later and a screen lock. Block Store holds up to 16 entries of 4 KB each, ample for the code. | No screen lock, or Android 8 and earlier. Block Store would then keep it for device-to-device restore only, which is no escrow against losing the phone. |
 
-**Showing the code again** from escrow needs the owner's authentication in the app. Escrow holds the code's whole
-authority, and the person's platform account security then guards it (§2.2).
+**Escrow is automatic.** The app escrows the code wherever the table above says escrow is available, with nothing for
+the person to turn on (ruled by the owner, 2026-10-27).
+
+**Showing or using the escrowed code** on a device needs biometry wherever the device has biometry set up, and the
+device passcode only on a device with none. Using it covers every act the code signs: replacing it, removing a
+device, erasing, and recovering. This is the rule Stolen Device Protection applies to saved passwords on iOS, and the
+reason is the same: the code is a saved secret holding the vault's whole authority.
+- **On iOS,** `LAPolicy.deviceOwnerAuthenticationWithBiometrics`, which offers no passcode fallback. The gate is the
+  app's, because a synchronizable keychain item cannot carry an access-control requirement.
+- **On Android,** `BiometricPrompt` allowing only `BIOMETRIC_STRONG`, where a Class 3 biometric is enrolled. Otherwise
+  the device credential.
+- **What it protects.** Where the platform's theft protection is on, the platform blocks a thief who knows the
+  passcode from taking the account. The gate closes the remaining route, through the app.
+- **What it cannot protect.** Where the platform's theft protection is off, a thief who knows the passcode can take
+  the account, and with it the escrow (§2.2). A device with no biometry gives the passcode holder the code, as the
+  platform gives that person no theft protection either.
+
+Escrow holds the code's whole authority, and the person's platform account security then guards it (§2.2).
 
 **Ruled by the owner, 2026-10-26: (b). What happens where escrow is unavailable (O4).** The vault is on by default for everyone,
 so any gate here stops someone's sync.
@@ -1320,7 +1339,8 @@ service is ciphertext, plus only the metadata §13.4 lists.**
 ## 15. Open decisions
 
 **Ruled by the owner, 2026-10-26:**
-- **O1:** (a), final at once. (c) is a planned later change, and the risk it closes is accepted until then.
+- **O1, re-ruled 2026-10-27:** (a), final at once. (c) is withdrawn (§3.7). Where biometry is set up, the escrowed
+  code needs it (§8.4).
 - **O2:** (a).
 - **O3:** (a).
 - **O4:** (b).
@@ -1329,9 +1349,9 @@ service is ciphertext, plus only the metadata §13.4 lists.**
 
 | | Decision | Options | Recommended | Why, in one line |
 |---|---|---|---|---|
-| **O1** | How final a member's erase is (§3.7) | (a) final at once; (b) the service keeps the ciphertext N days and the code can restore it; (c) the service drops it at once, and the other devices wipe after N days or on their owner's confirmation | **(c), N = 7 days** | It keeps the protection where the data already is, needs no code, and leaves Aeyo's servers erased at once. |
+| **O1** | How final a member's erase is (§3.7) | (a) final at once; (b) the service keeps the ciphertext N days and the code can restore it; (c) the service drops it at once, and the other devices wipe after N days or on their owner's confirmation | **(a)** | A wait guards one route to a loss a passcode holder can reach by others, ordinary deletion first. |
 | **O2** | Replacing a lost recovery code (§3.6) | (a) only the code; (b) a member, delayed and cancellable; (c) a member, at once | **(a)** | Only (a) keeps the code the root against every device. A person without a code can start a new vault. |
-| **O3** | Who may remove whom (§3.6) | (a) any member, and the code; (b) only the code | **(a)** | The code already bounds (a), and (b)'s protection disappears wherever escrow is on. |
+| **O3** | Who may remove whom (§3.6) | (a) any member, and the code; (b) only the code | **(a)** | The code already bounds (a), and (b)'s protection disappears wherever a thief can reach the escrow. |
 | **O4** | What happens where escrow is unavailable (§8.4) | (a) a gate until the code is confirmed; (b) no gate, and a calm ask until it is confirmed or a second device pairs; (c) no gate, and no ask | **(b)** | "On by default" rules out a gate, and the one exposed person should be told. |
 | **O5** | The timing remedy, and the public claim it supports (§11) | (a) the floor; (b) the floor plus Oblivious HTTP through an independent relay; (c) (b) plus cover traffic | **(b)** | Only hiding the network address supports a claim beyond "separate services", and it also closes M9's side channel. |
 
@@ -1339,10 +1359,16 @@ service is ciphertext, plus only the metadata §13.4 lists.**
 
 - Albertini, Duong, Gueron, Kölbl, Luykx, Schmieg. *How to Abuse and Fix Authenticated Encryption Without Key
   Commitment.* USENIX Security 2022, §3.4.
-- Android. `KeyGenParameterSpec.Builder.setUserAuthenticationRequired`; *Network security configuration*; Block Store.
-  Android Developers.
+- Android. `KeyGenParameterSpec.Builder.setUserAuthenticationRequired`; `BiometricPrompt`;
+  `BiometricManager.Authenticators.BIOMETRIC_STRONG`; *Network security configuration*; Block Store. Android
+  Developers.
+- Android. *Measure biometric unlock security* (Class 1, 2 and 3). source.android.com.
+- Google. *Android theft protection*, Identity Check. android.com.
 - Apple. *Protecting keys with the Secure Enclave*; `SecAccessControlCreateFlags.userPresence`;
-  `kSecAttrSynchronizable`; `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. Apple Developer Documentation.
+  `LAPolicy.deviceOwnerAuthenticationWithBiometrics`; `kSecAttrSynchronizable`;
+  `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. Apple Developer Documentation.
+- Apple. *About Stolen Device Protection for iPhone* (support.apple.com/120340).
+- Apple. *Apple Platform Security*, "Secure iCloud Keychain recovery".
 - Apple. *iCloud data security overview* (support.apple.com/102651).
 - Crockford. *Base32.* crockford.com/base32.html.
 - draft-irtf-cfrg-bbs-signatures-13. *The BBS Signature Scheme.* IRTF CFRG Internet-Draft, October 2026.
