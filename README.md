@@ -14,3 +14,4 @@ So every file added here is written to be read by anyone:
 The line between the two halves is a repo boundary, never a filter.
 
 - `SPEC.md`: the protocol, a draft until it is accepted.
+- `CHECK.md`: how anyone can check, with an intercepting proxy, that what their device sends is ciphertext.
