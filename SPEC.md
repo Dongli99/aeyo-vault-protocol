@@ -1341,12 +1341,20 @@ so any gate here stops someone's sync.
     platforms, and `SystemClock.elapsedRealtime` on Android.
   - It takes `t` as the time at the response's arrival, uncertain by the round trip.
   - A response whose round trip exceeds 5 seconds is not used.
-- **The device stores each attestation that passes §9.2** with its monotonic instant, and the platform's identifier
-  for the current boot: the boot session's UUID (`kern.bootsessionuuid`) on Apple platforms, and
-  `Settings.Global.BOOT_COUNT` on Android. It counts elapsed time from there, and never uses one that did not pass.
-- **A monotonic instant from an earlier boot means nothing,** since both clocks restart at boot. A device whose boot
-  identifier has changed since its last pass treats that pass as more than an hour old (§9.2), and counts elapsed time
-  as 0 until it passes again, as the merge layer already does after a reboot.
+- **The device stores each attestation that passes §9.2** with its monotonic instant. It counts elapsed time from
+  there, and never uses one that did not pass.
+- **A monotonic instant from an earlier boot means nothing,** since both clocks restart at boot. So a device detects a
+  restart before it uses a stored pass:
+  - **On Android,** it stores `Settings.Global.BOOT_COUNT` (API level 24) with the pass, and compares it.
+  - **On Apple platforms,** no boot identifier is API. `kern.bootsessionuuid` *"was never considered API"*, and iOS 18
+    removed access to it (Apple Developer Forums, thread 774658). The device instead uses the method Apple's
+    Developer Technical Support recommends (thread 110044): when it stores a pass, it creates a POSIX semaphore with
+    `sem_open(name, O_CREAT | O_EXCL)`, named under the app's App Group and at most 31 bytes long. The system removes
+    POSIX semaphores at restart. So before using a stored pass, the device repeats that call: `EEXIST` means the same
+    boot, and success means a restart. Any other error counts as a restart.
+  - A device that finds a restart discards its stored pass, so that a later check cannot revive it. It then counts as
+    having no pass newer than an hour (§9.2), and counts elapsed time as 0 until it passes again, as the merge layer
+    already does after a reboot.
 
 ### 9.2 The check against Roughtime (M10)
 
@@ -1903,6 +1911,8 @@ still let the service estimate what §13.4's second table lists.
   `LAPolicy.deviceOwnerAuthenticationWithBiometrics`; `kSecAttrSynchronizable`;
   `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. Apple Developer Documentation.
 - Apple. *About Stolen Device Protection for iPhone* (support.apple.com/120340).
+- Apple Developer Forums. Thread 774658, *Time verification in iOS 18+*, and thread 110044, Developer Technical
+  Support on detecting a restart with a POSIX semaphore. developer.apple.com/forums.
 - Apple. *Apple Platform Security*, "Secure iCloud Keychain recovery".
 - Apple. *iCloud data security overview* (support.apple.com/102651).
 - Crockford. *Base32.* crockford.com/base32.html.
