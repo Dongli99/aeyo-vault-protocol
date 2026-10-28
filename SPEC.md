@@ -711,6 +711,10 @@ Each device holds two key pairs and a little state.
 - its device id `d`;
 - its next batch number;
 - the unacknowledged signed batches it may need to reseal (§3.4);
+- **a record of every batch it has opened, accepted or refused,** for the vault's life: `d`, `n`, the batch hash,
+  `prev` and which of the two, about 90 bytes a batch, and the coverage of the snapshot it started from (§10.5). A
+  head's walk (§3.4), a view (§10.3) and the stream's completeness check (§10.2) read this record. The envelope itself
+  need not be kept: a batch not yet pruned can be fetched again by handle, and a pruned one is covered by a snapshot;
 - for its routine stream (§10.2): the highest header generation seen there; the handle and acknowledgement time of
   each acknowledged upload not yet seen back in it; and the arrival sequence of each looked-up envelope above its
   cursor, until the stream passes it;
@@ -1724,8 +1728,8 @@ Here `g` is the generation the batch is sealed under.
     included, so the stretch its stream has served runs from 0 to its cursor. Its stream **passes** a sequence when a
     page returns a batch at or above it, or returns fewer batches than its limit while the page's `highest` is at or
     above it. A batch withheld from the stream then shows in one of three ways:
-    - a lookup returns an envelope of a batch the device has not received, at an arrival sequence inside the served
-      stretch;
+    - a lookup returns an envelope of a batch the device holds no record of (§4.1), at an arrival sequence inside the
+      served stretch;
     - a lookup returns one above the cursor, and the stream later passes that sequence without returning it, or a
       snapshot that covers it, which pruning may have left in its place (§10.5). The device keeps each such sequence
       until its stream passes it;
