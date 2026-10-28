@@ -922,17 +922,23 @@ The clear header is 160 bytes.
 **The sealing generation of the membership part** is the generation in the header: the one a closing entry closes,
 the one an erase is part of, and `1` for genesis. So every device that held the closed generation can open the
 membership part of the entry that closed it, including a device it removes (§6.6). One case differs:
-- **A closing entry by the code that holds no `G_g`,** because a member left the code's slot out of generation `g`
-  (§3.5). Every member checks for the code's slot (§6.7), so this arises only on top of an entry that members have
-  already reported as broken. The code then cannot seal under generation `g`. Its previous secret is 32 zero bytes,
-  and its membership part is sealed under the generation the entry starts.
+- **A closing entry by the code, written by a device that holds no `G_g`.** The device writing the code's entry uses
+  `G_g` wherever it holds it: from the code's slot, or from its own slot as a member. So it lacks `G_g` only when a
+  member left the code's slot out of generation `g` (§3.5) **and** the entry is written on an install that was no
+  member of `g`, such as a new phone recovering with the code. Every member checks for the code's slot (§6.7), so this
+  arises only on top of an entry that members have already reported as broken, and the report offers the repair on a
+  member, where `G_g` is at hand. In this case the code cannot seal under generation `g`. Its previous secret is 32
+  zero bytes, and its membership part is sealed under the generation the entry starts.
 - A member reads the previous secret first, with the secret its own slot gives it, and so knows which key the
   membership part takes. It never tries keys until one opens (§3.2, fact 3).
 - A device with no slot has only generation `g`'s key. On such an entry the membership part does not open for it, so
   it reports a broken entry and never treats it as its removal (§6.6).
 - Generation `g` stays unreadable to every device that did not already hold it. **So does everything before it, to a
   device added later:** walking back passes through each previous secret in turn (§4.2), and this one is zero. Members
-  that already held those generations keep them, and the code keeps every generation whose slot it holds.
+  that already held those generations keep them, and the code keeps every generation whose slot it holds. What such a
+  device loses is the batches, not the vault's state: it starts from a snapshot sealed after the gap (§10.5), once a
+  member has written one. No field names the generation of a previous secret, to keep the walk back for this case:
+  it would be carried by every entry, for one that needs a broken entry and a repair away from every member.
 
 **The membership part's plaintext**, in order, padded with zero bytes to 2048 bytes:
 
