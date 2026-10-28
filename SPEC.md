@@ -1,9 +1,22 @@
 # Aeyo vault protocol
 
-**Draft 0.1.** A design for review, with no implementation yet. Sections 2 and 3 settle the two questions everything
+**Draft 0.2.** A design for review, with no implementation yet. Sections 2 and 3 settle the two questions everything
 else depends on: who is trusted for what, and what the vault service may know. Sections 4 to 14 build on them.
-Decisions that belong to the project's owner are open and collected in §15. A reference implementation and its test
-vectors come next, against this design as it is ruled.
+Decisions that belong to the project's owner are collected in §15. A reference implementation and its test vectors
+come next, against this design as it is ruled.
+
+**What changed from draft 0.1,** after an independent design review:
+- **A membership change is one entry,** the closing entry, which itself carries the removed devices' final heads.
+  Draft 0.1's second entry, which named them afterwards, is removed (§3.4, §6.1).
+- **A closing entry's change is sealed under the generation it closes,** so a removed device can verify its removal,
+  and never deletes anything on one it cannot verify (§6.2, §6.6).
+- **Only the code replaces the code's keys,** checked by the service and by every member (§6.7). Every member also
+  checks that the code's slot is present, through a slot it can recompute (§6.3).
+- **Padding slots are real seals** (§6.3).
+- **The service's published claim** separates what it stores from what it can observe by watching requests (§13.4).
+- **Snapshots** are chosen by coverage, and pruning keeps every remaining snapshot complete (§10.5).
+- **Every message, body and HPKE context now has a byte layout,** so two implementations made from this text alone
+  produce the same bytes (§5, §6, §7, §8, §9, §10.5, §13).
 
 ## 0. Reading this spec
 
@@ -28,7 +41,11 @@ when they appear in capitals.
 - Integers in this layer's own formats are unsigned and big-endian: `u8`, `u16`, `u32`, `u64`. Roughtime's messages
   keep RFC 10049's own byte order.
 - `||` is concatenation.
-- `H` is SHA-256.
+- `H` is SHA-256. Roughtime's own hash, the first 32 bytes of SHA-512, is written `H_R` (§9.2).
+- `HKDF(salt, IKM, info, L)` is HKDF-Extract then HKDF-Expand. Where this spec writes the two steps apart, they are
+  the same functions.
+- base64url is RFC 4648 §5's alphabet, without padding.
+- A field of "zeros" is that many zero bytes.
 - A label such as `"aeyo-vault/1 batch"` is its ASCII bytes, with no terminator.
 - HKDF is RFC 5869 HKDF with SHA-256.
 
@@ -88,8 +105,8 @@ These are requirements, stated as interfaces. Later sections cite them as M1 to 
 - **M3. Attested time.**
   - A time in milliseconds that the vault service attests.
   - How a device verifies that the service stated it and that it is fresh.
-  - A guarantee that a device holds an attestation which passed M10's check before its first write, through pairing
-    or recovery.
+  - A guarantee that a device holds an attestation which passed M10's check before its first write, through vault
+    creation, pairing or recovery.
 - **M4. No key for identifiers.** The merge layer needs no secret from this layer beyond what sealing uses.
 - **M5. Filling a gap.**
   - A way to fetch author `d`'s batch `n`, so a device can fill a gap in an author's numbers.
@@ -253,6 +270,23 @@ These pull against each other:
 - That attacker can already write anything as the member, which is worse than anything a rotation can do.
 - Meanwhile B tells the service the device count, and which device acted, on every membership change.
 
+**Why not MLS (RFC 9420).** MLS is the standard for a group's keys, and this design borrows from it (§3.4, §3.5). It
+is not used whole, for three reasons:
+- **Its messages tell the delivery service the group's size.** A Commit's UpdatePath carries one encrypted path
+  secret for each node in the resolution of each copath node (RFC 9420 §7.6), and a Welcome carries one
+  `EncryptedGroupSecrets`, naming a `KeyPackageRef`, for each new member (§12.4.3.1). Their sizes count members. RFC
+  9420 §16.4 lists *"Group membership"* among what a party observing these fields *"might be able to infer"*. Here the
+  service must not learn the device count (§3.4, §13.4), and a closing entry's fixed 16 slots and fixed sizes hide
+  it (§6.2).
+- **It aims at forward secrecy, which this vault declines.** MLS keeps messages sent at a time secure *"in the face
+  of later compromise of a group member"* (§16.6), and a member joins at the current epoch, with no keys for the
+  epochs before it. A device added to a vault must read its whole history (§4.2), and §2.4 states what that costs.
+- **Its service-side policy needs the service to see who acts.** RFC 9420 §16.11 leaves restricting who may add or
+  remove to a delivery service that can tell members apart. E exists so that the service cannot (§3.3).
+
+For at most 15 devices, a flat list of slots costs 16 HPKE seals per change, so MLS's tree, whose cost grows with the
+logarithm of the group's size, buys nothing here.
+
 **The shared credential, examined.** A shared per-generation credential looks weak because the removed device holds
 it too. That is not where it fails:
 - Before the rotation, the device is a member under every option (fact 1).
@@ -387,7 +421,7 @@ uploads would again touch the log (§3.5).
 | Before the closer catches up | Upload batches. The closer applies them, the final heads pin them, and every member accepts them. | It is a member (§3.2, fact 1). |
 | Between the catch-up and the closing entry's landing | Upload batches. The service stores them, since the credential is still current, but the heads do not pin them, so every member that holds the closing entry refuses them. A member that applied one first rebuilds (§10.4). | The heads are fixed at the catch-up (§3.4, cost 1). |
 | Racing the closing entry | Land a closing entry of its own first, such as one that removes the device removing it. If it wins, the person's other devices may now be the removed ones. | Any member may remove any member (§3.6). |
-| Delaying the removal | Only by landing entries itself. **Uploads delay nothing:** the closer catches up once, to the sequence the service returns at that moment, and no append waits on uploads. An unmodified app appends an entry only on its owner's confirmed act (§3.6), so it cannot. A modified client can win the race at every T boundary, indefinitely. | **Why this cannot be prevented:** the service cannot prefer the honest member's entry without telling members apart, and E exists so that it cannot (M9). Even a service that could tell them apart could not tell which one is honest: both are members. The one authority it can recognise and prefer is the recovery code. |
+| Delaying the removal | Only by landing entries itself. **Uploads delay nothing:** the closer catches up once, to the sequence the service returns at that moment, and no append waits on uploads. An unmodified app appends an entry only on its owner's confirmed act (§3.6), or as the one rotation after a self-removal (§6.6), so it cannot. A modified client can win the race at every T boundary, indefinitely. | **Why this cannot be prevented:** the service cannot prefer the honest member's entry without telling members apart, and E exists so that it cannot (M9). Even a service that could tell them apart could not tell which one is honest: both are members. The one authority it can recognise and prefer is the recovery code. |
 | Blocking the recovery code | **Nothing.** Within T of any credential-authorised entry, no other credential-authorised entry can land, and the code's entry needs only the log's head. So the code's first try lands, or it loses to one credential-authorised entry and the second lands, provided one round trip fits in T: a retry re-applies the log and does not catch up on batches again (§3.4). If its first try starts after T has run out, a race begins a new window, and the code lands inside it. A member that keeps uploading delays neither try. | §3.4's rules. The code is exempt from T, and uploads never touch the log. |
 | After a bricking entry (below) | Nothing that stops the code, for the same reason. | The same. |
 | After the closing entry lands | Nothing more is stored: its credential is retired. Every member that holds the entry refuses its batches beyond the final heads, whenever they arrive. | Rotation, and the heads in the entry. |
@@ -404,11 +438,14 @@ uploads would again touch the log (§3.5).
     generation it held (§6.6). So no device mistakes a broken entry for its removal, and the recovery code repairs
     the broken one.
   - MLS has the same property: a malformed commit can lock members out (RFC 9420 §16.12).
-- **A member can omit the recovery code's slot.**
-  - Members cannot check that the code's slot is present. Every slot looks alike, padding included, so that the
-    service cannot count members (§6.3), and that holds for members too.
-  - The code then keeps its authority, but cannot read that generation.
-  - What was written in a generation that neither a remaining member nor the code can open is lost with it.
+- **A member can omit the recovery code's slot, but not unseen.**
+  - The code's slot is derived from the new generation's secret, so every member recomputes it and checks that it is
+    there (§6.3, §6.7). The service, which holds no secret, still cannot tell it from the others.
+  - An entry without it is broken, like any other bricking entry. Members stop writing, tell the person, and the code
+    repairs it. The code holds no secret of the generation it was left out of, so its repairing entry carries none
+    (§6.2). That generation, and for a device added later every generation before it, stays unreadable to every
+    device that did not already hold it.
+  - So a member that drops the code cannot leave recovery quietly disabled for the generations after it.
 - **A hostile member that keeps appending makes the log grow,** by at most one closing entry per T, until the code
   removes it.
 
@@ -451,8 +488,9 @@ uploads would again touch the log (§3.5).
   - A phone snatched while unlocked cannot change the membership or erase without its owner's authentication.
   - A thief who knows the passcode can remove the person's other devices, but only until the code removes the thief.
     That holds while the thief cannot reach the code, which on a device with biometry set up needs biometry (§8.4).
-- **A device that removes itself** creates the new generation, so it knows that generation's secret. To be rid of a
-  device that cannot be trusted to forget, remove it from another device.
+- **A device that removes itself** creates the new generation, so it knows that generation's secret. The first
+  member to see the removal rotates once more (§6.6), so the device that left holds no current secret. To be rid of a
+  device that cannot be trusted to follow the protocol on its way out, remove it from another device.
 
 **Ruled by the owner, 2026-10-26: (a). Who may remove whom (O3).**
 - **(a) Any member may remove any member, and so may the code.** A lost phone is removed from any remaining device, at
@@ -484,8 +522,10 @@ uploads would again touch the log (§3.5).
   code's key. So a removed device cannot erase.
 - **At members,** by a member's signature made with the owner's authentication, or by the code.
 
-**After an erase:**
-- The service keeps the log, ending in the erase entry, as the vault's tombstone.
+**After an erase, whoever wrote it:**
+- The service drops every batch and pairing message, and keeps the log, ending in the erase entry, as the vault's
+  tombstone. The log endpoint keeps serving it, to the same credentials as before (§13.3). Every other request gets
+  `410`.
 - A device that later reaches the vault reads the erase entry and verifies it against the log it holds. It then
   wipes at once, as O1 below rules.
 - **A device that finds the vault missing, with no verifiable erase entry, does not wipe** (M7). It reports a missing
@@ -493,7 +533,9 @@ uploads would again touch the log (§3.5).
 - **Deleting ciphertext is a promise the operator keeps, not a cryptographic property.** A dishonest operator can keep
   ciphertext after an erase. It still cannot read it.
 
-**An erase by the code** empties the service at once, and every device that verifies it wipes at once.
+**An erase by the code** is the same: the service drops the batches at once and keeps the log as the tombstone, and
+every device that verifies it wipes at once. Without the log, no device could verify the code's erase, and none would
+ever wipe.
 
 **Ruled by the owner, 2026-10-27: (a). How final a member's erase is (O1).** §3.7 above describes (a). The case that
 mattered: a thief who knows a device's passcode erases the vault.
@@ -651,7 +693,10 @@ own, so that no two parts of one entry share a key (§6.2).
 
 **The generation sits in the clear header, which is the AEAD's associated data.** Members choose the key by it, and
 never by trying keys until one opens (§3.2, fact 3).
-- The object key depends only on the generation and on `r`, and both are in that header.
+- The object key depends only on the generation's secret and on `r`, and the header names both the generation and
+  `r`.
+- Every member holds the same secret for a generation, because §6.7 checks each one against the credential the log
+  installed for it: a secret from a slot, and each previous secret met while walking back.
 - So every member derives the same key for a given object.
 - So the AEAD's lack of key commitment cannot make two members read two different plaintexts from one ciphertext.
 
@@ -661,9 +706,18 @@ never by trying keys until one opens (§3.2, fact 3).
   - KEM `0x0020`, DHKEM(X25519, HKDF-SHA256);
   - KDF `0x0001`, HKDF-SHA256;
   - AEAD `0x0003`, ChaCha20Poly1305 (RFC 9180 §7).
-- **Base mode** wraps a generation secret into a slot (§6.2).
+- **Base mode** wraps a generation secret into a slot (§6.3).
 - **PSK mode** seals the pairing message (§7). RFC 9180 §5.1.2 requires a PSK with at least 32 bytes of entropy; the
   pairing secret has exactly that.
+- **One deviation, recorded.** A new device's HPKE key serves both modes: PSK mode for its pairing message, then base
+  mode for its slots. RFC 9180 §9.2.3 allows that, and notes that *"there is no formal proof of security at the time
+  of writing for using multiple modes in parallel"*. The key receives exactly one PSK-mode message, the pairing
+  message, before it receives any slot. A separate pairing key would cost 32 more bytes in the QR code (§7) and a
+  second key to hold and discard, for a gap the RFC itself treats as unproven rather than unsound: it constructs HPKE
+  *"to be secure in such settings due to domain separation using the suite_id variable"*. This spec accepts that, and
+  puts the question in the pre-launch audit's scope.
+- **Every HPKE seal in this spec is single-shot:** one `Seal` with sequence number 0, and the encapsulated key sent
+  before the ciphertext. No exporter is used.
 
 ### 4.6 The key derivations, collected
 
@@ -673,6 +727,7 @@ never by trying keys until one opens (§3.2, fact 3).
 | An object's key | the batch root or log root, and the object's `r` | §4.4 |
 | A batch's handle | `handle_key_g`, `d` and `n` | §10.1 |
 | The recovery code's signing key and HPKE key pair | the code | §8.2 |
+| The ephemeral key of the code's slot | `G_{g+1}` and the entry's `r` | §6.3 |
 
 Every derivation is HKDF, or a key generation the RFCs define from a seed: RFC 8032 §5.1.5 for Ed25519, and RFC 9180
 §7.1.3 `DeriveKeyPair` for X25519.
@@ -682,7 +737,7 @@ Every derivation is HKDF, or a key generation the RFCs define from a seed: RFC 8
 | Primitive | Library | Audit status as found |
 |---|---|---|
 | SHA-256, HKDF, ChaCha20-Poly1305, Ed25519 (from a 32-byte seed), ECDSA P-256 verification | `ring` 0.17. Its AEADs are AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305, all with 96-bit nonces. Ed25519 key pairs are built from a seed with `from_seed_and_public_key`. | Not established by this draft. It is to be confirmed for the pre-launch audit. |
-| HPKE (RFC 9180) | `rust-hpke` or `hpke-rs` | **Neither has a published audit.** `rust-hpke`'s README: *"To the authors' knowledge, nobody has performed a paid audit of this crate."* `hpke-rs` describes only its libcrux backend as formally verified. |
+| HPKE (RFC 9180) | `rust-hpke` (`hpke` 0.15.1) or `hpke-rs` (0.8.0). The code's slot needs a seal with a supplied ephemeral key (§6.3). `rust-hpke`'s `setup_sender_with_rng` takes the caller's random source, and draws the ephemeral key as `derive_keypair` of the first 32 bytes it reads (`gen_keypair_with_rng`). So a source that yields `ikmE` gives exactly RFC 9180's `DeriveKeyPair(ikmE)`, as its Appendix A vectors do. `hpke-rs` takes a caller's random source too (`new_with_rng`); whether it derives the ephemeral key the same way is to be confirmed against those vectors. | **Neither has a published audit.** `rust-hpke`'s README: *"To the authors' knowledge, nobody has performed a paid audit of this crate."* `hpke-rs` describes only its libcrux backend as formally verified. |
 
 **What follows:**
 - The crate takes HPKE from one of these, holds it to RFC 9180 Appendix A's published test vectors, and puts it inside
@@ -694,7 +749,11 @@ Every derivation is HKDF, or a key generation the RFCs define from a seed: RFC 8
 
 ### 5.1 Layout
 
-A batch, and a snapshot (§10.5), travel as one envelope.
+A batch, and a snapshot (§10.5), travel as one envelope:
+
+```
+envelope = clear header (70) || ChaCha20-Poly1305 ciphertext of the padded inner plaintext || tag (16)
+```
 
 **The clear header** is 70 bytes, and is the AEAD's associated data:
 
@@ -707,32 +766,38 @@ A batch, and a snapshot (§10.5), travel as one envelope.
 | 22 | 16 | handle (§10.1) |
 | 38 | 32 | `r`, the object key's salt (§4.4) |
 
-**Then:** the ciphertext of the padded inner plaintext, followed by the 16-byte tag.
-
-**The inner plaintext**, in order:
+**The inner plaintext**, in order. Every count and length is the exact number of what follows it:
 
 | Field | Size | Meaning |
 |---|---|---|
 | inner version | 1 | `1` |
 | inner kind | 1 | `1` batch, `2` snapshot (§10.5) |
 | `d` | 16 | author device id |
-| `n` | 8 | batch number |
-| `prev` | 32 | hash of the author's batch `n − 1` (§5.3); 32 zero bytes when `n = 1` |
-| log head seen | 8 + 32 | the index and hash of the newest log entry the author had applied |
-| view | 2 + 56·k | the author's view: `k` entries of (author id 16, highest contiguous batch number applied 8, that batch's hash 32) (§10.3) |
-| coverage, unapplied | variable | snapshots only (§10.5) |
-| payload length | 4 | |
+| `n` | 8 | `u64`, the batch number, from 1 |
+| `prev` | 32 | the batch hash (§5.2) of the author's batch `n − 1` on this chain; 32 zero bytes when `n = 1` |
+| log head seen | 8 + 32 | `u64` index, then the hash, of the newest log entry the author had applied |
+| view count `k` | 2 | `u16`, at most 28 |
+| view | 56 each | `k` entries of: device id 16; batch number `u64`; batch hash 32 (§10.3) |
+| coverage | snapshots only | §10.5's layout. Absent from a batch of inner kind 1. |
+| unapplied | snapshots only | §10.5's layout. Absent from a batch of inner kind 1. |
+| payload length | 4 | `u32` |
 | payload | variable | the merge layer's batch: opaque bytes |
-| signature | 64 | the author's ECDSA P-256 signature (§5.2) |
+| signature | 64 | the author's ECDSA P-256 signature, `r ‖ s` (§5.2) |
 | padding | variable | zero bytes, up to the size class (§5.4) |
 
-A member MUST refuse an envelope whose padding is not all zero bytes, or whose fields overrun its length.
+**A member MUST refuse an envelope:**
+- whose format version, object kind, inner version or inner kind it does not know;
+- whose vault id is not this vault's;
+- whose fields overrun its length, or whose view or coverage breaks its own ordering rule (§10.3, §10.5);
+- whose padding is not all zero bytes;
+- **whose length is not the size class of its unpadded length** (§5.4). The unpadded length is 70, plus the inner
+  plaintext through the signature, plus 16. So each signed batch has exactly one valid length.
 
 ### 5.2 What is signed, and what is secret
 
 ```
 M          = "aeyo-vault/1 batch" || vault_id || (inner plaintext from inner version through payload)
-signature  = ECDSA-P256-SHA256(signing key of d, M)
+signature  = ECDSA-P256-SHA256(signing key of d, M), as the 64 bytes r || s
 batch hash = H(M)
 ```
 
@@ -742,9 +807,11 @@ batch hash = H(M)
 | Ciphertext | Its length, which is a size class | The AEAD opens it under the generation's object key. |
 | `d`, `n`, `prev`, view, log head, payload | Nothing | The signature verifies under `d`'s key from the log. `d` is accepted (§3.4). The chain holds (§5.3). |
 
-**The signature is inside the ciphertext,** so the service cannot link batches to an author through it. The merge
-layer's own copy of `d` and `n`, inside its payload, MUST equal the envelope's. A member that finds them different
-refuses the batch.
+**The signature is inside the ciphertext,** so the service cannot link batches to an author through it.
+
+**The merge layer's own copy of `d` and `n`** sits inside the payload, which this layer never reads (§1.2). So the
+merge layer checks it: this layer hands it the batch's bytes with the envelope's `d` and `n`, and the merge layer
+refuses a batch whose own copy differs.
 
 ### 5.3 The chain, and resealing
 
@@ -757,7 +824,10 @@ refuses the batch.
   pruned (§10.5), never one its author has not sent yet.
 - **An author MUST NOT write the signed content of a batch twice.**
   - It keeps every signed batch until the service acknowledges it.
-  - It reseals that same signed content when a rotation refuses it (§3.4).
+  - It reseals that same signed content when a rotation refuses it (§3.4), under a fresh `r` and the new
+    generation's handle.
+  - **A retried upload that got no answer resends the identical envelope,** the same `r` included, so the service
+    stores it once and returns the same arrival sequence (§13.3).
   - Two different signed contents under one `(d, n)` are a fork in the author's chain. That is the evidence of a
     clone (§6.4).
 
@@ -828,8 +898,10 @@ authoriser's signature.
 | authoriser | 1 | `1` that generation's credential, `2` the recovery code |
 | new credential | 32 | the new generation's Ed25519 public key (genesis and closing), else zeros |
 | new recovery key | 32 | the code's public signing key R: in genesis, and in a closing entry by the code that replaces the code; else zeros |
-| `r` | 32 | the salt for both sealed parts' keys |
+| `r` | 32 | 32 fresh bytes from the CSPRNG for every entry written, a retry's included: the salt for both sealed parts' keys, and for the code's slot (§6.3) |
 | slot count | 1 | 16 for genesis and closing, 0 for erase |
+
+The clear header is 160 bytes.
 
 **Then, after the header:**
 
@@ -851,13 +923,16 @@ authoriser's signature.
 the one an erase is part of, and `1` for genesis. So every device that held the closed generation can open the
 membership part of the entry that closed it, including a device it removes (§6.6). One case differs:
 - **A closing entry by the code that holds no `G_g`,** because a member left the code's slot out of generation `g`
-  (§3.5). The code then cannot seal under generation `g`. Its previous secret is 32 zero bytes, and its membership
-  part is sealed under the generation the entry starts.
+  (§3.5). Every member checks for the code's slot (§6.7), so this arises only on top of an entry that members have
+  already reported as broken. The code then cannot seal under generation `g`. Its previous secret is 32 zero bytes,
+  and its membership part is sealed under the generation the entry starts.
 - A member reads the previous secret first, with the secret its own slot gives it, and so knows which key the
   membership part takes. It never tries keys until one opens (§3.2, fact 3).
 - A device with no slot has only generation `g`'s key. On such an entry the membership part does not open for it, so
   it reports a broken entry and never treats it as its removal (§6.6).
-- Generation `g` stays unreadable to every device that did not already hold it.
+- Generation `g` stays unreadable to every device that did not already hold it. **So does everything before it, to a
+  device added later:** walking back passes through each previous secret in turn (§4.2), and this one is zero. Members
+  that already held those generations keep them, and the code keeps every generation whose slot it holds.
 
 **The membership part's plaintext**, in order, padded with zero bytes to 2048 bytes:
 
@@ -880,23 +955,80 @@ membership part of the entry that closed it, including a device it removes (§6.
 The member's signature covers the associated data, so it binds the header, the new credential, every slot and the
 sealed previous secret to the member's act, as well as the change itself.
 
-Every entry of a kind has the same size, so the sizes tell the service nothing beyond the kind.
+**The membership part's rules.** A device rejects an entry whose membership part breaks any of them (§6.7):
+- the actor's id is 16 zero bytes exactly when the actor is the code;
+- an added device's name is 1 to 64 bytes of UTF-8 with no zero byte, and the rest of its 64 bytes are zero;
+- an added device's P-256 key is a valid point in SEC1 uncompressed form (`0x04 ‖ X ‖ Y`);
+- removed device ids are in strictly ascending bytewise order, so none repeats;
+- final heads are in strictly ascending order of (device id, `n`, hash), and every head names a device the entry
+  removes;
+- the counts fit: genesis adds one device and removes none; an erase adds, removes and names nothing;
+- every unused byte, the code's HPKE key when it is not set and the padding after the last field, is zero.
+
+**Uniqueness.** A device rejects a genesis or closing entry that adds a device whose id or P-256 key the log has ever
+listed, in any entry before it. A restored or cloned install pairs with a new id and new keys (M2), so a repeated one
+is a bug or an attack.
+
+**Sizes.** Every entry of a kind has the same size, so the sizes tell the service nothing beyond the kind:
+
+| Kind | Bytes |
+|---|---|
+| Genesis | 160 + 16 × 80 + 2064 + 64 = 3568 |
+| Closing | 160 + 16 × 80 + 48 + 2064 + 64 = 3616 |
+| Erase | 160 + 2064 + 64 = 2288 |
+
+**Signatures.** The authoriser's Ed25519 signature is verified as RFC 8032 §5.1.7 says, and MUST be rejected when its
+`S` is not below the group order `L`. An entry's hash covers its signature's bytes (`prev`), so each entry must have
+one valid encoding.
 
 ### 6.3 Slots
 
-- **Each genesis or closing entry carries 16 slots.**
+- **Each genesis or closing entry carries 16 slots,** of 80 bytes each.
   - One holds the new generation's secret for each remaining or added member, and one holds it for the code.
   - The rest are padding.
-- **A slot** is HPKE base mode to a recipient's HPKE key, with:
-  - `info = "aeyo-vault/1 slot" ‖ vault_id ‖ u64(index) ‖ u32(new generation)`;
-  - plaintext `G_{g+1}`;
-  - so 32 bytes of encapsulated key and 48 bytes of ciphertext.
-- **A padding slot is a real seal too:** HPKE base mode, with the same `info`, of 32 random bytes, to an X25519 key
-  pair generated for that slot alone and then discarded.
+- **Every slot is one single-shot HPKE base-mode seal** (§4.5), written as the 32-byte encapsulated key followed by
+  the 48-byte ciphertext, with:
+
+  | Input | Value |
+  |---|---|
+  | `pkR` | the recipient's HPKE public key |
+  | `info` | `"aeyo-vault/1 slot" ‖ vault_id ‖ u64(index) ‖ u32(new generation)`, where the new generation is `1` for genesis and `g + 1` for a closing entry |
+  | `aad` | the entry's clear header, all 160 bytes |
+  | plaintext | the new generation's secret, 32 bytes |
+
+- **A member's slot** uses an ephemeral key drawn at random, as RFC 9180's `Encap` does.
+- **The code's slot is derived,** so that every member can check it is there. Its ephemeral key comes from the new
+  generation's secret and the entry's `r`:
+
+  ```
+  ikmE       = HKDF(salt = r, IKM = G_new, info = "aeyo-vault/1 code slot ephemeral", L = 32)
+  (skE, pkE) = DeriveKeyPair(ikmE)                    RFC 9180 §7.1.3, DHKEM(X25519, HKDF-SHA256)
+  code slot  = the seal above, with that ephemeral key, to pkR = the code's HPKE public key
+  ```
+
+  `G_new` is the secret the entry installs, and the code's HPKE key is its current one, or the new one in genesis and
+  in an entry that replaces the code. Everything else in the seal is fixed, so the 80 bytes are a function of
+  `G_new`, `r`, the header and the code's key alone. A member that has opened its own slot recomputes them, and finds
+  them among the entry's slots (§6.7).
+  - **Who can compute it:** only a holder of `G_new`, which is to say a member of the new generation, the code, or a
+    device added later that walks back to it. Each already holds the plaintext. Knowing `skE` lets them recompute the
+    slot's shared secret, which yields that same plaintext and nothing about the code's private key.
+  - **Who cannot:** the service, and a device the entry removes. Both see `r` and the header, and neither holds
+    `G_new`. Nothing derived from `G_new` is sealed under the generation the entry closes: the membership part holds
+    no secret of the new generation, so a removed device that opens it learns nothing that leads to `ikmE` (§6.2).
+  - **Uniqueness:** `r` is 32 fresh bytes from the CSPRNG for every entry written, a retry's included (§3.4), and
+    `G_new` is fresh for every generation. So `ikmE` is never reused, which RFC 9180 §9.2.3 requires: *"An ikm input to
+    DeriveKeyPair() (Section 7.1.3) MUST NOT be reused elsewhere."* It is independent of the keys §4.2 derives from
+    the same secret, which use another salt and other labels.
+  - RFC 9180 derives the ephemeral key the same way in its own test vectors, `(skE, pkE) = DeriveKeyPair(ikmE)`
+    (Appendix A), and §9.7.5 recommends combining ephemeral randomness with a long-term secret.
+- **A padding slot is a real seal too,** with the same `info` and `aad`, of 32 random bytes, to an X25519 key pair
+  generated for that slot alone and then discarded.
   - Random bytes would not do. A real slot begins with an X25519 public key, whose top bit is always zero
     (RFC 7748 §5: *"For X25519, the unused, most significant bit MUST be zero"*), and which lies on the curve. Random
     bytes fail both tests often enough that the service could count real slots across a vault's entries.
-  - With every slot a seal, every slot looks alike, to the service and to members.
+  - With every slot a seal, the service cannot tell slots apart. Members can tell only the code's slot, by
+    recomputing it.
 - **Slots are in random order and carry no recipient hint.** A recipient tries each one, at most 16 HPKE opens.
 - **So a vault has at most 15 member devices.** A closing entry that would exceed 15 MUST NOT be written.
 
@@ -909,6 +1041,10 @@ Every entry of a kind has the same size, so the sizes tell the service nothing b
   - So a clone is rare. It needs a software fault, or a restore of a device onto itself that §4.1's rule fails to
     catch.
   - It shows as two different batch hashes at one `(d, n)`, both validly signed by `d`.
+  - **Only two signed batches prove it.** A view entry, or a `prev`, that names a hash at `(d, n)` other than the one a
+    member holds is a claim by the batch's author, not a signature by `d`. It makes the member look `(d, n)` up
+    (§10.3), and never declares a clone by itself. Otherwise any member could brand an honest device a clone by naming
+    a random hash.
 - **A member accepts both branches of a current member's forked chain.** The merge layer applies both and reports the
   clone (M2). If sealing refused one branch, members that received the branches in different orders would hold
   different batches.
@@ -944,7 +1080,10 @@ Every entry of a kind has the same size, so the sizes tell the service nothing b
    and every batch of it is refused. If the heads would exceed 27, the closer removes fewer devices in this entry, and
    the rest in the next.
 3. **A device that removes itself** first stops writing, uploads every batch it holds unacknowledged, and names its own
-   newest acknowledged batch as its head.
+   newest acknowledged batch as its head. It wrote the new generation, so it holds that generation's secret. So
+   **the first member that applies a self-removal writes a rotation:** a closing entry that adds and removes nothing,
+   unless the log already holds a closing entry after the self-removal. A rotation changes no device's membership, so
+   it needs no owner's authentication. Members that lose the race to write it see the winner's entry, and stop.
 4. The closer makes this entry's mailbox exchange (§7).
 5. **A device that reads a closing entry and finds no slot of its own** opens the entry's membership part, under the
    generation it holds, and runs §6.7's checks on it.
@@ -960,7 +1099,8 @@ A device makes these checks on every entry, before it applies the entry:
 - **The chain:** the index, and `prev`.
 - **The authoriser:** the signature verifies under the credential the log installed for the header's generation, or,
   with authoriser `2`, under the code's current key.
-- **The kind:** the kind and the generation follow §6.1 and §6.2.
+- **The kind:** the kind and the generation follow §6.1 and §6.2, and the membership part keeps §6.2's rules and its
+  uniqueness rule.
 - **The code's keys:**
   - a non-zero new recovery key is allowed only when the authoriser is `2`;
   - a non-zero code's HPKE key in the membership part is allowed only when the authoriser is `2`;
@@ -973,11 +1113,19 @@ A device makes these checks on every entry, before it applies the entry:
   the key the log lists for that device, which MUST have been a member at the previous entry.
 - **The change:** every device the entry removes was a member at the previous entry, and the membership after the
   entry has at most 15 devices.
-- **The slot:** a closing entry carries a slot that this device can open, unless the entry removes this device.
+- **The slot:** a genesis or closing entry carries a slot that this device can open, unless the entry removes this
+  device. **The secret it yields MUST derive (§4.2) the entry's new credential.** If it does not, the device tries
+  the other slots, and a secret that derives none of them counts as no slot.
+- **The code's slot:** a device that holds the entry's new secret, from its slot, recomputes the code's slot
+  (§6.3), and finds those 80 bytes among the entry's 16 slots. If they are missing, the entry is broken, as a slot
+  that does not open is. So no member can leave the code out of a generation without every other member seeing it.
+- **Walking back:** each previous secret a device opens MUST derive the credential the log installed for that
+  generation. One that does not breaks the walk there, and the device reports it as a broken entry.
 
 **A member that finds an entry the service accepted but these checks reject** treats the vault as bricked (§3.5). It
-tells the person, and offers recovery with the code. A closing entry the code writes on top of the bad entry repairs
-the vault. Members then skip the bad entry's content, but keep it in the chain.
+stops writing to the vault, tells the person, and offers recovery with the code. A closing entry the code writes on
+top of the bad entry repairs the vault. Members then skip the bad entry's content, but keep it in the chain. A person
+without the code repairs nothing, and starts a new vault from one of their devices (§3.6, O2).
 
 ## 7. Pairing by QR code
 
@@ -987,24 +1135,60 @@ the vault. Members then skip the bad entry's content, but keep it in the chain.
    - its signing key, HPKE key and device id (§4.1);
    - a 32-byte pairing secret `s`;
    - a 16-byte mailbox id `m`.
-2. **It shows a QR code carrying,** in binary:
-   - version `1`;
-   - its device id (16);
-   - its P-256 public key (33, compressed);
-   - its HPKE public key (32);
-   - `s` (32);
-   - `m` (16);
-   - a device name of at most 24 bytes.
+2. **It shows a QR code** whose byte-mode payload is, in order:
+
+   | Field | Size | Meaning |
+   |---|---|---|
+   | version | 1 | `1` |
+   | device id | 16 | |
+   | P-256 public key | 33 | SEC1 compressed |
+   | HPKE public key | 32 | X25519 |
+   | `s` | 32 | |
+   | `m` | 16 | |
+   | device name | 1 to 24 | UTF-8 with no zero byte: the rest of the payload |
 
    That is at most 154 bytes, within a version-10 QR code in byte mode.
 3. **The member scans it.** It shows the device's name, asks for its owner's authentication, and writes the closing
-   entry that adds the device (§6.5).
-4. **The member deposits a pairing message at mailbox `m` on the vault service:**
-   - sealed with HPKE in **PSK mode** to the new device's HPKE key, with `psk = s` and
-     `psk_id = "aeyo-vault/1 pairing" ‖ m`;
-   - holding the vault id, the closing entry's bytes, and the member's device name.
+   entry that adds the device (§6.5). The added device's name in that entry is the QR code's name, padded with zero
+   bytes.
+4. **The member deposits a pairing message at mailbox `m` on the vault service,** by `PUT /mailbox/{m}`.
 5. **The new device collects the message from `m` and opens it with `s`.** It checks that the closing entry adds it,
-   then opens its slot. It joins as §6.5 step 3 says, and shows "Joined <member's name>'s vault".
+   with its own id and both its public keys, then opens its slot. It fetches the log, and checks that the entry is
+   there at the index and hash the entry's own bytes give. It joins as §6.5 step 3 says, and shows "Joined <member's
+   name>'s vault".
+
+**The pairing message** is one single-shot HPKE seal in **PSK mode** (§4.5), written as the 32-byte encapsulated key
+followed by the ciphertext:
+
+| Input | Value |
+|---|---|
+| `pkR` | the new device's HPKE public key, from the QR code |
+| `info` | `"aeyo-vault/1 pairing" ‖ m` |
+| `aad` | empty |
+| `psk` | `s` |
+| `psk_id` | `"aeyo-vault/1 pairing" ‖ m` |
+
+Its plaintext, in order:
+
+| Field | Size | Meaning |
+|---|---|---|
+| version | 1 | `1` |
+| closing entry | 3616 | the entry that adds the new device, all its bytes (§6.2) |
+| member name length | 1 | `u8`, 1 to 64 |
+| member name | 64 | the member's device name, UTF-8 with no zero byte, padded with zero bytes |
+
+So the plaintext is 3682 bytes, and every pairing message is 32 + 3682 + 16 = **3730 bytes**.
+
+**The mailbox is one-shot for its 10-minute life.**
+- The service opens a mailbox on the first request that names `m`, and keeps it for 10 minutes.
+- It accepts one `PUT` in that time. Every later `PUT` gets `409`, before and after the message is collected.
+- `GET` returns the message once, and the service then deletes it. The mailbox stays closed to `PUT` until its 10
+  minutes end.
+- The new device discards `s` after 10 minutes.
+
+**A member whose `PUT` gets `409`** did not deliver the pairing message, so someone else reached the mailbox first. It
+tells the person that the pairing was taken by another device, and that the new device should be paired again. It
+then removes the device it just added, with the same confirmation as any removal (§6.6).
 
 **Why a vault service that relays the message cannot sit in the middle:**
 - The member took the new device's keys from the screen, a channel the service never sees. So the service cannot slip
@@ -1018,17 +1202,20 @@ the vault. Members then skip the bad entry's content, but keep it in the chain.
 **Every closing entry has one mailbox exchange,** so that the exchange does not tell an add from a removal (§13.4).
 - For an add, it is the pairing message above: the member's `PUT`, and the new device's `GET`.
 - For every other closing entry, the closer makes it alone. It draws a fresh random mailbox id, starts a `GET` on it,
-  and `PUT`s random bytes of a pairing message's length. Its `GET` then returns them, and the service deletes them.
-- Every pairing message has one fixed length, so the two cannot be told apart by size.
+  and `PUT`s 3730 random bytes. Its `GET` then returns them, and the service deletes them.
+- Every pairing message has that one length, so the two cannot be told apart by size.
 - What this does not hide: a new device waits at its mailbox from the moment it shows its QR code, and that waiting
   shows that a pairing is under way (§13.4).
 
 **What remains:**
 - **The service can drop the message.** Pairing then fails, and the person tries again.
-- **Someone who photographs the QR code within its 10 minutes** could deposit a message that joins the new device to a
-  vault of their own, not the person's.
-  - Showing the joining member's name in step 5 is the check.
-  - The mailbox accepts one message, and the new device discards `s` after 10 minutes.
+- **Someone who photographs the QR code within its 10 minutes** can deposit a message first, from a vault of their
+  own, and so join the new device to that vault instead of the person's.
+  - The member's `409` tells the person at once, on the member.
+  - The new device shows the name of the vault it joined, and that name is the check.
+  - What the photographer gains is a fresh device's writes, until the person notices.
+  - **A short code compared on both screens is not added.** It would cost every pairing a step, against an attacker
+    who must stand within sight of the screen, and who gains only that, while both devices already tell the person.
 - **A new phone whose only member is a computer without a camera** cannot pair this way. It recovers with the code
   instead (§8). A second flow, with the member showing the code, would need its own confirmation step. It is left out
   until it is needed.
@@ -1044,6 +1231,8 @@ the vault. Members then skip the bad entry's content, but keep it in the chain.
 | **Entropy** | 125 bits, every symbol drawn from the CSPRNG |
 | **Typing** | Upper and lower case are the same. O reads as 0, and I and L as 1. Hyphens and spaces are ignored. |
 | **Check symbol** | None. A mistyped code finds no vault (§8.3), and the person is asked to check it. |
+| **Value** | Each symbol is its index in the alphabet, 0 to 31. The 25 symbols are read as one 125-bit number, the first symbol most significant. |
+| **Stored form** | Where a device or an escrow stores the code, it is the 25 symbols as upper-case ASCII, with no hyphens: 25 bytes. |
 
 **Why 125 bits, and no stretching.**
 - The code is not a password: it is fully random, so no slow hash is needed.
@@ -1053,16 +1242,27 @@ the vault. Members then skip the bad entry's content, but keep it in the chain.
 ### 8.2 What the code derives, and what it unlocks
 
 ```
-c          = the 125-bit value, as 16 bytes, big-endian
+c          = the 125-bit value (§8.1), as 16 bytes, big-endian, so its top 3 bits are zero
 PRK_r      = HKDF-Extract(salt = "aeyo-vault/1 recovery", IKM = c)
 sign_seed  = HKDF-Expand(PRK_r, "aeyo-vault/1 recovery signing", 32)  → Ed25519 key pair R
 hpke_ikm   = HKDF-Expand(PRK_r, "aeyo-vault/1 recovery hpke", 32)     → DeriveKeyPair (RFC 9180 §7.1.3) → X25519 key pair RH
 ```
 
+Here HKDF-Extract and HKDF-Expand are RFC 5869's, with SHA-256, and the second argument of HKDF-Expand is its `info`.
+
 **The code unlocks everything:**
 - **R** is the vault's root authority (§3.6). The service holds its public key.
 - **RH** has a slot in every genesis and closing entry. So the code opens every generation's secret, and through it
   every batch.
+
+**One deviation, recorded.** RFC 9180 §7.1.3 says the input to `DeriveKeyPair` *"SHOULD have at least Nsk bytes of
+entropy"*, which is 32 bytes for X25519, and that the keys *"have only as much entropy as the provided input
+keying material"*. `hpke_ikm` is 32 bytes long, but carries the code's 125 bits. This spec accepts that:
+- R comes from the same 125 bits, and R is the vault's whole authority. An attacker who could find RH by searching
+  the code would find R with it. So RH is exactly as strong as the code, and no stronger input would change that.
+- 125 bits holds against a classical attacker, and against every vault at once (§8.1).
+- A longer code would cost the person more symbols to write down and type, and buy nothing while R stays at 125
+  bits.
 
 ### 8.3 Recovering
 
@@ -1098,8 +1298,13 @@ reason is the same: the code is a saved secret holding the vault's whole authori
 - **What it cannot protect.** Where the platform's theft protection is off, a thief who knows the passcode can take
   the account, and with it the escrow (§2.2). A device with no biometry gives the passcode holder the code, as the
   platform gives that person no theft protection either.
+- **What it does not check: a change of enrolled biometrics.** Where the platform's theft protection is on, it
+  already keeps a thief who knows the passcode from enrolling a face or finger. Where it is off, the thief can take
+  the account, and the escrow with it, which makes the check moot. In both cases it would cost the owner the code
+  after every re-enrollment of their own.
 
-Escrow holds the code's whole authority, and the person's platform account security then guards it (§2.2).
+The escrowed item holds the code in §8.1's stored form. Escrow holds the code's whole authority, and the person's
+platform account security then guards it (§2.2).
 
 **Ruled by the owner, 2026-10-26: (b). What happens where escrow is unavailable (O4).** The vault is on by default for everyone,
 so any gate here stops someone's sync.
@@ -1120,8 +1325,8 @@ so any gate here stops someone's sync.
 
 - **Every request carries a 16-byte client nonce** (§13.2).
 - **Every response carries:**
-  - `t`, the service's time in milliseconds since 1970-01-01T00:00:00Z, as a `u64`;
-  - an echo of the request's nonce.
+  - `t`, the service's time in milliseconds since 1970-01-01T00:00:00Z, in the `Aeyo-Time` header (§13.2);
+  - an echo of the request's nonce, in the `Aeyo-Nonce` header.
 - **What establishes each property:**
   - that the service stated it: TLS, or Oblivious HTTP's encapsulation where O5 adopts it;
   - that it is fresh: the echoed nonce.
@@ -1130,25 +1335,45 @@ so any gate here stops someone's sync.
     platforms, and `SystemClock.elapsedRealtime` on Android.
   - It takes `t` as the time at the response's arrival, uncertain by the round trip.
   - A response whose round trip exceeds 5 seconds is not used.
-- **The device stores each attestation that passes §9.2** with its monotonic instant. It counts elapsed time from
-  there, and never uses one that did not pass.
+- **The device stores each attestation that passes §9.2** with its monotonic instant, and the platform's identifier
+  for the current boot: the boot session's UUID (`kern.bootsessionuuid`) on Apple platforms, and
+  `Settings.Global.BOOT_COUNT` on Android. It counts elapsed time from there, and never uses one that did not pass.
+- **A monotonic instant from an earlier boot means nothing,** since both clocks restart at boot. A device whose boot
+  identifier has changed since its last pass treats that pass as more than an hour old (§9.2), and counts elapsed time
+  as 0 until it passes again, as the merge layer already does after a reboot.
 
 ### 9.2 The check against Roughtime (M10)
 
 **A check runs:**
+- at vault creation, before the genesis entry;
 - at pairing and at recovery, before the first write;
-- when the app becomes active, if the last attestation that passed is more than an hour old.
+- when the app becomes active, if the last attestation that passed is more than an hour old, or is from an earlier
+  boot (§9.1).
 
 **The check:**
-1. Take a fresh attestation `t` from the vault service.
+1. Take a fresh attestation `t` from the vault service, and note the monotonic instant `a_t` at which its response
+   arrived.
 2. Pick at least 3 servers at random from the pinned list (§9.3), from at least 3 different operators.
 3. Query them in sequence with **Roughtime version 1** (RFC 10049), each request carrying the server's `SRV` tag:
    - over UDP to port 5319, falling back to TCP as the RFC advises;
-   - chaining the nonces as §8.2 of the RFC says: the first is random, and each next one is `H(previous response ‖ rand)`.
+   - **twice through, in the same order,** since the RFC's §8.2 says *"it is necessary for clients to repeat the
+     query sequence twice with the servers in the same order"*;
+   - chaining the nonces as the RFC's §8.2 says. The first nonce is 32 random bytes. Each next one is
+     `H_R(resp ‖ rand)`, where `resp` is the entire previous response, its `ROUGHTIM` header included, and `rand` is
+     32 fresh random bytes. **`H_R` is the RFC's own `H`, the first 32 bytes of SHA-512** (RFC 10049 §5.3.1), not
+     this spec's SHA-256.
 4. Validate each response as §5.4 says. Check every pair for causal consistency as §8.2 says. Discard any response
-   whose round trip exceeds 5 seconds.
-5. **The attestation passes if at least 2 valid, consistent responses each agree with it:**
-   `|t/1000 − (MIDP + elapsed since that response)| ≤ RADI + S`, with **slack S = 10 seconds**.
+   whose round trip exceeds 5 seconds. Note the monotonic instant `a_i` at which each response `i` arrived.
+5. **The attestation passes if at least 2 valid, consistent responses, from 2 different operators, each agree with
+   it.** Response `i` agrees when
+
+   ```
+   | (t + (a_i − a_t)) / 1000  −  MIDP_i |  ≤  RADI_i + S,     with slack S = 10 seconds
+   ```
+
+   Every Roughtime response arrives after the attestation, so `a_i − a_t`, in milliseconds, is never negative: it
+   carries `t` forward to the moment response `i` arrived. MIDP and RADI are in seconds (RFC 10049 §4.1.4,
+   §5.2.5). S covers both round trips, each at most 5 seconds.
 
 **Why these numbers.**
 - RFC 10049 §8.1 asks for at least three servers not run by the same parties.
@@ -1190,8 +1415,8 @@ version 1.
 **Until the quorum can be met, the fallback is HTTPS `Date`:**
 - The source is the `Date` header (RFC 9110 §6.6.1) of 3 pinned HTTPS origins run by 3 different operators, none of
   them Aeyo, fetched over TLS 1.3 with the certificate validated.
-- The pass rule is the same, at 1-second granularity: at least 2 must agree with `t` within 1 + S seconds, after
-  allowing for each fetch's round trip.
+- The pass rule is §9.2's step 5, with each `Date` header's seconds in place of `MIDP_i` and 1 in place of `RADI_i`,
+  since `Date` has 1-second granularity: at least 2, from 2 different operators, must agree.
 - It is weaker than Roughtime: there is no proof of malfeasance, and it trusts the web's certificate authorities.
 - The device records which source passed each check.
 - The fallback is retired once the Roughtime quorum holds.
@@ -1203,7 +1428,7 @@ version 1.
 | Device | What it does |
 |---|---|
 | **Holds one that passed before** | Keeps it, and keeps writing with elapsed time counted from it. After a reboot it cannot know the elapsed time, and the merge layer handles that. It retries the check with RFC 10049 §5's back-off. |
-| **Has never held one** (pairing, recovery) | Does not finish joining. It shows that it is finishing setup by checking the time, and retries. It never writes before a pass (M3). |
+| **Has never held one** (vault creation, pairing, recovery) | Does not write the genesis entry, or does not finish joining. It shows that it is finishing setup by checking the time, and retries. It never writes before a pass (M3). |
 | **Its clock is so far off that TLS fails** | Can do neither. It asks the person to set the date and time automatically. |
 
 ## 10. Gaps, withholding and snapshots
@@ -1224,9 +1449,12 @@ Here `g` is the generation the batch is sealed under.
   with one signed content.
 - **A removed device cannot compute any handle made after its removal.** Without that, a service in collusion with it
   could map handles to authors.
-- **A gap fetch for `(d, n)` sends the handles for every generation that batch could be under,** at most 16 in one
-  request. Those are the generations from the one `d`'s previous batch is under, to the current one. Only one of them
-  can match.
+- **A gap fetch for `(d, n)` sends the handles for every generation that batch could be under.** Those are the
+  generations from the one `d`'s batch `n − 1` is under, to the current one, or to the one whose closing entry removed
+  `d`. Where the device does not hold `d`'s batch `n − 1`, they start at the generation in which the log added `d`. One
+  lookup request carries at most 64 handles (§13.3), and more take several requests.
+- **Within one generation, both branches of a forked chain share a handle,** since the handle names only `(d, n)`. A
+  lookup returns every envelope stored under a handle, so it finds both.
 
 ### 10.2 Routine sync, and filling a gap (M5)
 
@@ -1243,18 +1471,30 @@ Here `g` is the generation the batch is sealed under.
 
 Every batch carries:
 - its author's chain link;
-- its author's **view**: for each author, the highest contiguous batch number applied, and that batch's hash;
+- its author's **view** of every other member's chain;
 - the newest log entry its author had applied.
+
+**The view, exactly.** It lists every device that is a member at the log entry the batch names as its log head seen,
+other than the batch's author:
+- one entry for each branch of that device's chain the author has applied, and at most 2: the two whose numbers are
+  highest, and on a tie the lower hash;
+- each entry gives the highest `n` such that the author has applied every batch of that branch from 1 to `n`,
+  including those a snapshot it started from covers, and that batch's hash;
+- a device of which the author has applied nothing has one entry, with `n = 0` and a zero hash;
+- entries are in strictly ascending order of (device id, `n`, hash).
+
+A vault has at most 15 members, so a view has at most 28 entries. A removed device is never listed: the closing entry
+that removed it fixes its heads (§3.4).
 
 This is a version vector carried in every batch, with signed per-author heads. For one to fifteen writers, the sources
 surveyed found nothing cheaper that still detects across authors.
 
 | What a device sees | What it means | What the device does |
 |---|---|---|
-| A view names `(a, n, h)`, it holds `(a, n)`, and the hash differs | Two batches signed by `a` at one number: a clone | §6.4 |
+| A view names `(a, n, h)`, it holds `(a, n)`, and the hash differs | A claim by the view's author, not yet evidence | It looks `(a, n)` up by handle (§10.1). **Two batches validly signed by `a` at one number are a clone** (§6.4). If no batch at `(a, n)` with hash `h` is produced within 24 hours, it reports the view's author as faulty (§10.6), never `a`. |
 | A view names `(a, n)`, and the service cannot produce it for 24 hours | Withheld, or lost. Not when `a` is removed and `(a, n)` is beyond its final heads: that batch is refused, not withheld (§3.4). | Tells the person (§10.6) |
 | A view names a log entry it does not hold, or a different hash at that index | The log is forked, or behind | It fetches the log. If the entry is still missing, or differs, it tells the person (§10.6). |
-| A batch's `prev` does not match its predecessor's hash | A forged or substituted batch | Refuses it. Only a member's key can sign a batch, so this needs a bad author. |
+| A batch's `prev` names no batch the device holds at `(a, n − 1)` | A gap, or a fork in `a`'s chain | It accepts the batch under §3.4's rules, and looks up `(a, n − 1)`. A validly signed batch there with the hash `prev` names is the other branch of a clone (§6.4). If none is produced within 24 hours, it is withheld (§10.6). |
 | Nothing new from another member for a long time | **Nothing.** The member may simply be idle. | Nothing |
 
 **A device alone cannot prove that it has seen everything.**
@@ -1281,11 +1521,30 @@ The member rebuilds its state from the vault:
      because it names that batch. The rebuild skips it and starts from another eligible snapshot (§10.5), or from
      none.
 3. It keeps its own signed batches, and uploads any the service lacks.
+4. **It recomputes its clock.** The merge layer keeps its clock apart from its merged state, and the clock learned
+   every stamp the excluded batches carried. So the rebuild recomputes the clock's learned maximum from the batches it
+   now applies, without the excluded ones, and never below the highest stamp this device has itself issued.
 
 **A rebuild alone shows the person nothing.** It happens under an honest service, and the two cases look the same
 from inside one device. A fork is told to the person only when views are compared and differ (§10.3, §10.6).
 
-The rebuild is the fold the merge layer already performs for a new device, so it asks nothing new of the merge layer.
+The rebuild is the fold the merge layer already performs for a new device. Step 4 is the one thing it asks of the
+merge layer beyond that.
+
+**What a rebuild cannot undo, stated as limits:**
+- **Its own writes in between keep their stamps.** A write this device made after it applied an excluded batch, and
+  before the rebuild, was stamped after that batch's stamps. Such a write stands, and it carries its stamp to every
+  member. So an excluded batch whose stamp lies just below the horizon can still bring the vault to the horizon, by
+  way of the writes it pulled forward (M13, §12). Since the window of §3.4's cost 1 is about a second, this needs the
+  device to write in that second.
+- **A rebuild can find no clean snapshot to start from.** Pruning keeps at least one snapshot that covers every pruned
+  batch (§10.5), but all such snapshots can later become tainted. A snapshot is tainted only when its author applied a
+  batch that a later closing entry's heads exclude: a batch that landed between that entry's catch-up and its
+  landing, and that the author applied before it read the entry. Pruning behind it then needs every member's later view to cover it, which takes their routine
+  ticks (§11.1), so the closing entry must land well after its catch-up. That takes a closer that keeps losing races
+  and retries with its first heads (§3.4). When it happens, the member cannot rebuild from the vault. It keeps its
+  state with the excluded batch applied, and differs from the other members in what that batch did. This draft
+  states the limit and does not repair it.
 
 ### 10.5 Snapshots (M6, M12)
 
@@ -1296,6 +1555,23 @@ batch, which is the held ops. Beside the payload it carries:
 |---|---|
 | **Coverage** | For every author: the batch numbers the snapshot reflects, as ranges, and every head of that author's covered batches, as (`n`, batch hash). An author with no fork has one head. A forked author has one per branch (§6.4). |
 | **Unapplied** | Every batch the merge layer holds unapplied, each as its full signed inner content, so each can still be verified against its author's key. |
+
+**Their layout,** inside the inner plaintext after the view (§5.1):
+
+```
+coverage   = u16 author count, then for each author, in strictly ascending order of device id:
+               device id                  16
+               u16 range count, then each range as u64 first || u64 last,
+                 with first ≤ last, in ascending order, and no two ranges touching or overlapping
+               u8 head count, at least 1, then each head as u64 n || batch hash 32,
+                 in strictly ascending order of (n, hash)
+unapplied  = u32 count, then each as u32 length || that many bytes:
+               the batch's inner plaintext from inner version through payload, then its 64-byte signature
+```
+
+Coverage lists every author of which the snapshot reflects at least one batch, removed devices included, since a
+snapshot can reflect a removed device's pinned batches. Unapplied lists batches in ascending order of (device id,
+`n`, batch hash).
 
 **Who writes one, and when:**
 - Any member MAY write a snapshot once 1000 batches have arrived since the last one, or before pruning.
@@ -1324,10 +1600,15 @@ batch, which is the held ops. Beside the payload it carries:
 
 ### 10.6 What the person sees
 
-**A detected clone, withholding, or fork is told to the person on the device that found it.** The notice:
+**A detected clone, withholding, fork, or faulty device is told to the person on the device that found it.** The
+notice:
 - is calm;
 - names the device, where one is known;
 - does not block the app.
+
+**A faulty device** is one whose batch named a change of another device's that no device can produce (§10.3). The
+notice says that this device may be faulty, and offers to remove it. It never says the other device is running twice:
+only two signed batches show that (§6.4).
 
 Detection never wipes anything, and never stops sync.
 
@@ -1388,24 +1669,40 @@ When the merge layer reports that a device can no longer write:
 ### 13.1 Transport
 
 - HTTPS, over TLS 1.3, to the vault service's origin. If O5 adopts it, each request is instead encapsulated with
-  Oblivious HTTP (RFC 9458) and sent through the relay.
-- Bodies are the binary structures of §5 and §6, or the short binary lists below, with integers big-endian.
+  Oblivious HTTP (RFC 9458) and sent through the relay. The request inside is the same in both modes.
 - Every path below is under `/v1`.
+- **Path parameters** are base64url without padding (RFC 4648 §5): a vault id `{v}` and a mailbox id `{m}` are 22
+  characters, and the code's public key `{R}` is 43.
+- **Query parameters** are decimal ASCII integers, with no sign and no leading zeros.
+- **Bodies** are `application/octet-stream`: the binary structures of §5, §6 and §7, or the short lists below, with
+  integers big-endian. A request with no body has an empty one.
 
 ### 13.2 Authenticating with no account
 
-**There is no account, password or session.** A request is authenticated by one header:
+**There is no account, password or session.** Every request carries a nonce, and an authenticated one carries a
+signature:
 
 ```
-Aeyo-Auth: base64url( authoriser u8 || generation u32 || nonce 16 || signature 64 )
-signature = Ed25519( key, "aeyo-vault/1 request" || method || path || vault_id || u32(generation) || nonce || H(body) )
+Aeyo-Nonce: base64url( nonce 16 )                                       on every request
+Aeyo-Auth:  base64url( authoriser u8 || generation u32 || signature 64 ) on an authenticated request
+
+signature = Ed25519( key,
+    "aeyo-vault/1 request"
+    || u16(len(method)) || method
+    || u16(len(target)) || target
+    || vault_id || u8(authoriser) || u32(generation) || nonce || H(body) )
 ```
 
-`key` is either:
-- the given generation's credential (authoriser `1`);
-- the code's key R (authoriser `2`, generation `0`).
-
-For `GET /recovery/…`, where the vault id is not yet known, `vault_id` is 16 zero bytes.
+- `method` is the request's method in upper-case ASCII.
+- `target` is the request target exactly as sent, in origin form: the path from `/v1/`, then `?` and the query
+  string where there is one. Under Oblivious HTTP it is the encapsulated request's own path and query.
+- `H(body)` is SHA-256 of the body's bytes, and of zero bytes when there is none.
+- `key` is either:
+  - a generation's credential (authoriser `1`, and that generation's number);
+  - the code's key R (authoriser `2`, generation `0`).
+- For `GET /recovery/…`, where the vault id is not yet known, `vault_id` is 16 zero bytes.
+- The service verifies the signature as §6.2 says for Ed25519, under the credential the log installed for the given
+  generation, or under the vault's R.
 
 **Replay** gains nothing:
 - uploads are stored once per identical envelope;
@@ -1415,26 +1712,66 @@ For `GET /recovery/…`, where the vault id is not yet known, `vault_id` is 16 z
 So there is no server challenge. The nonce exists for the time attestation (§9.1).
 
 **Every response carries:**
-- `Aeyo-Time`: the attested milliseconds;
-- `Aeyo-Nonce`: the request's nonce, echoed.
+- `Aeyo-Time`: the attested time, in milliseconds since 1970-01-01T00:00:00Z, as decimal ASCII;
+- `Aeyo-Nonce`: the request's nonce, echoed exactly.
+
+**Why not HTTP Message Signatures (RFC 9421).** RFC 9421 is a framework that each application must profile: its §1.4
+says an application *"MUST specify, at a minimum"* which components are covered, their Structured Field types, how
+keys are found, and which algorithms are allowed. A profile for this service would fix the same fields as the string
+above. It would add, in the audited crate, Structured Field serialization for the signature base, and RFC 9530's
+`Content-Digest` to cover the body, which RFC 9421 does not cover on its own (§7.2.8). Its gain is signatures that
+survive intermediaries that rewrite messages, and none stands between a device and the service: the request arrives
+intact over TLS, or inside Oblivious HTTP's encapsulation. The signature itself is RFC 8032's Ed25519. Only its
+framing is this spec's, as every other format here is.
 
 ### 13.3 Endpoints
 
 | Method and path | Auth | Request | Response | Errors |
 |---|---|---|---|---|
-| `POST /vaults` | none; the genesis entry is signed by the code | a genesis entry | `201` | `409` the vault id exists |
-| `GET /vaults/{v}/log?from={i}` | the current credential, R, or a retired credential, which reads only up to the entry that retired it | | `200` entries `i`… as length-prefixed bytes | `403`, `410` after an erase that drops the log |
-| `POST /vaults/{v}/log` | none beyond the entry's own authoriser signature | one entry | `201` its index | `409` with the head's index and hash: does not continue the head. `429` with `Retry-After`: T rule. `403`: bad authoriser, or a non-zero new recovery key that the code did not authorise. `410`: erased. |
-| `POST /vaults/{v}/batches` | the current credential | one envelope (§5) | `201` its arrival sequence | `409` with the head: the generation is retired. `413`: over the size limit. `400`: the envelope's generation is not current. |
-| `GET /vaults/{v}/batches?after={seq}&limit={k}` | the current credential, or R | | `200` (sequence, envelope) pairs, plus the log head's index and hash | `403`, `410` |
-| `POST /vaults/{v}/batches/lookup` | the current credential, or R | up to 64 handles | `200` the envelopes found, with sequences | `403`, `410` |
-| `POST /vaults/{v}/batches/prune` | the current credential | handles to delete | `204` | `403` |
-| `GET /recovery/{R-public-key}` | R | | `200` the vault id | `404` |
-| `PUT /mailbox/{m}` | none | one sealed pairing message, at most 16 KiB | `201` | `409` already holds one |
-| `GET /mailbox/{m}` | none | | `200` the message, which is then deleted. The request waits up to 30 seconds. | `404` |
+| `POST /vaults` | none; the genesis entry is signed by the code | a genesis entry | `201` | `409`: the vault id exists, or another vault holds this R |
+| `GET /vaults/{v}/log?from={i}` | the current credential, R, or a retired credential, which reads only up to the entry that retired it | | `200`: entries from index `i` | `403` |
+| `POST /vaults/{v}/log` | none beyond the entry's own authoriser signature | one entry | `201`: `u64` index | `409`, with the head: does not continue the head. `429` with `Retry-After`: T rule. `403`: bad authoriser, or a non-zero new recovery key that the code did not authorise. `410`: erased. |
+| `POST /vaults/{v}/batches` | the current credential | one envelope (§5) | `201`: `u64` arrival sequence | `409`, with the head: the generation is retired. `400`: the generation is not one the log has installed. `413`: over the size limit. |
+| `GET /vaults/{v}/batches?after={seq}&limit={k}` | the current credential, or R | | `200`: a page | `403`, `410` |
+| `POST /vaults/{v}/batches/lookup` | the current credential, or R | `u8` count, 1 to 64, then that many 16-byte handles | `200`: a page | `403`, `410` |
+| `POST /vaults/{v}/batches/prune` | the current credential | `u16` count, 1 to 1024, then that many 16-byte handles | `204` | `403`, `410` |
+| `GET /recovery/{R}` | R | | `200`: the 16-byte vault id | `404` |
+| `PUT /mailbox/{m}` | none | one pairing message, exactly 3730 bytes (§7) | `201` | `409`: the mailbox has had its one `PUT` (§7). `400`: another length. |
+| `GET /mailbox/{m}` | none | | `200`: the message, which is then deleted. The request waits up to 30 seconds. | `404` |
 | `GET /time` | none | | `204`, with the time headers | |
 
-Rate limits against abuse apply per vault and per network address. They are operational, not part of this protocol.
+**The bodies the table names:**
+
+```
+head     = u64 index || hash 32                        the log's newest entry, and H of its bytes
+entries  = u32 count, then each as u32 length || the entry's bytes, in ascending index order
+page     = head || u16 count, then each as u64 arrival sequence || u32 length || envelope,
+           in ascending arrival sequence
+```
+
+- **A log read** returns entries from `i` onward, as many as the service chooses to put in one response, and at least
+  one where any exists. A device reads on from the index after the last it received. A retired credential's read
+  ends at the entry that retired it. After an erase, the log is served to its end, the erase entry included (§3.7).
+- **A batch read** returns batches whose arrival sequence is greater than `seq`, at most `k`, with `k` from 1 to 256.
+- **A lookup** returns every envelope stored under each handle it names, two under one handle included (§10.1), and
+  nothing for a handle the service lacks.
+- **The head in a page is read with the page,** in one consistent step: no closing entry that landed before a batch in
+  the page is missing from the log up to that head. So a device that applies the log to the head before the page's
+  batches (§3.4) holds every closing entry that bears on them.
+- **`409` with the head** has the `head` structure as its body.
+- **`Retry-After`** is in whole seconds.
+
+**What the service guarantees, beyond the table:**
+- **An upload and a closing entry are ordered.** An upload under generation `g` is stored, and given its sequence,
+  only while `g` is current. Once the closing entry that retires `g` has landed, every upload under `g` is refused. An
+  upload is never both stored and refused.
+- **An identical envelope is stored once.** A retried upload of the same bytes gets the same arrival sequence back
+  (§5.3).
+- **R is unique.** The service refuses a vault whose R another vault holds, so a recovery lookup finds exactly one
+  vault.
+
+Rate limits against abuse, and the largest envelope accepted, are operational, and not part of this protocol. They
+apply per vault and per network address.
 
 ### 13.4 Everything the service stores and can observe: the published claim
 
@@ -1510,7 +1847,7 @@ service is ciphertext, plus only the metadata §13.4 lists.**
    - They must not appear in any request to the vault service.
    - Anywhere else, they may appear only where you shared them. A shared cart's items go to the relay, by design.
 5. **Run this repo's inspector** over the vault requests. It is a standard-library Python script, published with the
-   reference implementation. It parses each request by §5, §6 and §13, and checks that:
+   reference implementation. It parses each request by §5, §6, §7 and §13, and checks that:
    - the clear fields are exactly those §13.4 lists;
    - each ciphertext's bytes are statistically indistinguishable from random;
    - each envelope's length is a size class (§5.4).
@@ -1530,7 +1867,14 @@ service is ciphertext, plus only the metadata §13.4 lists.**
 - **O3:** (a).
 - **O4:** (b).
 
-**O5 is open.** Until it is ruled, only remedy (a)'s claim may be made (§11.2).
+**How draft 0.2 bears on the rulings.**
+- **O1:** every erase, the code's included, keeps the log as the tombstone, so every device can verify it (§3.7).
+- **O2:** the service and every member now refuse a member's entry that replaces either of the code's keys (§6.7).
+- **O3:** a device another member removes can verify the removal before it deletes its copy, and never deletes on an
+  entry it cannot verify (§6.6). A valid removal by a thief who knows a passcode still deletes, as O3(a) accepts.
+
+**O5 is open.** Until it is ruled, only remedy (a)'s claim may be made (§11.2). Under every option, request patterns
+still let the service estimate what §13.4's second table lists.
 
 | | Decision | Options | Recommended | Why, in one line |
 |---|---|---|---|---|
@@ -1566,14 +1910,20 @@ service is ciphertext, plus only the metadata §13.4 lists.**
 - NIST SP 800-38D. *Galois/Counter Mode (GCM) and GMAC*, §8.3.
 - Piotrowska, Hayes, Elahi, Meiser, Danezis. *The Loopix Anonymity System.* USENIX Security 2017, Abstract and §2.
 - RFC 2119, RFC 8174. Key words for requirement levels.
+- RFC 4648. Base-N encodings, §5 (base64url).
 - RFC 5869. HKDF.
-- RFC 8032. EdDSA, §5.1.5.
+- RFC 7748. Elliptic curves for security (X25519), §5.
+- RFC 8032. EdDSA, §5.1.5, §5.1.7.
 - RFC 8439. ChaCha20 and Poly1305.
 - RFC 8452. AES-GCM-SIV.
 - RFC 9110. HTTP Semantics, §6.6.1.
-- RFC 9180. Hybrid Public Key Encryption, §5.1.2, §7, §7.1.3, Appendix A.
-- RFC 9420. The Messaging Layer Security (MLS) Protocol, §16.3, §16.4.1, §16.9, §16.11, §16.12.
-- RFC 9458. Oblivious HTTP, §1, §2.1.
+- RFC 9180. Hybrid Public Key Encryption, §5.1, §5.1.2, §7, §7.1.3, §9.2.3, §9.7.5, Appendix A.
+- RFC 9420. The Messaging Layer Security (MLS) Protocol, §7.6, §12.4.1, §12.4.2, §12.4.3.1, §16.4, §16.6, §16.9,
+  §16.11, §16.12.
+- RFC 9421. HTTP Message Signatures, §1.4, §7.2.8.
+- RFC 9458. Oblivious HTTP, §1, §2.1, §7.
+- RFC 9530. Digest Fields.
 - RFC 9578. Privacy Pass Issuance Protocols.
-- RFC 10049. Roughtime, §3, §5, §5.4, §8.1 to §8.4, §9.6, §12.1.
-- `ring` 0.17 documentation (docs.rs); `rust-hpke` and `hpke-rs` READMEs.
+- RFC 10049. Roughtime, §3, §4.1.4, §5, §5.2.5, §5.3.1, §5.4, §8.1 to §8.4, §9.6, §12.1.
+- `ring` 0.17 documentation (docs.rs); `rust-hpke` (`hpke` 0.15.1) and `hpke-rs` (0.8.0) documentation and READMEs;
+  `rust-hpke` source, `src/kem.rs` and `src/kem/dhkem.rs`.
