@@ -160,10 +160,10 @@ These are requirements, stated as interfaces. Later sections cite them as M1 to 
 | Party | Trusted for | May learn | Promised against it | Not promised |
 |---|---|---|---|---|
 | **The person's own devices** (members) | Everything. They hold the keys and the plaintext. | Everything in the vault. | A member cannot write as another member, and cannot remove the recovery code's authority (§3.6). | Protection from a member's own writes. A faulty or hostile member writes like any other, and what it writes stands. M13 is how the person hears that the vault stopped taking writes. |
-| **The vault service operator** (Aeyo, anyone who breaches the service, anyone who compels its operator) | Storing and serving ciphertext. Ordering the membership log (§3.4). Attesting a time, which is checked independently (M10). | §13.4's table and nothing more: no content, no author, no number, no device count. | §2.3's list. In short: it cannot read, forge, alter, misattribute, or let a removed device back in for a member that holds the removal. It cannot set a device's time alone. A withheld, rolled-back or forked view is detected when devices' views meet. | Availability. Deletion: an erase removes ciphertext only as far as the operator honours it (§3.7). Hiding a request's network address and timing (§11). A lone device cannot prove it saw everything (SUNDR §3.2). |
-| **The network** (anyone on the path) | Nothing. | That a device talks to the vault service, and when, and how much. Nothing more while TLS holds, and only §13.4's table if TLS fails. | The same as against the vault service. No guarantee of content or authorship rests on TLS. | Hiding the person's network address. |
+| **The vault service operator** (Aeyo, anyone who breaches the service, anyone who compels its operator) | Storing and serving ciphertext. Ordering the membership log (§3.4). Attesting a time, which is checked independently (M10). | §13.4's two tables and nothing more. What it stores names no content, no author, no number, and not the device count. What it observes by watching requests lets it estimate the device count, and link each device's requests to one another (§13.4). | §2.3's list. In short: it cannot read, forge, alter, misattribute, or let a removed device back in for a member that holds the removal. It cannot set a device's time alone. A withheld, rolled-back or forked view is detected when devices' views meet. | Availability. Deletion: an erase removes ciphertext only as far as the operator honours it (§3.7). Hiding a request's network address and timing (§11). A lone device cannot prove it saw everything (SUNDR §3.2). |
+| **The network** (anyone on the path) | Nothing. | That a device talks to the vault service, and when, and how much. Nothing more while TLS holds, and only what §13.4's tables list if TLS fails. | The same as against the vault service. No guarantee of content or authorship rests on TLS. | Hiding the person's network address. |
 | **The relay operator** (the same company) | Nothing, as far as this protocol is concerned. | Nothing from this protocol. No vault id, key, credential or handle ever reaches the relay, and no relay identifier reaches the vault service. | That the two services share no identifier. | Unlinkability by network address and timing. One operator can hold both logs. M11's remedy, and what it lets Aeyo claim, is open (§11, O5). |
-| **A removed device** | Nothing, from its removal on. | What it held before its removal. Nothing written after. | Every member that holds its removal refuses its later batches. It cannot rewrite its own earlier batches, read anything sealed after its removal, or change the membership (§3.4, §3.5). | Taking back what it already held: no protocol can make a device forget. Undoing what it wrote while a member: those writes stand. |
+| **A removed device** | Nothing, from its removal on. | What it held before its removal, and the membership change that removed it, so that it can verify its removal (§6.6). Nothing else written after. | Every member that holds its removal refuses every batch of it that the removal's heads do not pin. It cannot rewrite its own earlier batches, read anything sealed after its removal, or change the membership (§3.4, §3.5). | Taking back what it already held: no protocol can make a device forget. Undoing what it wrote while a member: those writes stand. Keeping its last writes: those that land in the second before its removal are refused with the rest (§3.4). |
 | **A stolen device, unlocked, before its removal** | Whatever its thief can reach through it. | Everything in the vault, as any member does. | Without the device owner's authentication (biometry or passcode), it can change neither the membership nor the recovery code, and cannot erase. Where the device has biometry set up, the code cannot be shown or used without biometry (§8.4). With the owner's authentication, it can remove the person's other devices, but not for good while the thief lacks the code: the recovery code outranks every device (§3.6). | Its ordinary writes until it is removed: they stand. So a thief who knows the passcode can destroy the person's data, by deleting it or by erasing the vault, and the code cannot undo either (§3.7). On a device with no biometry, the passcode also shows the code. Where the platform's theft protection is off (Stolen Device Protection on iOS, Identity Check on Android), the passcode alone can take the person's platform account, and with it the escrowed code (next row). |
 | **Apple or Google as escrow hosts** | Holding the escrowed recovery code end to end encrypted, where the platform states that it does. | Nothing, while their end-to-end encryption holds. That an item exists. | This layer escrows only where the platform states end-to-end encryption: iCloud Keychain, which Apple lists as end to end encrypted under standard data protection, and Block Store only when it reports end-to-end encryption as available (§8.4). | Protection from anyone who controls the person's platform account and a device passcode. Escrow puts the code's authority inside the platform's own account security. A device passcode alone can be enough to take the account where the platform's theft protection is off: Apple recovers an escrowed keychain with the Apple Account and a device passcode. |
 | **The independent time sources** (§9) | Checking the attested time, together with the vault service. | That a device asked for the time, and when, and from which network address. | A wrong source alone makes the check fail, so the device keeps its last good time. It never makes the device use a wrong one. | Protection when the vault service and enough of the sources are wrong together. |
@@ -179,9 +179,9 @@ These are requirements, stated as interfaces. Later sections cite them as M1 to 
 
 | Requirement | The threat it answers | What this protocol promises |
 |---|---|---|
-| **M1:** refuse a removed device's later batches | **A removed device.** It keeps every key it ever held, and keeps writing. The person removed it because it was lost, sold or stolen, so its later writes are not the person's. | Every member that holds the removal refuses them. An honest service stores none of them, because it refuses the retired credential. A dishonest service can show one to a member only by also hiding the removal from that member, which is a fork: detected, not prevented (§3.4, §3.5, §10). |
+| **M1:** refuse a removed device's later batches | **A removed device.** It keeps every key it ever held, and keeps writing. The person removed it because it was lost, sold or stolen, so its later writes are not the person's. | Every member that holds the removal refuses them. The removal's entry itself names where the device's batches stop, so no party can move that point after the entry is signed. An honest service stores none of them, because it refuses the retired credential. A dishonest service can show one to a member only by also hiding the removal from that member, and that member drops it on reading the removal (§3.4, §3.5, §10.4). |
 | **M5:** fill a gap; see withholding | **The vault service withholding, rolling back, or forking.** It decides what each device is shown. | A device detects a gap in an author's batches, a batch replaced, and a fork, as soon as its view meets another device's. **It cannot prove that it saw everything while it is alone.** No construction can: SUNDR shows that a server can discard a client's changes undetectably whenever the other clients have no other evidence of its activity, and calls fork consistency *"the strongest notion of integrity possible without on-line trusted parties"* (Li et al., OSDI 2004, §3.2). MLS states the same of its delivery service (RFC 9420 §16.9). |
-| **M9:** the fetch names no author or number | **The vault service profiling the person's devices:** which device wrote each batch, how often each is used, and when each is active. | Nothing this protocol sends names a batch's author or number to the service (§3.4, §10.1). **The network address is a side channel this protocol does not close by itself.** Requests from one phone on one network share an address, so the service can group them. §11's Oblivious HTTP remedy closes it, and is open (O5). |
+| **M9:** the fetch names no author or number | **The vault service profiling the person's devices:** which device wrote each batch, how often each is used, and when each is active. | Nothing this protocol stores names a batch's author or number to the service (§3.4, §10.1). **Watching requests is a side channel this protocol narrows and does not close.** A device's own cursors link its fetches, and an upload between two of its fetches is likely its own, so the service can estimate authorship and the device count (§13.4). The network address groups requests too: requests from one phone on one network share one. §11's Oblivious HTTP remedy hides the address, and is open (O5). It does not hide what a request asks for, so it narrows this side channel and does not close it. |
 | **M10:** check the attested time independently | **The vault service lying about the time.** A time in the past held to one device makes that device's writes lose. A time in the future makes them win, and drags every device that learns them forward. | No device uses an attestation that independent sources contradict by more than the slack. The service and the independent sources have to be wrong together (§9). |
 | **M11:** no transport timed by the other | **One operator joining two logs.** The relay knows which relay account a message went to. The vault service sees a batch arrive seconds later. Joined, they link a vault to a relay account, which is a platform user identifier. | No upload is timed by the other transport (§11.1). Unlinkability is not promised: what Aeyo may claim depends on the remedy chosen (O5). Loopix gets its anonymity from cover traffic and brief delays, and defines it against other senders who are online at the same time (Piotrowska et al., USENIX Security 2017, Abstract and §2). Delay alone, and one person's traffic alone, give neither. |
 
@@ -189,8 +189,9 @@ These are requirements, stated as interfaces. Later sections cite them as M1 to 
 
 - **Denial of service.** The vault service can delete, withhold or refuse anything. Devices keep working offline, and
   never wipe because the vault is missing (M7).
-- **Metadata below §13.4's table:** the network address and timing of each request (unless O5 adopts Oblivious HTTP),
-  and the size class of each batch (§5.4).
+- **Metadata that §13.4 lists as observed:** the network address and timing of each request (unless O5 adopts
+  Oblivious HTTP), the patterns its requests make, and the size class of each batch (§5.4). This protocol states what
+  they reveal, and does not hide them.
 - **Side channels on the device**, and a compromised operating system.
 - **Content read after a member is compromised.** Members keep every generation's key, so that a device can read the
   vault's history. So a member compromised later reveals everything written before. Removal and rotation protect what
@@ -242,7 +243,7 @@ These pull against each other:
 | **B. A credential per generation; the service checks each rotation against members' keys** | Every member's public key, so the device count, and which member changed the membership, and when. Not who uploaded. | Uploads under a retired generation. A rotation not signed by a member's key. | A dishonest service's own acceptance of old-generation batches, unless members hold a cutoff (fact 2). | Yes. | Works, but learns more than E for nothing E lacks (below). |
 | **C. A signature that proves "some current member signed" and hides which** (ring or group signature) | The member set's public keys, so the device count. Not who signed. | Any request not signed by a current member, with no shared secret. | The same as B, without a cutoff. | **No.** No RFC or NIST ring or group signature exists. BBS, the nearest, is an IRTF Internet-Draft (draft-irtf-cfrg-bbs-signatures-13, October 2026) on BLS12-381, a curve neither phone platform keeps keys for in hardware. | **Excluded** by §1.4. Worth revisiting if one is standardised. |
 | **D. One-use anonymous tokens** (Privacy Pass issuance, RFC 9578), issued to each device and spent once per upload | Each device's issuance count, which is close to its batch count unless issuance is padded. | Issuing to a removed device. | Tokens already issued, until they expire. Bounding that ties expiry to a generation, which is E plus an issuance protocol. | Yes, but it adds blind RSA or a VOPRF. | Two more primitives buy nothing E lacks. |
-| **E. A credential per generation, checked by the service alone; authority and a removal cutoff, checked by members** | The vault's id, its current generation and that generation's public credential, the recovery code's public key, when the membership changes, and §13.4's batch metadata. **Not the device count, which member did anything, or any batch's author or number.** | Uploads, fetches and log appends under a retired generation. Anything from a party holding neither the current credential nor the recovery code. | The same as B. Here, though, members hold a cutoff, so what a dishonest service accepts anyway is refused by every member that holds the removal. | Yes: signatures, a hash, HPKE (RFC 9180), and an AEAD. | **Recommended.** |
+| **E. A credential per generation, checked by the service alone; authority and a removal cutoff, checked by members** | The vault's id, its current generation and that generation's public credential, the recovery code's public key, when the membership changes, and §13.4's batch metadata. **Nothing it stores or checks tells it the device count, which member did anything, or any batch's author or number.** Watching requests lets it estimate some of these (§13.4), as it could under every option here. | Uploads, fetches and log appends under a retired generation. Anything from a party holding neither the current credential nor the recovery code. | The same as B. Here, though, members hold a cutoff, so what a dishonest service accepts anyway is refused by every member that holds the removal. | Yes: signatures, a hash, HPKE (RFC 9180), and an AEAD. | **Recommended.** |
 | **F. The service knows only handles**, the sealed-sender shape | Nearly nothing. | Nothing. Any client can write anywhere. | Everything, including an erase it cannot authenticate. | Yes. | **Excluded.** It fails M1 and M7 at the service. |
 
 **Why B buys nothing over E.**
@@ -269,7 +270,7 @@ removal (fact 2). §3.4's member-held cutoff closes that, and A, B and C would n
 | The vault id | Yes: 16 random bytes, chosen by the device that creates the vault | Naming the vault. |
 | The recovery code's public signing key | Yes | Accepting the code's acts when no device can act (§3.6). |
 | The current generation number, and every generation's credential public key | Yes | Refusing every generation but the current one. |
-| The membership log | Each entry's public header in the clear, and its body sealed (§6) | Ordering membership changes, and verifying who authorised each one. |
+| The membership log | Each entry's public header in the clear, and its slots and the rest sealed (§6) | Ordering membership changes, and verifying who authorised each one. |
 | The batches | Each one's generation, handle, padded ciphertext, arrival time and arrival sequence (§5) | Storing and serving. |
 
 **The generation credential.**
@@ -277,24 +278,32 @@ removal (fact 2). §3.4's member-held cutoff closes that, and A, B and C would n
 - A signing key pair is derived from that secret (§4.2). Its public half is in the log, and the service holds it.
 - Every upload, fetch and log append carries a signature under the current generation's credential, or under the
   recovery code's key.
-- So the service knows that a member made a request, and never which member.
+- So the credential tells the service that a member made a request, and never which member. What request patterns
+  tell it is a separate matter (§13.4).
 
-**A membership change is two log entries,** a **closing entry** and then a **settling entry**:
-- **The closing entry** starts a new generation. It carries the new generation's secret, wrapped to each remaining
-  member and to the recovery code. It also names who is added and who is removed, sealed.
-- **The settling entry** follows in that new generation. It names each removed device's **final heads**: its newest
-  batch number and hash. For an add it names none.
-- Every change has the same two-entry shape, adds included, so the service cannot tell an add from a removal. If it
-  could, it would learn the device count by counting from the vault's first entry.
+**A membership change is one log entry, the closing entry.** It starts a new generation, and carries three things:
+- **the new generation's secret,** wrapped to each remaining or added member and to the recovery code (§6.3);
+- **the membership part,** sealed under the generation it closes: who acted, who is added, who is removed, and each
+  removed device's **final heads**, its newest batch numbers and their hashes, as the device that closed holds them;
+- **the previous generation's secret,** sealed under the generation it starts, so that a device added later can walk
+  back (§4.2).
+
+Every change has this one shape, adds included. An add names no heads. The service cannot tell an add from a removal
+by the entry. If it could, it would learn the device count by counting from the vault's first entry.
+
+The membership part is sealed under the closed generation so that every device that held it can read the change,
+including a device the change removes. That device holds no slot in the new generation, and still has to tell its
+removal from a broken entry (§6.6). MLS does the same: a Commit is protected *"using keys from the old epoch"*, and
+*"clients need to be prepared to receive a valid Commit message that removes them from the group"* (RFC 9420
+§12.4.1, §12.4.2).
 
 **The service's rules for appending to the log.** Every entry MUST continue the log's head: its index is the head's
 plus one, and it names the head's hash. Beyond that:
 
 | Entry | Authorised by | Accepted when |
 |---|---|---|
-| **Closing** (or erase, §3.7) | The current generation's credential | No closing or erase entry authorised by a credential has landed in the last **T = 60 seconds**. |
+| **Closing** (or erase, §3.7) | The current generation's credential | No closing or erase entry authorised by a credential has landed in the last **T = 60 seconds**, and its new recovery key is zero (§6.7). |
 | **Closing** (or erase) | The recovery code's key | At any time. |
-| **Settling** | The current generation's credential, or the code's key | No settling entry has landed for this generation. At most one per generation. |
 
 **When a closing entry lands, the service, in one step:**
 - appends it;
@@ -311,38 +320,63 @@ From then on:
 
 **Batch uploads never affect the log.** No append waits on them, or fails because of them.
 
-**At members, each author's batches form a chain, and the settling entry pins the removed device's chain.**
+**At members, each author's batches form a chain, and the closing entry that removes a device pins its chain.**
 - Inside the sealed envelope, every batch names the hash of its author's previous batch (§5.3). An author's newest
   batch is therefore a signed head, which pins everything before it.
 - **A member accepts a batch from `d` only if:**
   - its author signature verifies under the key the log lists for `d`; and
-  - either `d` is a current member, or the batch is one of `d`'s final heads, or a batch one of those heads pins.
-- **Between a closing entry that removes `d` and the settling entry that follows it, a member applies none of `d`'s
-  batches it has not already applied.** Once the settling entry lands, the member applies those the final heads pin
-  and refuses the rest.
+  - either `d` is a member at the newest log entry the member has applied, or the batch is one of the final heads
+    that the entry removing `d` names, or a batch one of those heads pins.
+- **When a member applies a closing entry that removes `d`,** it applies those of `d`'s batches the final heads pin,
+  and refuses the rest, whenever they arrive. If it had already applied a batch of `d` that the heads do not pin, it
+  rebuilds without it (§10.4).
+- **A view that names a batch of a removed device beyond its final heads** names a refused batch, not a withheld
+  one. A member never fetches it, and never reports it (§10.3).
 - **A member applies a fetched batch only after it has applied every log entry up to the log head the service served
   with that fetch.** A member needs the current generation's key to open new batches anyway.
 
-**How the cutoff becomes exact.**
-1. When the closing entry lands, the old generation's set of batches is **closed**: the service accepts nothing more
-   under it.
-2. The device that closed fetches every batch, opens them, and reads each removed device's heads over that closed set.
-3. It writes the settling entry.
+**How the cutoff is fixed.** The device that closes, which the rest of this spec calls the closer:
+1. obtains its owner's authentication for the act (§3.6), or derives the code's keys;
+2. **catches up once:** it applies the log to the head the service serves, then fetches and applies every batch up to
+   the arrival sequence the service returns at that moment, asking once for any gap its views name (§10.2). It does
+   not wait for uploads to stop, and does not chase batches that arrive after that fetch;
+3. reads each removed device's final heads from the batches it has now applied (§6.6);
+4. signs the closing entry, with those heads in its membership part, and appends it.
 
-Nothing can race the settling entry's content, because the set it describes no longer changes. If the closing device
-stops before step 3, any member of the new generation, or the code, writes the settling entry instead. Under an honest
-service, any device that writes it computes the same heads.
+If the append fails because the log's head has moved, the closer applies the new entries, and seals and signs its
+entry again on top of them, with the heads it already holds. It does not catch up on batches again, so a retry costs
+one round trip however many batches have arrived. If one of the new entries removes the closer, it stops (§6.6). If
+one removes a device the closer was removing, the closer leaves that device out.
+
+**The heads are inside an entry the closer signs, and the authoriser signs over that.** Once the entry is in the log,
+no party can move them: not the service, which holds no key, and not the removed device, which can only upload. So
+whatever the service accepts or serves afterwards, every member that holds the closing entry refuses every batch of
+`d` that the heads do not pin.
 
 So with an honest service:
-- every batch of `d` that any member applied before seeing the closing entry is in the closed set, and is pinned;
-- every batch of `d` the service could serve after the closing entry is refused at upload;
-- **every member makes the same call on every batch.** The merge layer needs exactly that, since it converges only on
-  equal inputs.
+- every batch of `d` that the closer applied at its catch-up is pinned;
+- every batch of `d` the service could store after the closing entry is refused at upload, since its credential is
+  retired;
+- **every member makes the same call on every batch,** because they all read the same heads. The merge layer needs
+  exactly that, since it converges only on equal inputs.
+
+**What the one-entry shape costs, stated as limits:**
+1. **A removed device's batches that land after the closer's catch-up and before its entry lands are refused.** The
+   window is the closer's signing and one round trip, about a second. Writes the removed device made in that second
+   are lost.
+2. **A member that applied one of them in that window rebuilds** (§10.4). So a rebuild happens under an honest
+   service too. A rebuild alone shows the person nothing. The notice of a fork (§10.6) stays driven by comparing views
+   (§10.3).
+3. **What a rebuild cannot undo** (§10.4) is therefore reachable under an honest service as well, not only after a
+   fork.
+
+The entry does not instead wait for a removed device's uploads to stop, with an append condition such as "no batch has
+arrived since sequence X". A member that keeps uploading could then hold off every closing, the code's included, and
+uploads would again touch the log (§3.5).
 
 **So, for M1:**
-- **Members refuse, by the membership log's order.**
-- The closing entry fixes that order against batch arrivals, by closing the old generation's set at the moment it
-  lands.
+- **Members refuse, by the final heads in the closing entry.**
+- The closer fixes those heads against batch arrivals at its catch-up, and the entry's signatures fix them for good.
 - The service's own refusal of the retired credential is what keeps an honest service from storing anything members
   would refuse.
 
@@ -350,25 +384,29 @@ So with an honest service:
 
 | Moment | What a removed device, or any hostile member, can do | Why |
 |---|---|---|
-| Before the closing entry lands | Upload batches. They fall in the closed set, the final heads pin them, and every member accepts them. | It is a member (§3.2, fact 1). |
+| Before the closer catches up | Upload batches. The closer applies them, the final heads pin them, and every member accepts them. | It is a member (§3.2, fact 1). |
+| Between the catch-up and the closing entry's landing | Upload batches. The service stores them, since the credential is still current, but the heads do not pin them, so every member that holds the closing entry refuses them. A member that applied one first rebuilds (§10.4). | The heads are fixed at the catch-up (§3.4, cost 1). |
 | Racing the closing entry | Land a closing entry of its own first, such as one that removes the device removing it. If it wins, the person's other devices may now be the removed ones. | Any member may remove any member (§3.6). |
-| Delaying the removal | Only by landing entries itself. Uploads delay nothing. An unmodified app appends an entry only on its owner's confirmed act (§3.6), so it cannot. A modified client can win the race at every T boundary, indefinitely. | **Why this cannot be prevented:** the service cannot prefer the honest member's entry without telling members apart, and E exists so that it cannot (M9). Even a service that could tell them apart could not tell which one is honest: both are members. The one authority it can recognise and prefer is the recovery code. |
-| Blocking the recovery code | **Nothing.** Within T of any credential-authorised closing entry, at most one settling entry can land, and the code's entry needs only the log's head. So the code lands on its first or second try, provided two round trips fit in T. If its first try starts after T has run out, a race begins a new window, and the code lands inside it. | §3.4's rules. The code is exempt from T. |
+| Delaying the removal | Only by landing entries itself. **Uploads delay nothing:** the closer catches up once, to the sequence the service returns at that moment, and no append waits on uploads. An unmodified app appends an entry only on its owner's confirmed act (§3.6), so it cannot. A modified client can win the race at every T boundary, indefinitely. | **Why this cannot be prevented:** the service cannot prefer the honest member's entry without telling members apart, and E exists so that it cannot (M9). Even a service that could tell them apart could not tell which one is honest: both are members. The one authority it can recognise and prefer is the recovery code. |
+| Blocking the recovery code | **Nothing.** Within T of any credential-authorised entry, no other credential-authorised entry can land, and the code's entry needs only the log's head. So the code's first try lands, or it loses to one credential-authorised entry and the second lands, provided one round trip fits in T: a retry re-applies the log and does not catch up on batches again (§3.4). If its first try starts after T has run out, a race begins a new window, and the code lands inside it. A member that keeps uploading delays neither try. | §3.4's rules. The code is exempt from T, and uploads never touch the log. |
 | After a bricking entry (below) | Nothing that stops the code, for the same reason. | The same. |
-| After the closing entry lands | Nothing more is stored: its credential is retired. Its batches that are not yet applied wait at every member for the settling entry. | Rotation, and the pending rule. |
-| After the settling entry | Nothing. Every member refuses its batches beyond its final heads. | The heads are member-signed, inside the log. |
+| After the closing entry lands | Nothing more is stored: its credential is retired. Every member that holds the entry refuses its batches beyond the final heads, whenever they arrive. | Rotation, and the heads in the entry. |
 | Rewriting its own past | Nothing. A different batch at an old number does not hash to what its successor names. | The per-author chain, pinned by the final heads. |
-| Reading what follows | Nothing sealed after the closing entry. | The generation rotated, and it has no slot in the entry. |
-| With a dishonest service's help | Have one member apply a batch beyond the final heads. That needs the service to also hide the closing entry from that member, which is a fork. When it comes to light, that member rebuilds its state without the refused batch (§10.4). | A dishonest service can always fork (§3.2, fact 4). MLS states the same of its delivery service, including suppressing the commit that would lock an attacker out (RFC 9420 §16.9). |
+| Reading what follows | Nothing sealed after the closing entry, apart from that entry's membership part, which is sealed under the generation it held so that it can verify its removal (§6.6). It learns who removed it, and the rest of that one change. | The generation rotated, and it has no slot in the entry. |
+| With a dishonest service's help | Have one member apply a batch beyond the final heads, by hiding the closing entry from that member. When the member reads the entry, it rebuilds its state without the batch (§10.4). It cannot make such a batch stand at any member that holds the entry, nor move the heads, which the entry's signatures fix. | A dishonest service can always fork (§3.2, fact 4). MLS states the same of its delivery service, including suppressing the commit that would lock an attacker out (RFC 9420 §16.9). |
 
 **What E leaves open, stated as limits:**
 - **A hostile or faulty member can brick the vault.**
   - It does so with a closing entry whose new secret it wraps to no one else. The service cannot check the sealed
     slots, and could not under B either.
-  - Members detect it, because they find no usable slot, and the recovery code repairs it.
+  - Members detect it: they find no usable slot, though the entry's membership part does not remove them (§6.7). A
+    device the entry does remove can verify that it was removed, because the membership part is sealed under the
+    generation it held (§6.6). So no device mistakes a broken entry for its removal, and the recovery code repairs
+    the broken one.
   - MLS has the same property: a malformed commit can lock members out (RFC 9420 §16.12).
 - **A member can omit the recovery code's slot.**
-  - Members can check that the slot is present and well formed, but not that it opens.
+  - Members cannot check that the code's slot is present. Every slot looks alike, padding included, so that the
+    service cannot count members (§6.3), and that holds for members too.
   - The code then keeps its authority, but cannot read that generation.
   - What was written in a generation that neither a remaining member nor the code can open is lost with it.
 - **A hostile member that keeps appending makes the log grow,** by at most one closing entry per T, until the code
@@ -388,8 +426,13 @@ So with an honest service:
   - replace itself.
 - **The service accepts the code's entries at any generation, and they are exempt from T.** So no member can keep them
   from landing (§3.5).
-- **No device may replace the code's key or remove it, whatever authentication the device presents.** That is what
-  makes a device's eviction of the others temporary: the code can always undo it.
+- **No device may replace the code's keys or remove them, whatever authentication the device presents.** That is
+  what makes a device's eviction of the others temporary: the code can always undo it.
+  - The service refuses a credential-authorised entry that names a new signing key for the code, and members reject
+    one. Members also reject a credential-authorised entry that replaces the code's HPKE key, which the service cannot
+    see (§6.7).
+  - An entry is the code's exactly when the code's key authorises it. A member's entry can never claim to be the
+    code's, and the code's can never claim a member as its actor (§6.7).
 - **Devices do not keep the code.** It is shown once, when the vault is created. Otherwise it is held in escrow,
   which is automatic wherever the platform makes it available (§8.4), or by the person, on paper.
 
@@ -431,8 +474,8 @@ So with an honest service:
 - **Recommended: (a).** It is the only rule under which the code stays the root against every device.
   - (c) lets a thief who knows the passcode take the vault for good.
   - (b) brings back the race the root exists to end, and adds a pending state.
-  - With escrow on, a device can read the code and replace it under (a) anyway. So (a) costs only the person who lost
-    both the paper and the escrow.
+  - With escrow on, a device can read the code and replace it under (a) anyway, acting as the code. So (a) costs only
+    the person who lost both the paper and the escrow.
 
 ### 3.7 Erase
 
@@ -478,22 +521,30 @@ mattered: a thief who knows a device's passcode erases the vault.
 
 ### 3.8 What the vault service learns
 
-§13.4 publishes the full table of what the service stores and learns, as the claim. Under E, in short:
-- **It learns:**
+§13.4 publishes, as the claim, two tables: what the service **stores**, and what it can **observe** by watching
+requests. They differ, and the second is weaker. Under E, in short:
+- **What it stores tells it:**
   - that a vault exists;
   - when its membership changes, but not whether a change adds or removes a device;
-  - when the recovery code acts;
+  - when the recovery code acts, and when it is replaced;
   - that a vault was erased;
   - how many batches there are, and each one's size class, generation, handle and arrival time;
-  - when devices fetch;
-  - the network address and timing of every request, unless O5 adopts Oblivious HTTP.
-- **It does not learn:**
+  - which handles were pruned.
+- **What it stores never tells it:**
   - any content;
   - a batch's author or number;
   - how many devices the vault has;
-  - which device made any request;
   - device names or device public keys;
-  - anything that links the vault to the relay or to another Aeyo service, except by network address and timing (§11).
+  - anything that links the vault to the relay or to another Aeyo service.
+- **What it can estimate by watching requests,** under Oblivious HTTP as well:
+  - which requests come from one device, through each device's cursors;
+  - so roughly how many devices fetch, and which device uploaded each batch;
+  - how many devices the vault has, from the reads under a retired credential that follow each closing;
+  - that a pairing happened;
+  - the network address and timing of every request, unless O5 adopts Oblivious HTTP, and through them, possibly, a
+    link to the relay (§11).
+
+This protocol narrows the second list with two cheap rules (§13.4) and does not claim to close it.
 
 ## 4. Keys and their schedule
 
@@ -554,8 +605,8 @@ handle_key_g = HKDF-Expand(PRK_g, "aeyo-vault/1 handle"     || u32(g), 32)
 ```
 
 - **The credential** is the Ed25519 key pair whose seed is `cred_seed_g`. The service holds its public key (§3.4).
-- **Old generations stay readable.** Each closing entry's sealed body carries the previous generation's secret
-  (§6.2), so a member holding `G_g` can walk back to every earlier generation. This is the same shape as Keybase's
+- **Old generations stay readable.** Each closing entry carries the previous generation's secret, sealed under the
+  generation the entry starts (§6.2), so a member holding `G_g` can walk back to every earlier generation. This is the same shape as Keybase's
   per-user keys, where the previous seed is encrypted under the next generation's key. It is what lets a device added
   later read the vault's whole history.
 - **A removed device** holds every secret up to its removal, and none after.
@@ -580,6 +631,9 @@ r      = 32 random bytes, carried in the object's clear header
 K_obj  = HKDF(salt = r, IKM = batch_root_g (or log_root_g), info = "aeyo-vault/1 object key", L = 32)
 seal   = ChaCha20-Poly1305 (RFC 8439), key K_obj, nonce = 12 zero bytes, AAD = the object's clear header
 ```
+
+This is the batch's shape (§5). A log entry seals two parts, each under a key of the same shape with an `info` of its
+own, so that no two parts of one entry share a key (§6.2).
 
 **Why this shape.**
 - **The usual problem** is many devices sharing one key with random nonces.
@@ -698,6 +752,9 @@ refuses the batch.
 - The batch hash covers neither the generation nor the signature. So a batch resealed under a new generation stays on
   its chain.
 - ECDSA signatures are randomised, and the hash covers no signature, so a fresh signature changes nothing either.
+- **An author uploads its batch `n` only after the service has acknowledged its batch `n − 1`.** So the service
+  never holds an author's batch without the one before it, and a gap in what it holds is a batch it withheld or
+  pruned (§10.5), never one its author has not sent yet.
 - **An author MUST NOT write the signed content of a batch twice.**
   - It keeps every signed batch until the service acknowledges it.
   - It reseals that same signed content when a rotation refuses it (§3.4).
@@ -747,11 +804,16 @@ entry before it.
 | Kind | Code | Authorised by | Starts a generation? | Follows |
 |---|---|---|---|---|
 | **Genesis** | 1 | The code's key | Yes: generation 1 | Nothing. It is index 0. |
-| **Closing** | 2 | The current generation's credential, or the code | Yes | Any entry. |
-| **Settling** | 3 | The new generation's credential, or the code | No | Its generation's closing entry, at most once (§3.4). |
-| **Erase** | 4 | The current generation's credential, or the code | No. It ends the log. | Any entry. |
+| **Closing** | 2 | The current generation's credential, or the code | Yes | Any entry but an erase. |
+| **Erase** | 3 | The current generation's credential, or the code | No. It ends the log. | Any entry but an erase. |
+
+Draft 0.1 had a fourth kind, a settling entry that followed each closing entry with the removed devices' heads. It is
+removed: the closing entry now carries the heads itself (§3.4).
 
 ### 6.2 Layout
+
+An entry is, in order: a clear header, its slots, its sealed previous secret, its sealed membership part, and the
+authoriser's signature.
 
 **The clear header** is what the service reads and checks:
 
@@ -762,40 +824,79 @@ entry before it.
 | vault id | 16 | |
 | index | 8 | `u64` |
 | `prev` | 32 | `H` of the previous entry's full bytes; zeros for genesis |
-| generation | 4 | the generation whose credential authorises this entry; `1` for genesis |
+| generation | 4 | `u32`. For genesis, `1`. For a closing entry, the generation it closes. For an erase, the current generation. |
 | authoriser | 1 | `1` that generation's credential, `2` the recovery code |
 | new credential | 32 | the new generation's Ed25519 public key (genesis and closing), else zeros |
-| new recovery key | 32 | the code's new public signing key (genesis, or a closing entry by the code that replaces it), else zeros |
-| `r` | 32 | the body key's salt |
-| slot count | 1 | 16 for genesis and closing, else 0 |
+| new recovery key | 32 | the code's public signing key R: in genesis, and in a closing entry by the code that replaces the code; else zeros |
+| `r` | 32 | the salt for both sealed parts' keys |
+| slot count | 1 | 16 for genesis and closing, 0 for erase |
+
+**Then, after the header:**
+
+| Field | Size | Meaning |
+|---|---|---|
 | slots | 80 each | §6.3 |
-| body length | 4 | |
-| body | variable | sealed (below) |
+| previous secret | 48 | closing only: `G_g`, sealed, then its 16-byte tag. Absent from genesis and erase. |
+| membership part | 2048 + 16 | sealed, then its 16-byte tag (below) |
 | authoriser signature | 64 | Ed25519 by the authoriser over `"aeyo-vault/1 log" ‖` every byte above |
 
-**The body** is sealed with ChaCha20-Poly1305. Its key is derived as in §4.4, from the log root of the generation the
-entry starts (genesis, closing) or is part of (settling, erase). Its associated data is every clear byte before the
-body. Its plaintext is padded with zero bytes to 2048 bytes, so every entry's body has the same size:
+**The two sealed parts** are each ChaCha20-Poly1305 with a 12-byte zero nonce, as in §4.4, and with their own keys:
 
-| Kind | Body plaintext |
-|---|---|
-| **Genesis** | the first device: its id, its P-256 public key (65 bytes, SEC1 uncompressed), its HPKE public key, and a name of at most 64 bytes of UTF-8; the code's HPKE public key |
-| **Closing** | the actor; the previous generation's secret `G_g`; the device added, if any, as in genesis (a closing entry adds at most one device); device ids removed; the code's new HPKE public key, if replaced |
-| **Settling** | the actor; for each device the generation's closing entry removed, every final head, as (device id, `n`, batch hash) |
-| **Erase** | the actor |
-| **Every kind** | **if the actor is a member:** its ECDSA signature over `"aeyo-vault/1 log member" ‖` the associated data `‖` the body plaintext before this signature. That signature is made after the owner's authentication (§3.6). |
+| Part | Key | Associated data |
+|---|---|---|
+| previous secret | `HKDF(salt = r, IKM = log_root_{g+1}, info = "aeyo-vault/1 log previous secret", L = 32)`, where `g + 1` is the generation the entry starts | every byte before it: the header and the slots |
+| membership part | `HKDF(salt = r, IKM = log_root of the sealing generation, info = "aeyo-vault/1 log membership", L = 32)` | every byte before it: the header, the slots, and the previous secret |
 
-The actor is `u8` (1 member, 2 the code), followed by the member's device id, or 16 zero bytes for the code.
+**The sealing generation of the membership part** is the generation in the header: the one a closing entry closes,
+the one an erase is part of, and `1` for genesis. So every device that held the closed generation can open the
+membership part of the entry that closed it, including a device it removes (§6.6). One case differs:
+- **A closing entry by the code that holds no `G_g`,** because a member left the code's slot out of generation `g`
+  (§3.5). The code then cannot seal under generation `g`. Its previous secret is 32 zero bytes, and its membership
+  part is sealed under the generation the entry starts.
+- A member reads the previous secret first, with the secret its own slot gives it, and so knows which key the
+  membership part takes. It never tries keys until one opens (§3.2, fact 3).
+- A device with no slot has only generation `g`'s key. On such an entry the membership part does not open for it, so
+  it reports a broken entry and never treats it as its removal (§6.6).
+- Generation `g` stays unreadable to every device that did not already hold it.
+
+**The membership part's plaintext**, in order, padded with zero bytes to 2048 bytes:
+
+| Field | Size | Meaning |
+|---|---|---|
+| actor | 17 | `u8`: `1` a member, `2` the code; then the member's device id, or 16 zero bytes for the code |
+| added count | 1 | `0` or `1`. A closing entry adds at most one device. Genesis adds the first device. |
+| added device | 178 each | device id 16; P-256 public key 65 (SEC1 uncompressed); HPKE public key 32; name length `u8`; name 64, UTF-8, padded with zero bytes |
+| removed count | 1 | |
+| removed devices | 16 each | device ids |
+| head count | 1 | at most 27 |
+| final heads | 56 each | device id 16; batch number `n`, `u64`; batch hash 32 (§5.2). Every head of every device this entry removes (§6.6). |
+| code's HPKE key | 32 | RH's public key: in genesis, and in a closing entry by the code that replaces the code; else zeros |
+| member signature | 64 | **only if the actor is a member:** its ECDSA signature over `"aeyo-vault/1 log member" ‖` the membership part's associated data `‖` every plaintext byte before this signature. It is made after the owner's authentication (§3.6). |
+
+- **Genesis** names the code as its actor, the first device as added, and no removal or heads.
+- **A closing entry** names who acted, what it adds and removes, and the heads.
+- **An erase** names who acted, and nothing else.
+
+The member's signature covers the associated data, so it binds the header, the new credential, every slot and the
+sealed previous secret to the member's act, as well as the change itself.
+
+Every entry of a kind has the same size, so the sizes tell the service nothing beyond the kind.
 
 ### 6.3 Slots
 
 - **Each genesis or closing entry carries 16 slots.**
   - One holds the new generation's secret for each remaining or added member, and one holds it for the code.
-  - The rest are 80 random bytes.
+  - The rest are padding.
 - **A slot** is HPKE base mode to a recipient's HPKE key, with:
   - `info = "aeyo-vault/1 slot" ‖ vault_id ‖ u64(index) ‖ u32(new generation)`;
   - plaintext `G_{g+1}`;
   - so 32 bytes of encapsulated key and 48 bytes of ciphertext.
+- **A padding slot is a real seal too:** HPKE base mode, with the same `info`, of 32 random bytes, to an X25519 key
+  pair generated for that slot alone and then discarded.
+  - Random bytes would not do. A real slot begins with an X25519 public key, whose top bit is always zero
+    (RFC 7748 §5: *"For X25519, the unused, most significant bit MUST be zero"*), and which lies on the curve. Random
+    bytes fail both tests often enough that the service could count real slots across a vault's entries.
+  - With every slot a seal, every slot looks alike, to the service and to members.
 - **Slots are in random order and carry no recipient hint.** A recipient tries each one, at most 16 HPKE opens.
 - **So a vault has at most 15 member devices.** A closing entry that would exceed 15 MUST NOT be written.
 
@@ -817,38 +918,62 @@ The actor is `u8` (1 member, 2 the code), followed by the member's device id, or
     `d`.
   - **If the clone is of another device,** it tells the person that the device appears to be running twice, names it,
     and offers to remove it.
-- **Removing a cloned device:** the settling entry names every head of every branch, so both branches are pinned and
-  nothing more is accepted.
+- **Removing a cloned device:** the closing entry that removes it names every head of every branch (§6.6), so both
+  branches are pinned and nothing more is accepted.
 
 ### 6.5 Adding a device
 
-1. The new device pairs (§7). The member that scanned it, with its owner's authentication, writes a closing entry that
-   adds the new device, with a slot for it.
-2. The same member writes the settling entry, which names no heads.
+1. The new device pairs (§7). The member that scanned it, with its owner's authentication, catches up (§3.4) and
+   writes a closing entry that adds the new device, with a slot for it. The entry names no heads, unless it also
+   removes a device.
+2. The member deposits the pairing message (§7), which is this closing entry's mailbox exchange.
 3. The new device opens its slot and derives the credential. It walks back the generations (§4.2), fetches the log and
    the batches, and passes a time check (§9) before its first write (M3).
 
 ### 6.6 Removing a device
 
-1. A member, with its owner's authentication, or the code, writes a closing entry that names the devices removed.
-   Every other member and the code gets a slot.
-2. Once it lands, that writer fetches every batch and computes each removed device's final heads over the closed set
-   (§3.4). Under snapshots and pruning (§10.5), a head is the newer of what the batches show and what the newest
-   snapshot's coverage records.
-3. It writes the settling entry. If it stops before doing so, any member of the new generation, or the code, writes
-   it.
-4. **A device that reads the closing entry and finds no slot of its own** has been removed. An honest app then deletes
-   its copy of the vault, and tells its user why.
+1. A member, with its owner's authentication, or the code, catches up (§3.4) and writes a closing entry that names
+   the devices removed, and their final heads. Every other member and the code gets a slot.
+2. **The final heads of a removed device `d`** are the newest batches of each branch of `d`'s chain in what the closer
+   has applied:
+   - every batch of `d` the closer has applied that no other batch of `d` it has applied names as `prev`;
+   - where the closer started from a snapshot, the heads of `d` that the snapshot's coverage names (§10.5), unless a
+     batch it applied since names one as `prev`.
+
+   A chain with no fork has one head. A cloned device has one per branch (§6.4). A device that wrote nothing has none,
+   and every batch of it is refused. If the heads would exceed 27, the closer removes fewer devices in this entry, and
+   the rest in the next.
+3. **A device that removes itself** first stops writing, uploads every batch it holds unacknowledged, and names its own
+   newest acknowledged batch as its head.
+4. The closer makes this entry's mailbox exchange (§7).
+5. **A device that reads a closing entry and finds no slot of its own** opens the entry's membership part, under the
+   generation it holds, and runs §6.7's checks on it.
+   - **If the checks pass and the part names it as removed,** it has been removed, verifiably. An honest app then
+     deletes its copy of the vault, and tells its user why.
+   - **Otherwise,** whether the part does not open, a check fails, or the part does not remove it, the entry is broken
+     for this device. It reports a bricked vault, as §6.7 says, and offers recovery with the code. **It never deletes
+     anything on an entry it cannot verify.**
 
 ### 6.7 Checks every member makes on every entry
 
-- The chain: the index, and `prev`.
-- The authoriser's signature, under a credential the log has installed or the code's current key.
-- The generation and the kind follow §6.1.
-- The body opens.
-- The member signature verifies under a key that the log lists for a device that was a member at the previous entry.
-  The code's entries need none.
-- A closing entry carries a well-formed slot that this member can open, unless it removes this member.
+A device makes these checks on every entry, before it applies the entry:
+- **The chain:** the index, and `prev`.
+- **The authoriser:** the signature verifies under the credential the log installed for the header's generation, or,
+  with authoriser `2`, under the code's current key.
+- **The kind:** the kind and the generation follow §6.1 and §6.2.
+- **The code's keys:**
+  - a non-zero new recovery key is allowed only when the authoriser is `2`;
+  - a non-zero code's HPKE key in the membership part is allowed only when the authoriser is `2`;
+  - the two are both zero or both non-zero: the code is replaced whole, or not at all. In genesis both are non-zero.
+
+  The service checks the first of these, since it reads the header. Only members can check the second.
+- **The sealed parts open:** the previous secret under the generation the entry starts, where this device holds it,
+  and the membership part under its sealing generation (§6.2).
+- **The actor:** the actor is the code exactly when the authoriser is `2`. A member actor's signature verifies under
+  the key the log lists for that device, which MUST have been a member at the previous entry.
+- **The change:** every device the entry removes was a member at the previous entry, and the membership after the
+  entry has at most 15 devices.
+- **The slot:** a closing entry carries a slot that this device can open, unless the entry removes this device.
 
 **A member that finds an entry the service accepted but these checks reject** treats the vault as bricked (§3.5). It
 tells the person, and offers recovery with the code. A closing entry the code writes on top of the bad entry repairs
@@ -873,7 +998,7 @@ the vault. Members then skip the bad entry's content, but keep it in the chain.
 
    That is at most 154 bytes, within a version-10 QR code in byte mode.
 3. **The member scans it.** It shows the device's name, asks for its owner's authentication, and writes the closing
-   entry that adds the device (§6.5), then the settling entry.
+   entry that adds the device (§6.5).
 4. **The member deposits a pairing message at mailbox `m` on the vault service:**
    - sealed with HPKE in **PSK mode** to the new device's HPKE key, with `psk = s` and
      `psk_id = "aeyo-vault/1 pairing" ‖ m`;
@@ -889,6 +1014,14 @@ the vault. Members then skip the bad entry's content, but keep it in the chain.
 - The new device checks that the closing entry it was sent is in the log the service serves, at the index and hash
   given. A service that showed it a different log would be forking it from the member, which is detected when their
   views meet (§10).
+
+**Every closing entry has one mailbox exchange,** so that the exchange does not tell an add from a removal (§13.4).
+- For an add, it is the pairing message above: the member's `PUT`, and the new device's `GET`.
+- For every other closing entry, the closer makes it alone. It draws a fresh random mailbox id, starts a `GET` on it,
+  and `PUT`s random bytes of a pairing message's length. Its `GET` then returns them, and the service deletes them.
+- Every pairing message has one fixed length, so the two cannot be told apart by size.
+- What this does not hide: a new device waits at its mailbox from the moment it shows its QR code, and that waiting
+  shows that a pairing is under way (§13.4).
 
 **What remains:**
 - **The service can drop the message.** Pairing then fails, and the person tries again.
@@ -937,8 +1070,9 @@ hpke_ikm   = HKDF-Expand(PRK_r, "aeyo-vault/1 recovery hpke", 32)     → Derive
 2. It asks the service which vault has R's public key, signing the request with R (§13.2). A mistyped code finds none.
 3. It reads the log, authenticated with R. It opens the code's slot in each generation and walks the secrets back.
 4. It fetches the batches, and passes a time check (§9).
-5. It writes a closing entry signed by the code, which adds itself. It removes any device the person chooses, such as
-   the lost ones. Then it writes the settling entry.
+5. It catches up (§3.4) and writes a closing entry signed by the code, which adds itself. It removes any device the
+   person chooses, such as the lost ones, and names their final heads (§6.6). It makes the entry's mailbox exchange
+   (§7).
 6. The person's other devices that are still members carry on.
 
 ### 8.4 Escrow
@@ -1098,8 +1232,12 @@ Here `g` is the generation the batch is sealed under.
 
 - **Routine sync** fetches every batch after the device's cursor, in the service's arrival order (§13.3). The service
   returns its log head with each page. The device applies the log up to that head before any batch (§3.4).
+- **A device sets its cursor only from what a fetch returned,** never from the arrival sequence its own upload
+  returned. Otherwise its next fetch would name its own upload exactly, and tell the service which batch it wrote
+  (§13.4).
 - **Filling a gap:** a device that holds `(d, n)` but not `(d, n − 1)`, or that sees `(d, n)` named in another
-  batch's view, fetches it by handle.
+  batch's view or in a closing entry's final heads, fetches it by handle. It never fetches a removed device's batch
+  beyond that device's final heads (§3.4).
 
 ### 10.3 What a device can detect, and what it cannot
 
@@ -1114,7 +1252,7 @@ surveyed found nothing cheaper that still detects across authors.
 | What a device sees | What it means | What the device does |
 |---|---|---|
 | A view names `(a, n, h)`, it holds `(a, n)`, and the hash differs | Two batches signed by `a` at one number: a clone | §6.4 |
-| A view names `(a, n)`, and the service cannot produce it for 24 hours | Withheld, or lost | Tells the person (§10.6) |
+| A view names `(a, n)`, and the service cannot produce it for 24 hours | Withheld, or lost. Not when `a` is removed and `(a, n)` is beyond its final heads: that batch is refused, not withheld (§3.4). | Tells the person (§10.6) |
 | A view names a log entry it does not hold, or a different hash at that index | The log is forked, or behind | It fetches the log. If the entry is still missing, or differs, it tells the person (§10.6). |
 | A batch's `prev` does not match its predecessor's hash | A forged or substituted batch | Refuses it. Only a member's key can sign a batch, so this needs a bad author. |
 | Nothing new from another member for a long time | **Nothing.** The member may simply be idle. | Nothing |
@@ -1127,19 +1265,27 @@ surveyed found nothing cheaper that still detects across authors.
   outside the vault service, for example between two devices on one network, would raise this bound. This draft does
   not specify it.
 
-### 10.4 Rebuilding after a fork
+### 10.4 Rebuilding after a removal
 
-A member can find that it applied a batch that a settling entry's heads exclude. That happens only under a fork (§3.5).
-It then rebuilds its state from the vault:
+A member can find that it applied a batch of a removed device that the closing entry's final heads do not pin. It
+then rebuilds. That happens in two ways:
+- **Under an honest service,** the batch landed after the closer caught up and before the closing entry landed, and
+  the member applied it in that second (§3.4, cost 1).
+- **Under a dishonest service,** the service also hid the closing entry from the member for longer (§3.5).
+
+The member rebuilds its state from the vault:
 1. It drops its merged state.
 2. It folds again, the way a newly paired device does: from a snapshot (§10.5) whose coverage includes no excluded
    batch, then every batch after it, excluding the ones beyond the heads.
    - **A snapshot made by a member that had applied an excluded batch is tainted.** Its coverage record shows it,
-     because it names that batch. The rebuild skips it and uses an older one, or none.
+     because it names that batch. The rebuild skips it and starts from another eligible snapshot (§10.5), or from
+     none.
 3. It keeps its own signed batches, and uploads any the service lacks.
 
-The rebuild runs only on a detected fork. It is the fold the merge layer already performs for a new device, so it
-asks nothing new of the merge layer.
+**A rebuild alone shows the person nothing.** It happens under an honest service, and the two cases look the same
+from inside one device. A fork is told to the person only when views are compared and differ (§10.3, §10.6).
+
+The rebuild is the fold the merge layer already performs for a new device, so it asks nothing new of the merge layer.
 
 ### 10.5 Snapshots (M6, M12)
 
@@ -1148,21 +1294,30 @@ batch, which is the held ops. Beside the payload it carries:
 
 | Field | Meaning |
 |---|---|
-| **Coverage** | For every author: the batch numbers the snapshot reflects, as ranges, and the hash of that author's newest covered batch. |
+| **Coverage** | For every author: the batch numbers the snapshot reflects, as ranges, and every head of that author's covered batches, as (`n`, batch hash). An author with no fork has one head. A forked author has one per branch (§6.4). |
 | **Unapplied** | Every batch the merge layer holds unapplied, each as its full signed inner content, so each can still be verified against its author's key. |
 
 **Who writes one, and when:**
 - Any member MAY write a snapshot once 1000 batches have arrived since the last one, or before pruning.
-- **A new device, or a rebuild, MAY start from the newest snapshot** that meets all three conditions:
+- **A new device, or a rebuild, MAY start from a snapshot** that is eligible, meaning it meets all three conditions:
   - its author was a member when it was written;
   - it verifies;
   - it is not tainted.
-
-  The device then fetches every batch the coverage does not include.
+- **It starts from the eligible snapshot whose coverage is greatest, author by author:** one that covers, for every
+  author, every batch that each other eligible snapshot covers. Where no single snapshot does, it takes the one that
+  covers the most batches in all, and on a tie, the one with the lower arrival sequence. Arrival order alone never
+  decides: a snapshot written earlier can arrive later.
+- The device then fetches every batch the coverage does not include. The pruning rule below makes that set complete
+  from any eligible snapshot, so the choice changes how much it fetches, never what it ends up holding.
 
 **Pruning:**
-- A member MAY ask the service to delete batches a snapshot covers. It may ask only once every current member has
-  written a batch whose view covers that snapshot.
+- A member MAY ask the service to delete batches an eligible snapshot covers. It may ask only once every current
+  member has written a batch whose view covers that snapshot.
+- **Before a batch is pruned, every snapshot that does not cover it is pruned,** in the same request. So every
+  snapshot that stays covers every batch that is gone, and a device that starts from any of them can fetch the rest.
+  - A snapshot is itself a batch. So a snapshot may be pruned only when the snapshot the member prunes behind covers
+    it.
+  - A batch that some stored snapshot neither covers nor can be pruned with stays, until a newer snapshot covers both.
 - A device that started from a snapshot reads a missing batch inside the coverage as pruned, not withheld (M12).
 - A missing batch outside the coverage is a gap (§10.2).
 - The service learns which handles were pruned.
@@ -1198,7 +1353,7 @@ Detection never wipes anything, and never stops sync.
 | Remedy | What it changes | Cost | What Aeyo may then claim |
 |---|---|---|---|
 | **(a) The floor alone** (§11.1) | No vault upload lands seconds after a relay delivery, and the reverse. | Batches reach the person's other devices up to about 15 minutes later. | *"The vault service and the shared-cart relay are separate services that share no identifier, and vault traffic is never sent at the moment shared-cart traffic arrives."* **Nothing about linking.** Both services see the device's network address, so the operator could link them by address alone. Not doing so would be a policy, not a property. |
-| **(b) (a), plus Oblivious HTTP** (RFC 9458, Proposed Standard) for every vault request, through a relay run by an operator other than Aeyo | RFC 9458: the gateway *"never sees the Client's IP address"*, and does not learn *"which of the requests it receives are from the same Client"*. It also closes §2.3's M9 side channel, since the vault service can no longer group a device's requests by address. | A contract with a relay operator, and a dependency on it. At least two HTTP requests per request, more bytes, and more computation (RFC 9458 §2.1). The relay operator must not collude with Aeyo. "Check it yourself" loses direct sight of each request, so the app needs a direct mode (§14). | *"The vault service never sees your network address: an independent relay hides it. Vault traffic is not timed by shared-cart traffic. At Aeyo's current scale, timing alone could still let Aeyo link the two, and we say so."* |
+| **(b) (a), plus Oblivious HTTP** (RFC 9458, Proposed Standard) for every vault request, through a relay run by an operator other than Aeyo | RFC 9458: the gateway *"never sees the Client's IP address"*, and does not learn *"which of the requests it receives are from the same Client"*. It also removes the address as a way for the vault service to group a device's requests. It does not stop the requests' own contents from linking them, such as a device's cursors (§13.4), so it narrows §2.3's M9 side channel and does not close it. | A contract with a relay operator, and a dependency on it. At least two HTTP requests per request, more bytes, and more computation (RFC 9458 §2.1). The relay operator must not collude with Aeyo. "Check it yourself" loses direct sight of each request, so the app needs a direct mode (§14). | *"The vault service never sees your network address: an independent relay hides it. Vault traffic is not timed by shared-cart traffic. At Aeyo's current scale, timing alone could still let Aeyo link the two, and we say so."* |
 | **(c) (b), plus cover traffic** | One padded exchange with the vault on every tick, real or dummy. Dummies are a sealed inner kind that members discard. | Battery, data, and the service's storage for dummies, which are prunable. App launches still show up at both services. | *"While the app is open, vault traffic runs at a steady rate, independent of shared-cart traffic."* Not unlinkability: opening the app shows at both. |
 
 **The cheaper mitigation, and why it is not enough.** One connection per request, with no TLS session resumption:
@@ -1208,7 +1363,7 @@ Detection never wipes anything, and never stops sync.
 
 **Open: the owner's call. The timing remedy, and the claim it supports (O5).**
 - **Recommended: (b).** Only a remedy that hides the network address supports any claim beyond "separate services".
-  (b) does, and it also closes M9's side channel.
+  (b) does, and it also narrows M9's side channel, by taking the network address out of it.
 - **(c) is not recommended.** It costs every device battery and data, and app launches still link the two services.
 - **Until the call is made, (a) applies**, since M11 requires it, and only (a)'s claim may be made.
 
@@ -1269,7 +1424,7 @@ So there is no server challenge. The nonce exists for the time attestation (§9.
 |---|---|---|---|---|
 | `POST /vaults` | none; the genesis entry is signed by the code | a genesis entry | `201` | `409` the vault id exists |
 | `GET /vaults/{v}/log?from={i}` | the current credential, R, or a retired credential, which reads only up to the entry that retired it | | `200` entries `i`… as length-prefixed bytes | `403`, `410` after an erase that drops the log |
-| `POST /vaults/{v}/log` | none beyond the entry's own authoriser signature | one entry | `201` its index | `409` with the head's index and hash: does not continue the head. `429` with `Retry-After`: T rule. `409`: second settling entry for a generation. `403`: bad authoriser. `410`: erased. |
+| `POST /vaults/{v}/log` | none beyond the entry's own authoriser signature | one entry | `201` its index | `409` with the head's index and hash: does not continue the head. `429` with `Retry-After`: T rule. `403`: bad authoriser, or a non-zero new recovery key that the code did not authorise. `410`: erased. |
 | `POST /vaults/{v}/batches` | the current credential | one envelope (§5) | `201` its arrival sequence | `409` with the head: the generation is retired. `413`: over the size limit. `400`: the envelope's generation is not current. |
 | `GET /vaults/{v}/batches?after={seq}&limit={k}` | the current credential, or R | | `200` (sequence, envelope) pairs, plus the log head's index and hash | `403`, `410` |
 | `POST /vaults/{v}/batches/lookup` | the current credential, or R | up to 64 handles | `200` the envelopes found, with sequences | `403`, `410` |
@@ -1281,21 +1436,51 @@ So there is no server challenge. The nonce exists for the time attestation (§9.
 
 Rate limits against abuse apply per vault and per network address. They are operational, not part of this protocol.
 
-### 13.4 Everything the service stores and learns: the published claim
+### 13.4 Everything the service stores and can observe: the published claim
+
+The claim comes in two tables. **What the service stores** is fixed by this protocol's formats, and the first table
+is exact. **What it can observe by watching requests** depends on how devices behave over time, and the second table
+gives what an operator can estimate from it. The second holds under Oblivious HTTP as well: Oblivious HTTP hides where
+a request comes from, not what it asks for. RFC 9458 says so of itself: its goal is that requests are *"only linkable
+by their content"* (§7), and it *"removes linkage at the transport layer, which is only useful for an application that
+does not carry state between requests"* (§2.1). A device's cursors are such state.
+
+**What it stores:**
 
 | Item | Stored | For how long | What it tells the service |
 |---|---|---|---|
 | Vault id | Yes | The vault's life, and the tombstone after an erase | That a vault exists. Random, and linked to nothing else. |
 | The code's public signing key | Yes | The vault's life | Nothing beyond the vault. It is used to accept the code's entries, and to find the vault at recovery. |
 | Every generation's credential public key | Yes | The vault's life | How many generations there have been. |
-| Log entries' clear headers | Yes | The vault's life | When the membership changed, whether the code acted, and when an erase happened. **Not** whether a change added or removed a device, or who acted. |
-| Log entries' bodies and slots | Yes, as ciphertext | The vault's life | Nothing. Their sizes are fixed. |
-| Batches' clear headers | Yes | Until pruned or erased | The generation and the handle of each batch. **Not** its author or number. |
+| Log entries' clear headers | Yes | The vault's life | When the membership changed, whether the code acted, whether the code was replaced (a non-zero new recovery key), and when an erase happened. **Not** whether a change added or removed a device, or who acted. |
+| Log entries' sealed parts and slots | Yes, as ciphertext | The vault's life | Nothing. Their sizes are fixed for each kind, and every slot looks alike (§6.3). |
+| Batches' clear headers | Yes | Until pruned or erased | The generation and the handle of each batch. **Not** its author or number. Two different envelopes under one handle are the two branches of a clone (§6.4): that a clone happened, not whose. |
 | Batches' ciphertext | Yes | Until pruned or erased | Its size class. |
 | Arrival time and sequence of each batch | Yes | Until pruned or erased | How many batches, and when. |
-| Pairing messages | Yes, as ciphertext | At most 10 minutes, or until collected | That a pairing is happening, and when. |
+| Pruned handles | As a deletion | | Which batches a snapshot made redundant (§10.5). |
+| Pairing messages | Yes, as ciphertext | At most 10 minutes, or until collected | That a closing entry's mailbox exchange happened (§7). One fixed length, for adds and every other closing alike. |
 | Request metadata: network address, time, endpoint, vault id | In operational logs | **Open:** set by the operator's published log policy | When each vault is used, and from where. Under O5(b), the address is the relay's, not the device's. |
-| Content, device names, device keys, member count, the author or number of any batch, any relay identifier | **Never** | | |
+| Content, device names, device keys, the device count, the author or number of any batch, any relay identifier | **Never** | | |
+
+**What it can observe by watching requests:**
+
+| What it watches | What it can estimate |
+|---|---|
+| Each device's cursors. A fetch that returned up to sequence `Y` is followed, a tick later, by one `after = Y`. The log's `from = i` works the same way. | Which fetches come from one device, and so how many devices fetch. |
+| Uploads between one device's fetches | Which device uploaded each batch, and so, by counting, roughly each device's batch numbers. |
+| Reads under a retired credential after each closing entry. Every member but the closer makes one. | Roughly how many devices the vault has. |
+| A new device waiting at its mailbox before a closing entry | That a pairing is under way, and so, roughly, which closing entries were adds. |
+| Gap lookups | Which handles some device lacks. |
+| Recovery lookups that find no vault | That someone entered a code that matches none. |
+| Without Oblivious HTTP, the network address and timing of every request | All of the above, more easily, and possibly a link to the relay (§11). |
+
+**What this protocol does about the second table,** and no more:
+- a device never sets its cursor from its own upload's sequence (§10.2), so an upload is not tied exactly to the
+  fetch after it;
+- every closing entry has one mailbox exchange (§7), so the exchange itself does not tell an add from a removal.
+
+Neither removes an estimate above. This protocol claims what the first table says. The second is its best account
+of what watching requests reveals, not a promise that nothing else does.
 
 ## 14. Check it yourself
 
@@ -1353,7 +1538,7 @@ service is ciphertext, plus only the metadata §13.4 lists.**
 | **O2** | Replacing a lost recovery code (§3.6) | (a) only the code; (b) a member, delayed and cancellable; (c) a member, at once | **(a)** | Only (a) keeps the code the root against every device. A person without a code can start a new vault. |
 | **O3** | Who may remove whom (§3.6) | (a) any member, and the code; (b) only the code | **(a)** | The code already bounds (a), and (b)'s protection disappears wherever a thief can reach the escrow. |
 | **O4** | What happens where escrow is unavailable (§8.4) | (a) a gate until the code is confirmed; (b) no gate, and a calm ask until it is confirmed or a second device pairs; (c) no gate, and no ask | **(b)** | "On by default" rules out a gate, and the one exposed person should be told. |
-| **O5** | The timing remedy, and the public claim it supports (§11) | (a) the floor; (b) the floor plus Oblivious HTTP through an independent relay; (c) (b) plus cover traffic | **(b)** | Only hiding the network address supports a claim beyond "separate services", and it also closes M9's side channel. |
+| **O5** | The timing remedy, and the public claim it supports (§11) | (a) the floor; (b) the floor plus Oblivious HTTP through an independent relay; (c) (b) plus cover traffic | **(b)** | Only hiding the network address supports a claim beyond "separate services", and it also narrows M9's side channel. |
 
 ## References
 
