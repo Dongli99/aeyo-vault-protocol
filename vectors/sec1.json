@@ -1,0 +1,108 @@
+{
+  "kind": "sec1",
+  "about": "§4.6, §6.4: 'decompress' turns a 33-byte SEC1 compressed P-256 key into the 65-byte uncompressed one; 'validate' checks a 65-byte one is a point of the curve other than the identity.",
+  "vectors": [
+    {
+      "name": "the P-256 generator",
+      "op": "decompress",
+      "input": "036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+      "expect": {
+        "uncompressed": "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"
+      }
+    },
+    {
+      "name": "sec1 key A",
+      "op": "decompress",
+      "input": "0249523ae4cbe70e8404ee93146d09bb7f4568966cbc7915d2623400d2be99740c",
+      "expect": {
+        "uncompressed": "0449523ae4cbe70e8404ee93146d09bb7f4568966cbc7915d2623400d2be99740c043425332c82177bb254b4885dcd07e82ea70a488858b847c756fe7d4668679e"
+      }
+    },
+    {
+      "name": "sec1 key B",
+      "op": "decompress",
+      "input": "038db4f8e7aee8df5aae72cbe9e1916a46f258ad44d10c6a61c756628acd6213e3",
+      "expect": {
+        "uncompressed": "048db4f8e7aee8df5aae72cbe9e1916a46f258ad44d10c6a61c756628acd6213e392c6103dc888a4624efa30233254968e1aac064903c48b150eee0da6b2f5ed2f"
+      }
+    },
+    {
+      "name": "sec1 key C",
+      "op": "decompress",
+      "input": "02248c383d4f2aeccfcda21a4dd911f4905661261f2172d72130e916e6d69825d4",
+      "expect": {
+        "uncompressed": "04248c383d4f2aeccfcda21a4dd911f4905661261f2172d72130e916e6d69825d40135e9188be2f19fa4d8458c94e66d82ca55846edeba425be9da9d09080f848c"
+      }
+    },
+    {
+      "name": "an x that has no y",
+      "op": "decompress",
+      "input": "02654db567bd08af5e400c7973c3cf55fa3f8faa99f97a829c026fdde0890f3fd0",
+      "expect": {
+        "error": "P256PointInvalid"
+      }
+    },
+    {
+      "name": "x >= p",
+      "op": "decompress",
+      "input": "03ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "expect": {
+        "error": "P256PointInvalid"
+      }
+    },
+    {
+      "name": "tag 04 on 33 bytes",
+      "op": "decompress",
+      "input": "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+      "expect": {
+        "error": "Sec1Encoding"
+      }
+    },
+    {
+      "name": "tag 00 on 33 bytes (the identity has only the one-byte encoding 00)",
+      "op": "decompress",
+      "input": "006b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+      "expect": {
+        "error": "Sec1Encoding"
+      }
+    },
+    {
+      "name": "a valid uncompressed key",
+      "op": "validate",
+      "input": "0449523ae4cbe70e8404ee93146d09bb7f4568966cbc7915d2623400d2be99740c043425332c82177bb254b4885dcd07e82ea70a488858b847c756fe7d4668679e",
+      "expect": "ok"
+    },
+    {
+      "name": "y changed: off the curve",
+      "op": "validate",
+      "input": "0449523ae4cbe70e8404ee93146d09bb7f4568966cbc7915d2623400d2be99740c043425332c82177bb254b4885dcd07e82ea70a488858b847c756fe7d4668679f",
+      "expect": {
+        "error": "P256PointInvalid"
+      }
+    },
+    {
+      "name": "tag 02 on 65 bytes",
+      "op": "validate",
+      "input": "0249523ae4cbe70e8404ee93146d09bb7f4568966cbc7915d2623400d2be99740c043425332c82177bb254b4885dcd07e82ea70a488858b847c756fe7d4668679e",
+      "expect": {
+        "error": "Sec1Encoding"
+      }
+    },
+    {
+      "name": "tag 00 on 65 bytes",
+      "op": "validate",
+      "input": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "expect": {
+        "error": "Sec1Encoding"
+      }
+    },
+    {
+      "name": "(0, 0): off the curve",
+      "op": "validate",
+      "input": "0400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "expect": {
+        "error": "P256PointInvalid"
+      }
+    }
+  ]
+}

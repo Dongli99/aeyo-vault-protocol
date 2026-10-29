@@ -29,3 +29,4 @@ pub fn load(relative: &str) -> Value {
 pub fn s<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_else(|| panic!("missing string {key} in {v}"))
 }
+pub mod vecgen;

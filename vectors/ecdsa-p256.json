@@ -1,0 +1,160 @@
+{
+  "kind": "ecdsa-p256",
+  "about": "§4.5: ECDSA P-256 with SHA-256, the 64-byte r || s form. 'batch' mode is FIPS 186-5 verification; 'entry' mode refuses a high-S signature first. 'normalize' gives the low-S form (s <= floor(n/2) = 7fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8).",
+  "vectors": [
+    {
+      "name": "a low-S signature",
+      "op": "verify",
+      "mode": "batch",
+      "public_key": "04fc6f497886fdcb095c05ac465d2441e08836ada57e5f28644f9426b9470303b1366c09e060b60965541116f920bd05d0b9ad3d125753903dcf006036bed52c99",
+      "message": "e4bfaa2de1288f7a2ec6c43a9977688c027f00698bde69bed90f19d49aa4621a317798284f1e6067a22c6045c24d41550446bd0d5d5c23fcdca01bb4d00efc2a",
+      "signature": "7cd8c39c753832985288c272094db657b933a4fcad677377764e9f8e244ea842441595abb4e1bf321c29e396880bc1bc43b0446c25495e0ffb0016537755a324",
+      "expect": "ok"
+    },
+    {
+      "name": "a low-S signature",
+      "op": "verify",
+      "mode": "entry",
+      "public_key": "04fc6f497886fdcb095c05ac465d2441e08836ada57e5f28644f9426b9470303b1366c09e060b60965541116f920bd05d0b9ad3d125753903dcf006036bed52c99",
+      "message": "e4bfaa2de1288f7a2ec6c43a9977688c027f00698bde69bed90f19d49aa4621a317798284f1e6067a22c6045c24d41550446bd0d5d5c23fcdca01bb4d00efc2a",
+      "signature": "7cd8c39c753832985288c272094db657b933a4fcad677377764e9f8e244ea842441595abb4e1bf321c29e396880bc1bc43b0446c25495e0ffb0016537755a324",
+      "expect": "ok"
+    },
+    {
+      "name": "the same signature with s replaced by n - s (high-S): a batch takes it, an entry refuses it",
+      "op": "verify",
+      "mode": "batch",
+      "public_key": "04fc6f497886fdcb095c05ac465d2441e08836ada57e5f28644f9426b9470303b1366c09e060b60965541116f920bd05d0b9ad3d125753903dcf006036bed52c99",
+      "message": "e4bfaa2de1288f7a2ec6c43a9977688c027f00698bde69bed90f19d49aa4621a317798284f1e6067a22c6045c24d41550446bd0d5d5c23fcdca01bb4d00efc2a",
+      "signature": "7cd8c39c753832985288c272094db657b933a4fcad677377764e9f8e244ea842bbea6a534b1e40cee3d61c6977f43e437936b64181ce4074f8b9b46f850d822d",
+      "expect": "ok"
+    },
+    {
+      "name": "the same signature with s replaced by n - s (high-S): a batch takes it, an entry refuses it",
+      "op": "verify",
+      "mode": "entry",
+      "public_key": "04fc6f497886fdcb095c05ac465d2441e08836ada57e5f28644f9426b9470303b1366c09e060b60965541116f920bd05d0b9ad3d125753903dcf006036bed52c99",
+      "message": "e4bfaa2de1288f7a2ec6c43a9977688c027f00698bde69bed90f19d49aa4621a317798284f1e6067a22c6045c24d41550446bd0d5d5c23fcdca01bb4d00efc2a",
+      "signature": "7cd8c39c753832985288c272094db657b933a4fcad677377764e9f8e244ea842bbea6a534b1e40cee3d61c6977f43e437936b64181ce4074f8b9b46f850d822d",
+      "expect": {
+        "error": "EcdsaHighS"
+      }
+    },
+    {
+      "name": "a changed message",
+      "op": "verify",
+      "mode": "batch",
+      "public_key": "04fc6f497886fdcb095c05ac465d2441e08836ada57e5f28644f9426b9470303b1366c09e060b60965541116f920bd05d0b9ad3d125753903dcf006036bed52c99",
+      "message": "e5bfaa2de1288f7a2ec6c43a9977688c027f00698bde69bed90f19d49aa4621a317798284f1e6067a22c6045c24d41550446bd0d5d5c23fcdca01bb4d00efc2a",
+      "signature": "7cd8c39c753832985288c272094db657b933a4fcad677377764e9f8e244ea842441595abb4e1bf321c29e396880bc1bc43b0446c25495e0ffb0016537755a324",
+      "expect": {
+        "error": "EcdsaVerifyFailed"
+      }
+    },
+    {
+      "name": "a changed message",
+      "op": "verify",
+      "mode": "entry",
+      "public_key": "04fc6f497886fdcb095c05ac465d2441e08836ada57e5f28644f9426b9470303b1366c09e060b60965541116f920bd05d0b9ad3d125753903dcf006036bed52c99",
+      "message": "e5bfaa2de1288f7a2ec6c43a9977688c027f00698bde69bed90f19d49aa4621a317798284f1e6067a22c6045c24d41550446bd0d5d5c23fcdca01bb4d00efc2a",
+      "signature": "7cd8c39c753832985288c272094db657b933a4fcad677377764e9f8e244ea842441595abb4e1bf321c29e396880bc1bc43b0446c25495e0ffb0016537755a324",
+      "expect": {
+        "error": "EcdsaVerifyFailed"
+      }
+    },
+    {
+      "name": "a changed r",
+      "op": "verify",
+      "mode": "batch",
+      "public_key": "04fc6f497886fdcb095c05ac465d2441e08836ada57e5f28644f9426b9470303b1366c09e060b60965541116f920bd05d0b9ad3d125753903dcf006036bed52c99",
+      "message": "e4bfaa2de1288f7a2ec6c43a9977688c027f00698bde69bed90f19d49aa4621a317798284f1e6067a22c6045c24d41550446bd0d5d5c23fcdca01bb4d00efc2a",
+      "signature": "7dd8c39c753832985288c272094db657b933a4fcad677377764e9f8e244ea842441595abb4e1bf321c29e396880bc1bc43b0446c25495e0ffb0016537755a324",
+      "expect": {
+        "error": "EcdsaVerifyFailed"
+      }
+    },
+    {
+      "name": "a changed r",
+      "op": "verify",
+      "mode": "entry",
+      "public_key": "04fc6f497886fdcb095c05ac465d2441e08836ada57e5f28644f9426b9470303b1366c09e060b60965541116f920bd05d0b9ad3d125753903dcf006036bed52c99",
+      "message": "e4bfaa2de1288f7a2ec6c43a9977688c027f00698bde69bed90f19d49aa4621a317798284f1e6067a22c6045c24d41550446bd0d5d5c23fcdca01bb4d00efc2a",
+      "signature": "7dd8c39c753832985288c272094db657b933a4fcad677377764e9f8e244ea842441595abb4e1bf321c29e396880bc1bc43b0446c25495e0ffb0016537755a324",
+      "expect": {
+        "error": "EcdsaVerifyFailed"
+      }
+    },
+    {
+      "name": "r = 0",
+      "op": "verify",
+      "mode": "batch",
+      "public_key": "04fc6f497886fdcb095c05ac465d2441e08836ada57e5f28644f9426b9470303b1366c09e060b60965541116f920bd05d0b9ad3d125753903dcf006036bed52c99",
+      "message": "e4bfaa2de1288f7a2ec6c43a9977688c027f00698bde69bed90f19d49aa4621a317798284f1e6067a22c6045c24d41550446bd0d5d5c23fcdca01bb4d00efc2a",
+      "signature": "0000000000000000000000000000000000000000000000000000000000000000441595abb4e1bf321c29e396880bc1bc43b0446c25495e0ffb0016537755a324",
+      "expect": {
+        "error": "EcdsaVerifyFailed"
+      }
+    },
+    {
+      "name": "r = 0",
+      "op": "verify",
+      "mode": "entry",
+      "public_key": "04fc6f497886fdcb095c05ac465d2441e08836ada57e5f28644f9426b9470303b1366c09e060b60965541116f920bd05d0b9ad3d125753903dcf006036bed52c99",
+      "message": "e4bfaa2de1288f7a2ec6c43a9977688c027f00698bde69bed90f19d49aa4621a317798284f1e6067a22c6045c24d41550446bd0d5d5c23fcdca01bb4d00efc2a",
+      "signature": "0000000000000000000000000000000000000000000000000000000000000000441595abb4e1bf321c29e396880bc1bc43b0446c25495e0ffb0016537755a324",
+      "expect": {
+        "error": "EcdsaVerifyFailed"
+      }
+    },
+    {
+      "name": "s = 0",
+      "op": "verify",
+      "mode": "batch",
+      "public_key": "04fc6f497886fdcb095c05ac465d2441e08836ada57e5f28644f9426b9470303b1366c09e060b60965541116f920bd05d0b9ad3d125753903dcf006036bed52c99",
+      "message": "e4bfaa2de1288f7a2ec6c43a9977688c027f00698bde69bed90f19d49aa4621a317798284f1e6067a22c6045c24d41550446bd0d5d5c23fcdca01bb4d00efc2a",
+      "signature": "7cd8c39c753832985288c272094db657b933a4fcad677377764e9f8e244ea8420000000000000000000000000000000000000000000000000000000000000000",
+      "expect": {
+        "error": "EcdsaVerifyFailed"
+      }
+    },
+    {
+      "name": "s = 0",
+      "op": "verify",
+      "mode": "entry",
+      "public_key": "04fc6f497886fdcb095c05ac465d2441e08836ada57e5f28644f9426b9470303b1366c09e060b60965541116f920bd05d0b9ad3d125753903dcf006036bed52c99",
+      "message": "e4bfaa2de1288f7a2ec6c43a9977688c027f00698bde69bed90f19d49aa4621a317798284f1e6067a22c6045c24d41550446bd0d5d5c23fcdca01bb4d00efc2a",
+      "signature": "7cd8c39c753832985288c272094db657b933a4fcad677377764e9f8e244ea8420000000000000000000000000000000000000000000000000000000000000000",
+      "expect": {
+        "error": "EcdsaVerifyFailed"
+      }
+    },
+    {
+      "name": "s = (n - 1) / 2, the largest low s",
+      "op": "normalize",
+      "signature": "030ac0caaae5b49cd19d1e7f0b2b44c72100bebe920e175d01517112506fac327fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8",
+      "low_s": true,
+      "normalized": "030ac0caaae5b49cd19d1e7f0b2b44c72100bebe920e175d01517112506fac327fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8"
+    },
+    {
+      "name": "s = (n - 1) / 2 + 1, the smallest high s",
+      "op": "normalize",
+      "signature": "030ac0caaae5b49cd19d1e7f0b2b44c72100bebe920e175d01517112506fac327fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a9",
+      "low_s": false,
+      "normalized": "030ac0caaae5b49cd19d1e7f0b2b44c72100bebe920e175d01517112506fac327fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8"
+    },
+    {
+      "name": "s = n - 1",
+      "op": "normalize",
+      "signature": "030ac0caaae5b49cd19d1e7f0b2b44c72100bebe920e175d01517112506fac32ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550",
+      "low_s": false,
+      "normalized": "030ac0caaae5b49cd19d1e7f0b2b44c72100bebe920e175d01517112506fac320000000000000000000000000000000000000000000000000000000000000001"
+    },
+    {
+      "name": "s = 1",
+      "op": "normalize",
+      "signature": "030ac0caaae5b49cd19d1e7f0b2b44c72100bebe920e175d01517112506fac320000000000000000000000000000000000000000000000000000000000000001",
+      "low_s": true,
+      "normalized": "030ac0caaae5b49cd19d1e7f0b2b44c72100bebe920e175d01517112506fac320000000000000000000000000000000000000000000000000000000000000001"
+    }
+  ]
+}

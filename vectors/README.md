@@ -1,0 +1,28 @@
+# Test vectors
+
+JSON, `{"kind", "about", "vectors": [...]}`, with every byte in hex. They pin the sealing code's bytes, so that a
+second implementation, such as the vault service, can be held to the same ones. Each vector has a `name`.
+
+- **Where they come from.** `examples/gen_vectors.rs` writes them from fixed, labelled seeds (`tests/common/vecgen.rs`);
+  nothing is typed by hand but a few constants of other standards. `tests/regenerate.rs` fails on any difference.
+- **No real keys.** Every key is derived from a seed such as `"envelope author key"`, and means nothing.
+- **How a vector is read.** A positive vector gives its inputs and the bytes they must produce. A negative vector gives
+  an input and the reason it is refused or held: `{"error": "<name>"}`, `{"refuse": "<name>"}`, `{"hold": "<name>"}`,
+  where the names are the variants of `Error`, `Refusal` and `Hold` in `src/`. Each negative breaks one rule, so its
+  reason does not depend on the order in which an implementation checks.
+
+| File | Kind | What it pins |
+|---|---|---|
+| `generation.json` | `generation` | §4.2: `PRK_g`, `batch_root`, `log_root`, `commit` |
+| `object.json` | `object` | §4.3: the per-object key, a sealed object, and each way one fails to open |
+| `hpke.json` | `hpke` | §4.4: single-shot HPKE in base and PSK mode, and its refusals |
+| `x25519-key.json` | `x25519-key` | §4.4: X25519 key validity, each invalid encoding |
+| `sec1.json` | `sec1` | §4.6: SEC1 decompression and validation of a P-256 key |
+| `ecdsa-p256.json` | `ecdsa-p256` | §4.5: verification, the low-S rule for entries, normalization |
+| `ed25519.json` | `ed25519` | §4.5: the one verification rule, each of its four checks, and Chalkias et al.'s twelve cases |
+| `size-class.json` | `size-class` | §5.4: the padded length of an unpadded one |
+| `envelope.json` | `envelope` | §5: envelopes end to end, and each refusal and hold |
+| `recovery.json` | `recovery` | §8.1, §8.2: typed input to the stored form, and the keys a code derives |
+
+**Two conventions.** An X25519 secret is given as RFC 7748 §5 clamps it; RFC 9180 Appendix A lists the same scalar
+before clamping, and the two behave the same in X25519. A signature is the 64 bytes `r ‖ s`.

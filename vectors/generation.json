@@ -1,0 +1,46 @@
+{
+  "kind": "generation",
+  "about": "§4.2: PRK_g = HKDF-Extract(vault_id, G_g); batch_root, log_root and commit are HKDF-Expand(PRK_g, label || u32(g), 32). Seeds are labelled 'secret A' and so on (see tests/common/vecgen.rs).",
+  "vectors": [
+    {
+      "name": "generation 1",
+      "vault_id": "7272dd1e1995b694b7e3b3c9cbe5b8bb",
+      "generation": 1,
+      "secret": "37437a90342e5b14fdfec31ac8280a5690a2a025340b7f18f06615665799d013",
+      "prk": "f19d01003a83a6d27a3ed920f77b6bdc7f916123221421598d9ae25f695f0103",
+      "batch_root": "d5462370b5a93e59477044c71b2144480e6815dc502a14b489afe601cfdbee54",
+      "log_root": "1726bd103f0bf2b06f4284e56bd77405035b1db42a2c5d9d81350767f9f7ccda",
+      "commit": "6a7ffd932383c063d954481d60b0ac7c4ecc715f8b551a6c29ef07a77b0b820b"
+    },
+    {
+      "name": "the same secret, generation 2",
+      "vault_id": "7272dd1e1995b694b7e3b3c9cbe5b8bb",
+      "generation": 2,
+      "secret": "37437a90342e5b14fdfec31ac8280a5690a2a025340b7f18f06615665799d013",
+      "prk": "f19d01003a83a6d27a3ed920f77b6bdc7f916123221421598d9ae25f695f0103",
+      "batch_root": "97092e74bdbc6f50ae76caf0e710924c30530428013a06e1f087ef8455da7411",
+      "log_root": "b5517d9cd1eeb482cf1d557bf12787278dacbb07c166cf4664502634c1ee2f13",
+      "commit": "57162f18a1e0124274358219c6a4fce836a29d5ef9f1bee0eb5a9178a150a28d"
+    },
+    {
+      "name": "the same secret, another vault",
+      "vault_id": "f70ca6615275207c84831a102c121472",
+      "generation": 1,
+      "secret": "37437a90342e5b14fdfec31ac8280a5690a2a025340b7f18f06615665799d013",
+      "prk": "8440d6c73d82def359929b23e32630863b371c13dd2d7b32dd556e2f8999de39",
+      "batch_root": "633f47e7b32dedcb0de4fba91a6826e4c60ad265e90a7b58b77b3f559d12f0f6",
+      "log_root": "d83abbb2c880e0ce97fcc3805f38302f7f432d4f1717d24a0b43888410ebeee7",
+      "commit": "ec4f9705e58e327ac84a077522858bdba07e6cef83d63079d8d669dbabcae4ab"
+    },
+    {
+      "name": "generation 2^32 - 1",
+      "vault_id": "7272dd1e1995b694b7e3b3c9cbe5b8bb",
+      "generation": 4294967295,
+      "secret": "d340f57b57ccea148aa778db3c9fc9d06bce811873f5aee4887e74211c90e4c7",
+      "prk": "ef63087f6a8f5b1e53147384fee1efd41c1872fe0507d0483f4588dce20c774d",
+      "batch_root": "6cd32538a9f38c372bc14a893ba2060096951f562e9b526b020b566b685797b1",
+      "log_root": "a5f02df8130c7eec2970b2e994035869b4acdb62617c884c9c17fdc1212075e2",
+      "commit": "de3c6a602aed6a357bc9d925e2128dbdfb659112a92a52fe988f88f28c3dd2a4"
+    }
+  ]
+}

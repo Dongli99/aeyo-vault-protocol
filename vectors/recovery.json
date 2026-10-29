@@ -1,0 +1,199 @@
+{
+  "kind": "recovery",
+  "about": "§8.1, §8.2: 'parse' reads typed input into the stored form (25 upper-case ASCII bytes) or refuses it; 'derive' gives c (16 bytes, big-endian), the PRK, R's seed and public key, and RH's input and key pair (secret as RFC 7748 §5 clamps it).",
+  "vectors": [
+    {
+      "name": "the shown form",
+      "op": "parse",
+      "input": "ABCDE-FGHJK-MNPQR-STVWX-YZ012",
+      "expect": {
+        "stored_form": "41424344454647484a4b4d4e5051525354565758595a303132",
+        "stored_text": "ABCDEFGHJKMNPQRSTVWXYZ012"
+      }
+    },
+    {
+      "name": "lower case",
+      "op": "parse",
+      "input": "abcde-fghjk-mnpqr-stvwx-yz012",
+      "expect": {
+        "stored_form": "41424344454647484a4b4d4e5051525354565758595a303132",
+        "stored_text": "ABCDEFGHJKMNPQRSTVWXYZ012"
+      }
+    },
+    {
+      "name": "no hyphens",
+      "op": "parse",
+      "input": "ABCDEFGHJKMNPQRSTVWXYZ012",
+      "expect": {
+        "stored_form": "41424344454647484a4b4d4e5051525354565758595a303132",
+        "stored_text": "ABCDEFGHJKMNPQRSTVWXYZ012"
+      }
+    },
+    {
+      "name": "spaces, a tab and a line break between groups",
+      "op": "parse",
+      "input": "ABCDE FGHJK\tMNPQR\nSTVWX  YZ012 ",
+      "expect": {
+        "stored_form": "41424344454647484a4b4d4e5051525354565758595a303132",
+        "stored_text": "ABCDEFGHJKMNPQRSTVWXYZ012"
+      }
+    },
+    {
+      "name": "a form feed and a carriage return",
+      "op": "parse",
+      "input": "ABCDE\fFGHJK\rMNPQR-STVWX-YZ012",
+      "expect": {
+        "stored_form": "41424344454647484a4b4d4e5051525354565758595a303132",
+        "stored_text": "ABCDEFGHJKMNPQRSTVWXYZ012"
+      }
+    },
+    {
+      "name": "O reads as 0, and I and L as 1",
+      "op": "parse",
+      "input": "OILoil-0000000000-1111111111-OOOOO-LLLLL",
+      "expect": {
+        "error": "CodeWrongLength"
+      }
+    },
+    {
+      "name": "the same code with O, I, L spelled 0, 1, 1",
+      "op": "parse",
+      "input": "011011-0000000000-1111111111-00000-11111",
+      "expect": {
+        "error": "CodeWrongLength"
+      }
+    },
+    {
+      "name": "U is not in the alphabet",
+      "op": "parse",
+      "input": "ABCDE-FGHJK-MNPQR-STVWX-YZ01U",
+      "expect": {
+        "error": "CodeInvalidCharacter"
+      }
+    },
+    {
+      "name": "lower-case u is not either",
+      "op": "parse",
+      "input": "ABCDE-FGHJK-MNPQR-STVWX-YZ01u",
+      "expect": {
+        "error": "CodeInvalidCharacter"
+      }
+    },
+    {
+      "name": "24 symbols",
+      "op": "parse",
+      "input": "ABCDE-FGHJK-MNPQR-STVWX-YZ01",
+      "expect": {
+        "error": "CodeWrongLength"
+      }
+    },
+    {
+      "name": "26 symbols",
+      "op": "parse",
+      "input": "ABCDE-FGHJK-MNPQR-STVWX-YZ0123",
+      "expect": {
+        "error": "CodeWrongLength"
+      }
+    },
+    {
+      "name": "empty",
+      "op": "parse",
+      "input": "",
+      "expect": {
+        "error": "CodeWrongLength"
+      }
+    },
+    {
+      "name": "a vertical tab is not ASCII whitespace",
+      "op": "parse",
+      "input": "ABCDE\u000bFGHJK-MNPQR-STVWX-YZ012",
+      "expect": {
+        "error": "CodeInvalidCharacter"
+      }
+    },
+    {
+      "name": "a no-break space is not ASCII whitespace",
+      "op": "parse",
+      "input": "ABCDE FGHJK-MNPQR-STVWX-YZ012",
+      "expect": {
+        "error": "CodeInvalidCharacter"
+      }
+    },
+    {
+      "name": "an en dash is not a hyphen-minus",
+      "op": "parse",
+      "input": "ABCDE–FGHJK-MNPQR-STVWX-YZ012",
+      "expect": {
+        "error": "CodeInvalidCharacter"
+      }
+    },
+    {
+      "name": "a full-width O does not fold",
+      "op": "parse",
+      "input": "ＯBCDE-FGHJK-MNPQR-STVWX-YZ012",
+      "expect": {
+        "error": "CodeInvalidCharacter"
+      }
+    },
+    {
+      "name": "an underscore",
+      "op": "parse",
+      "input": "ABCDE_FGHJK-MNPQR-STVWX-YZ012",
+      "expect": {
+        "error": "CodeInvalidCharacter"
+      }
+    },
+    {
+      "name": "a code from a fixed seed",
+      "op": "derive",
+      "input": "ZGKJY-CNZCJ-EMBQN-VJ2C6-8TN13",
+      "stored_form": "5a474b4a59434e5a434a454d42514e564a32433638544e3133",
+      "c": "1f84e5e657ec93a8bbd772130c8d5423",
+      "prk_r": "1797674532783a85428f5ed4ad40559ce128bab7eba25b87fee08b6aa204057f",
+      "sign_seed": "7c149f6c050519da0929206f11c76df0f4abaa9fe6797c531c4575b34c62480a",
+      "r_public": "31d215fd405386b1173eda3759a48e7748fb6de0188d94bc4cae94ee1760d610",
+      "hpke_ikm": "d66f32f4230c9efe48b42c1b17526ef65e1441068517bb0ed2d6fcbb73ea3999",
+      "rh_secret": "784f60c41743dda44fd9332a28553d47c6fbf697a82828c1c2b91405b94b3974",
+      "rh_public": "3be50242399c59a0e80506d502e0c732a9c243c591350cca4eb957b9eb1b012a"
+    },
+    {
+      "name": "the smallest code, c = 0",
+      "op": "derive",
+      "input": "00000-00000-00000-00000-00000",
+      "stored_form": "30303030303030303030303030303030303030303030303030",
+      "c": "00000000000000000000000000000000",
+      "prk_r": "cb002ce67d9943deeb662139e5b97a2df1d24f6a0278cecdadd14569b4dd89b1",
+      "sign_seed": "8b09a2892facebaa2282d3d3d776b336704a12a556cf26ba08f9463391d07ae5",
+      "r_public": "f8f97fd149fb563a895557ca996842a29f0901079fae846f7a59c38dac5448ae",
+      "hpke_ikm": "4e9b3cdad09ba4f7151d7d05d24961e94a68ea473a63d2260981bab0523b6365",
+      "rh_secret": "108e3a6cd1210380ffe9ff395dded6fa92a16f7846b4219c2897e92e0150076f",
+      "rh_public": "dfdaa736e4ad0b5778b0bdd42f12338fe048e2eac40571e986f83efef3bf064b"
+    },
+    {
+      "name": "the largest code, c = 2^125 - 1: the top 3 bits of c's 16 bytes are zero",
+      "op": "derive",
+      "input": "ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ",
+      "stored_form": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "c": "1fffffffffffffffffffffffffffffff",
+      "prk_r": "fe4f72aac97bff0c93f822c5ffec98905e6e7233c564e46952418c24b723336a",
+      "sign_seed": "904fa56559961d61ee54d3e2933e0ba36fb3a09481780ee3e69926b978028d66",
+      "r_public": "fd42940c311c71921271da484543a0cbf3dd99d3ab1267d831b1f3449f58e417",
+      "hpke_ikm": "5c47f4fc0320981457f45f44aef8f4454583834b2649c4683975c39e60b1100d",
+      "rh_secret": "981e99290994f8adb40668d5ee4767f460d8f228ce6bc6cdc922b7804afd8358",
+      "rh_public": "a69c75a05740f08bd584dcbe94ff3f0d73612af16a27654cab12679265ac1934"
+    },
+    {
+      "name": "the first symbol alone is most significant",
+      "op": "derive",
+      "input": "10000-00000-00000-00000-00000",
+      "stored_form": "31303030303030303030303030303030303030303030303030",
+      "c": "01000000000000000000000000000000",
+      "prk_r": "700c6304a2724d3959e31400071058a0d87a9a6f9e5bc5ace008f9c176fb9dfd",
+      "sign_seed": "56ffb5825b7cae0d982ac978e61ca49f23d65880f50e734da078146322fa9b50",
+      "r_public": "d52dc553246e4902852d51ef2dacd7c4fd4aa0265188e24099ef008709746717",
+      "hpke_ikm": "be494911bcadce8884302a549dab31560cc58cded309ba733d11fdfdaf3cb7b3",
+      "rh_secret": "c0cdd9b65fe74392563c30416895a1a90712a508e14e1abf269e86e291e2ee79",
+      "rh_public": "50f0bbf9a5e0d8f4856573e294ff11b11ae9705cfb8c333b4799824ad860786b"
+    }
+  ]
+}

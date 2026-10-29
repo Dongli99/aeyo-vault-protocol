@@ -1,0 +1,236 @@
+{
+  "kind": "ed25519",
+  "about": "§4.5: one verification rule: S < L; A and R canonical and decoding; neither of small order; the cofactorless equation. 'expect' names the first rule that fails. 'sign' vectors are RFC 8032 signing, deterministic.",
+  "vectors": [
+    {
+      "name": "RFC 8032 §7.1 test 1",
+      "op": "sign",
+      "seed": "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+      "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "message": "",
+      "signature": "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+    },
+    {
+      "name": "a signature",
+      "op": "sign",
+      "seed": "510dab978e1d959971227d369e0527ff99bc4010025826728b67fc9437781f45",
+      "public_key": "e127c77b34169dfeae1736adce61a0cb68a5024aeb1f99bcf73b3f8ecaae9dc8",
+      "message": "284a831fe422a83e7d26824a083c94f8e5767e2a0cd8b74a81d37e278b1ed7fdb0eed6492f75d96c3829ecd471b3c0c86a2dec5310f3362ae1c485ef0cea79f3a8583b50a91b9ae7bab150bbd9bd8293",
+      "signature": "d0ff9afe22388056e88f55689c28c16f14c1ce9cc7c3b48199eb0d9301e35e678b8f446ad63420aa8ac1e2a64637517ae615bb14222ac2d27c9dee75a435ed0d"
+    },
+    {
+      "name": "RFC 8032 test 1 verifies",
+      "op": "verify",
+      "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "message": "",
+      "signature": "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+      "expect": "ok"
+    },
+    {
+      "name": "a signature verifies",
+      "op": "verify",
+      "public_key": "e127c77b34169dfeae1736adce61a0cb68a5024aeb1f99bcf73b3f8ecaae9dc8",
+      "message": "284a831fe422a83e7d26824a083c94f8e5767e2a0cd8b74a81d37e278b1ed7fdb0eed6492f75d96c3829ecd471b3c0c86a2dec5310f3362ae1c485ef0cea79f3a8583b50a91b9ae7bab150bbd9bd8293",
+      "signature": "d0ff9afe22388056e88f55689c28c16f14c1ce9cc7c3b48199eb0d9301e35e678b8f446ad63420aa8ac1e2a64637517ae615bb14222ac2d27c9dee75a435ed0d",
+      "expect": "ok"
+    },
+    {
+      "name": "rule 4: a changed message",
+      "op": "verify",
+      "public_key": "e127c77b34169dfeae1736adce61a0cb68a5024aeb1f99bcf73b3f8ecaae9dc8",
+      "message": "294a831fe422a83e7d26824a083c94f8e5767e2a0cd8b74a81d37e278b1ed7fdb0eed6492f75d96c3829ecd471b3c0c86a2dec5310f3362ae1c485ef0cea79f3a8583b50a91b9ae7bab150bbd9bd8293",
+      "signature": "d0ff9afe22388056e88f55689c28c16f14c1ce9cc7c3b48199eb0d9301e35e678b8f446ad63420aa8ac1e2a64637517ae615bb14222ac2d27c9dee75a435ed0d",
+      "expect": {
+        "error": "Ed25519EquationFails"
+      }
+    },
+    {
+      "name": "rule 1: S + L, the same signature in a non-reduced form",
+      "op": "verify",
+      "public_key": "e127c77b34169dfeae1736adce61a0cb68a5024aeb1f99bcf73b3f8ecaae9dc8",
+      "message": "284a831fe422a83e7d26824a083c94f8e5767e2a0cd8b74a81d37e278b1ed7fdb0eed6492f75d96c3829ecd471b3c0c86a2dec5310f3362ae1c485ef0cea79f3a8583b50a91b9ae7bab150bbd9bd8293",
+      "signature": "d0ff9afe22388056e88f55689c28c16f14c1ce9cc7c3b48199eb0d9301e35e6778633ac7f0973202615eda492531308fe615bb14222ac2d27c9dee75a435ed1d",
+      "expect": {
+        "error": "Ed25519SNotReduced"
+      }
+    },
+    {
+      "name": "rule 3: R is the identity, of small order",
+      "op": "verify",
+      "public_key": "e127c77b34169dfeae1736adce61a0cb68a5024aeb1f99bcf73b3f8ecaae9dc8",
+      "message": "284a831fe422a83e7d26824a083c94f8e5767e2a0cd8b74a81d37e278b1ed7fdb0eed6492f75d96c3829ecd471b3c0c86a2dec5310f3362ae1c485ef0cea79f3a8583b50a91b9ae7bab150bbd9bd8293",
+      "signature": "01000000000000000000000000000000000000000000000000000000000000008b8f446ad63420aa8ac1e2a64637517ae615bb14222ac2d27c9dee75a435ed0d",
+      "expect": {
+        "error": "Ed25519SmallOrderR"
+      }
+    },
+    {
+      "name": "rule 3: A is the identity, of small order",
+      "op": "verify",
+      "public_key": "0100000000000000000000000000000000000000000000000000000000000000",
+      "message": "284a831fe422a83e7d26824a083c94f8e5767e2a0cd8b74a81d37e278b1ed7fdb0eed6492f75d96c3829ecd471b3c0c86a2dec5310f3362ae1c485ef0cea79f3a8583b50a91b9ae7bab150bbd9bd8293",
+      "signature": "d0ff9afe22388056e88f55689c28c16f14c1ce9cc7c3b48199eb0d9301e35e678b8f446ad63420aa8ac1e2a64637517ae615bb14222ac2d27c9dee75a435ed0d",
+      "expect": {
+        "error": "Ed25519SmallOrderKey"
+      }
+    },
+    {
+      "name": "rule 2: R has y = p + 1 (an alias of the identity)",
+      "op": "verify",
+      "public_key": "e127c77b34169dfeae1736adce61a0cb68a5024aeb1f99bcf73b3f8ecaae9dc8",
+      "message": "284a831fe422a83e7d26824a083c94f8e5767e2a0cd8b74a81d37e278b1ed7fdb0eed6492f75d96c3829ecd471b3c0c86a2dec5310f3362ae1c485ef0cea79f3a8583b50a91b9ae7bab150bbd9bd8293",
+      "signature": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f8b8f446ad63420aa8ac1e2a64637517ae615bb14222ac2d27c9dee75a435ed0d",
+      "expect": {
+        "error": "Ed25519REncoding"
+      }
+    },
+    {
+      "name": "rule 2: A has y = p + 1 (an alias of the identity)",
+      "op": "verify",
+      "public_key": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "message": "284a831fe422a83e7d26824a083c94f8e5767e2a0cd8b74a81d37e278b1ed7fdb0eed6492f75d96c3829ecd471b3c0c86a2dec5310f3362ae1c485ef0cea79f3a8583b50a91b9ae7bab150bbd9bd8293",
+      "signature": "d0ff9afe22388056e88f55689c28c16f14c1ce9cc7c3b48199eb0d9301e35e678b8f446ad63420aa8ac1e2a64637517ae615bb14222ac2d27c9dee75a435ed0d",
+      "expect": {
+        "error": "Ed25519KeyEncoding"
+      }
+    },
+    {
+      "name": "rule 2: A has x = 0 with its sign bit set",
+      "op": "verify",
+      "public_key": "0100000000000000000000000000000000000000000000000000000000000080",
+      "message": "284a831fe422a83e7d26824a083c94f8e5767e2a0cd8b74a81d37e278b1ed7fdb0eed6492f75d96c3829ecd471b3c0c86a2dec5310f3362ae1c485ef0cea79f3a8583b50a91b9ae7bab150bbd9bd8293",
+      "signature": "d0ff9afe22388056e88f55689c28c16f14c1ce9cc7c3b48199eb0d9301e35e678b8f446ad63420aa8ac1e2a64637517ae615bb14222ac2d27c9dee75a435ed0d",
+      "expect": {
+        "error": "Ed25519KeyEncoding"
+      }
+    },
+    {
+      "name": "rule 2: A is a y with no x",
+      "op": "verify",
+      "public_key": "a673474c963c07260f65666fc5ec843a79afe6c28561bbfa4d3dc153f77fbc11",
+      "message": "284a831fe422a83e7d26824a083c94f8e5767e2a0cd8b74a81d37e278b1ed7fdb0eed6492f75d96c3829ecd471b3c0c86a2dec5310f3362ae1c485ef0cea79f3a8583b50a91b9ae7bab150bbd9bd8293",
+      "signature": "d0ff9afe22388056e88f55689c28c16f14c1ce9cc7c3b48199eb0d9301e35e678b8f446ad63420aa8ac1e2a64637517ae615bb14222ac2d27c9dee75a435ed0d",
+      "expect": {
+        "error": "Ed25519KeyEncoding"
+      }
+    },
+    {
+      "name": "Chalkias et al. case 0",
+      "op": "verify",
+      "public_key": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+      "message": "8c93255d71dcab10e8f379c26200f3c7bd5f09d9bc3068d3ef4edeb4853022b6",
+      "signature": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a0000000000000000000000000000000000000000000000000000000000000000",
+      "expect": {
+        "error": "Ed25519SmallOrderKey"
+      }
+    },
+    {
+      "name": "Chalkias et al. case 1",
+      "op": "verify",
+      "public_key": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+      "message": "9bd9f44f4dcc75bd531b56b2cd280b0bb38fc1cd6d1230e14861d861de092e79",
+      "signature": "f7badec5b8abeaf699583992219b7b223f1df3fbbea919844e3f7c554a43dd43a5bb704786be79fc476f91d3f3f89b03984d8068dcf1bb7dfc6637b45450ac04",
+      "expect": {
+        "error": "Ed25519SmallOrderKey"
+      }
+    },
+    {
+      "name": "Chalkias et al. case 2",
+      "op": "verify",
+      "public_key": "f7badec5b8abeaf699583992219b7b223f1df3fbbea919844e3f7c554a43dd43",
+      "message": "aebf3f2601a0c8c5d39cc7d8911642f740b78168218da8471772b35f9d35b9ab",
+      "signature": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa8c4bd45aecaca5b24fb97bc10ac27ac8751a7dfe1baff8b953ec9f5833ca260e",
+      "expect": {
+        "error": "Ed25519SmallOrderR"
+      }
+    },
+    {
+      "name": "Chalkias et al. case 3",
+      "op": "verify",
+      "public_key": "cdb267ce40c5cd45306fa5d2f29731459387dbf9eb933b7bd5aed9a765b88d4d",
+      "message": "9bd9f44f4dcc75bd531b56b2cd280b0bb38fc1cd6d1230e14861d861de092e79",
+      "signature": "9046a64750444938de19f227bb80485e92b83fdb4b6506c160484c016cc1852f87909e14428a7a1d62e9f22f3d3ad7802db02eb2e688b6c52fcd6648a98bd009",
+      "expect": "ok"
+    },
+    {
+      "name": "Chalkias et al. case 4",
+      "op": "verify",
+      "public_key": "cdb267ce40c5cd45306fa5d2f29731459387dbf9eb933b7bd5aed9a765b88d4d",
+      "message": "e47d62c63f830dc7a6851a0b1f33ae4bb2f507fb6cffec4011eaccd55b53f56c",
+      "signature": "160a1cb0dc9c0258cd0a7d23e94d8fa878bcb1925f2c64246b2dee1796bed5125ec6bc982a269b723e0668e540911a9a6a58921d6925e434ab10aa7940551a09",
+      "expect": {
+        "error": "Ed25519EquationFails"
+      }
+    },
+    {
+      "name": "Chalkias et al. case 5",
+      "op": "verify",
+      "public_key": "cdb267ce40c5cd45306fa5d2f29731459387dbf9eb933b7bd5aed9a765b88d4d",
+      "message": "e47d62c63f830dc7a6851a0b1f33ae4bb2f507fb6cffec4011eaccd55b53f56c",
+      "signature": "21122a84e0b5fca4052f5b1235c80a537878b38f3142356b2c2384ebad4668b7e40bc836dac0f71076f9abe3a53f9c03c1ceeeddb658d0030494ace586687405",
+      "expect": {
+        "error": "Ed25519EquationFails"
+      }
+    },
+    {
+      "name": "Chalkias et al. case 6",
+      "op": "verify",
+      "public_key": "442aad9f089ad9e14647b1ef9099a1ff4798d78589e66f28eca69c11f582a623",
+      "message": "85e241a07d148b41e47d62c63f830dc7a6851a0b1f33ae4bb2f507fb6cffec40",
+      "signature": "e96f66be976d82e60150baecff9906684aebb1ef181f67a7189ac78ea23b6c0e547f7690a0e2ddcd04d87dbc3490dc19b3b3052f7ff0538cb68afb369ba3a514",
+      "expect": {
+        "error": "Ed25519SNotReduced"
+      }
+    },
+    {
+      "name": "Chalkias et al. case 7",
+      "op": "verify",
+      "public_key": "442aad9f089ad9e14647b1ef9099a1ff4798d78589e66f28eca69c11f582a623",
+      "message": "85e241a07d148b41e47d62c63f830dc7a6851a0b1f33ae4bb2f507fb6cffec40",
+      "signature": "8ce5b96c8f26d0ab6c47958c9e68b937104cd36e13c33566acd2fe8d38aa19427e71f98a473474f2f13f06f97c20d58cc3f54b8bd0d272f42b695dd7e89a8c22",
+      "expect": {
+        "error": "Ed25519SNotReduced"
+      }
+    },
+    {
+      "name": "Chalkias et al. case 8",
+      "op": "verify",
+      "public_key": "f7badec5b8abeaf699583992219b7b223f1df3fbbea919844e3f7c554a43dd43",
+      "message": "9bedc267423725d473888631ebf45988bad3db83851ee85c85e241a07d148b41",
+      "signature": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff03be9678ac102edcd92b0210bb34d7428d12ffc5df5f37e359941266a4e35f0f",
+      "expect": {
+        "error": "Ed25519REncoding"
+      }
+    },
+    {
+      "name": "Chalkias et al. case 9",
+      "op": "verify",
+      "public_key": "f7badec5b8abeaf699583992219b7b223f1df3fbbea919844e3f7c554a43dd43",
+      "message": "9bedc267423725d473888631ebf45988bad3db83851ee85c85e241a07d148b41",
+      "signature": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffca8c5b64cd208982aa38d4936621a4775aa233aa0505711d8fdcfdaa943d4908",
+      "expect": {
+        "error": "Ed25519REncoding"
+      }
+    },
+    {
+      "name": "Chalkias et al. case 10",
+      "op": "verify",
+      "public_key": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "message": "e96b7021eb39c1a163b6da4e3093dcd3f21387da4cc4572be588fafae23c155b",
+      "signature": "a9d55260f765261eb9b84e106f665e00b867287a761990d7135963ee0a7d59dca5bb704786be79fc476f91d3f3f89b03984d8068dcf1bb7dfc6637b45450ac04",
+      "expect": {
+        "error": "Ed25519KeyEncoding"
+      }
+    },
+    {
+      "name": "Chalkias et al. case 11",
+      "op": "verify",
+      "public_key": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "message": "39a591f5321bbe07fd5a23dc2f39d025d74526615746727ceefd6e82ae65c06f",
+      "signature": "a9d55260f765261eb9b84e106f665e00b867287a761990d7135963ee0a7d59dca5bb704786be79fc476f91d3f3f89b03984d8068dcf1bb7dfc6637b45450ac04",
+      "expect": {
+        "error": "Ed25519KeyEncoding"
+      }
+    }
+  ]
+}

@@ -1,0 +1,98 @@
+{
+  "kind": "x25519-key",
+  "about": "§4.4: a valid X25519 public key has the top bit 0, u < p, and is not 0, 1, p - 1 or either point of order 8. The checks run in that order, and each key here breaks one.",
+  "vectors": [
+    {
+      "name": "the base point, u = 9",
+      "key": "0900000000000000000000000000000000000000000000000000000000000000",
+      "expect": "ok"
+    },
+    {
+      "name": "a random key",
+      "key": "0555297bdee37820acc0ecd74b79902db06a9ca04862ab2197531b1581d60e7b",
+      "expect": "ok"
+    },
+    {
+      "name": "p - 2, the largest u below p - 1",
+      "key": "ebffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "expect": "ok"
+    },
+    {
+      "name": "the top bit set",
+      "key": "0900000000000000000000000000000000000000000000000000000000000080",
+      "expect": {
+        "error": "X25519TopBitSet"
+      }
+    },
+    {
+      "name": "all 0xff: the top bit set",
+      "key": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "expect": {
+        "error": "X25519TopBitSet"
+      }
+    },
+    {
+      "name": "2^255 - 1, u >= p",
+      "key": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "expect": {
+        "error": "X25519NotBelowP"
+      }
+    },
+    {
+      "name": "p, an alias of 0",
+      "key": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "expect": {
+        "error": "X25519NotBelowP"
+      }
+    },
+    {
+      "name": "p + 1, an alias of 1",
+      "key": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "expect": {
+        "error": "X25519NotBelowP"
+      }
+    },
+    {
+      "name": "p + 9, an alias of the base point",
+      "key": "f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "expect": {
+        "error": "X25519NotBelowP"
+      }
+    },
+    {
+      "name": "u = 0, order 4",
+      "key": "0000000000000000000000000000000000000000000000000000000000000000",
+      "expect": {
+        "error": "X25519LowOrder"
+      }
+    },
+    {
+      "name": "u = 1, order 1",
+      "key": "0100000000000000000000000000000000000000000000000000000000000000",
+      "expect": {
+        "error": "X25519LowOrder"
+      }
+    },
+    {
+      "name": "p - 1, order 2",
+      "key": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "expect": {
+        "error": "X25519LowOrder"
+      }
+    },
+    {
+      "name": "a point of order 8, first of libsodium's two",
+      "key": "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+      "expect": {
+        "error": "X25519LowOrder"
+      }
+    },
+    {
+      "name": "a point of order 8, second of libsodium's two",
+      "key": "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+      "expect": {
+        "error": "X25519LowOrder"
+      }
+    }
+  ]
+}

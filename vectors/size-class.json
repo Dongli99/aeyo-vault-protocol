@@ -1,0 +1,74 @@
+{
+  "kind": "size-class",
+  "about": "§5.4: the envelope length an unpadded length is padded to: 4096 up to 4096, then Padmé. 196 is the smallest unpadded envelope (78 + 38 + 0 + 64 + 16).",
+  "vectors": [
+    {
+      "unpadded": 196,
+      "class": 4096
+    },
+    {
+      "unpadded": 4095,
+      "class": 4096
+    },
+    {
+      "unpadded": 4096,
+      "class": 4096
+    },
+    {
+      "unpadded": 4097,
+      "class": 4352
+    },
+    {
+      "unpadded": 4351,
+      "class": 4352
+    },
+    {
+      "unpadded": 4352,
+      "class": 4352
+    },
+    {
+      "unpadded": 4353,
+      "class": 4608
+    },
+    {
+      "unpadded": 5000,
+      "class": 5120
+    },
+    {
+      "unpadded": 8191,
+      "class": 8192
+    },
+    {
+      "unpadded": 8192,
+      "class": 8192
+    },
+    {
+      "unpadded": 8193,
+      "class": 8704
+    },
+    {
+      "unpadded": 10000,
+      "class": 10240
+    },
+    {
+      "unpadded": 65536,
+      "class": 65536
+    },
+    {
+      "unpadded": 100000,
+      "class": 100352
+    },
+    {
+      "unpadded": 1048576,
+      "class": 1048576
+    },
+    {
+      "unpadded": 1048577,
+      "class": 1081344
+    },
+    {
+      "unpadded": 16777216,
+      "class": 16777216
+    }
+  ]
+}

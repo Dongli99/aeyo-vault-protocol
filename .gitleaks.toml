@@ -1,14 +1,16 @@
-# The two vendored files below hold other people's published test keys, labelled `key`: RFC 9180 Appendix A and
-# Wycheproof's ChaCha20-Poly1305 vectors (see vectors/external/SOURCE.md). The generic-api-key rule reads them as
-# credentials. Nothing else is exempt, and no other rule.
+# Test vectors hold keys, and name them `key`, `secret` and the like, so the generic-api-key rule reads them as
+# credentials. They are published test data: the files in vectors/ are generated from labelled seeds, and
+# tests/regenerate.rs fails on any byte the generator did not write; the two files in vectors/external/ are other
+# people's published vectors (see vectors/external/SOURCE.md). Nothing else is exempt, and no other rule.
 
 [extend]
 useDefault = true
 
 [[allowlists]]
-description = "published test vectors from RFC 9180 and Wycheproof"
+description = "generated and vendored test vectors"
 targetRules = ["generic-api-key"]
 paths = [
+  '''^vectors/[a-z0-9-]+\.json$''',
   '''^vectors/external/rfc9180-appendix-a\.json$''',
   '''^vectors/external/chacha20_poly1305_test\.json$''',
 ]
