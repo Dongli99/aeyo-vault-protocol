@@ -204,9 +204,8 @@ seal   = ChaCha20-Poly1305 (RFC 8439), key K_obj, nonce = 12 zero bytes, AAD = t
 ```
 
 A log entry's two sealed parts need no `r`: each entry draws a fresh generation secret, so each part's key is expanded
-from that generation's `log_root` alone (§6.2). **Why:** a key per object never
-reuses a nonce, so NIST SP 800-38D §8.3's random-nonce limit never applies, as with HPKE's own keys (RFC 9180 §5.1).
-XChaCha20-Poly1305 has no RFC (its draft expired), and AES-256-GCM-SIV's RustCrypto crate has never been audited.
+from that generation's `log_root` alone (§6.2). **Why:** a key per object never reuses a nonce, so NIST SP 800-38D
+§8.3's random-nonce limit never applies, as with HPKE's own keys (RFC 9180 §5.1).
 
 **The generation sits in the clear header,** which is the AEAD's associated data. Members choose the key by it, never
 by trying keys until one opens: no candidate AEAD commits to its key (Albertini et al., USENIX Security 2022, §3.4).
@@ -389,7 +388,7 @@ the actor's signature. Everything but the previous secret and the name is in the
 | slots | 96 each | §6.3 |
 | previous secret | 48 | change only: `G_g`, sealed, then its 16-byte tag |
 | name | 65 + 16 | when the added count is 1: the added device's name length, `u8`, then its name, 64 bytes, UTF-8, padded with zero bytes; sealed, then its 16-byte tag |
-| code proof | 64 | in a change that sets new code keys: Ed25519 by the new R over `"aeyo-vault/1 code proof" ‖` every byte above. Absent otherwise. |
+| code proof | 64 | in a change that sets new code keys, which it does when either key field is not zeros: Ed25519 by the new R over `"aeyo-vault/1 code proof" ‖` every byte above. Absent otherwise. |
 | signature | 64 | the actor's, over `"aeyo-vault/1 log" ‖` every byte above: a device's ECDSA P-256 `r ‖ s`, low-S, or Ed25519 by R (§4.5) |
 
 **The head** is every field from the format version through the removed devices. **The membership after an entry** is
@@ -438,11 +437,12 @@ to see (§3), so it alone is sealed, and padded so that its length tells nothing
 | **Its actor** | The party that authenticated the request (§13.2): a current device, or the code. Its signature verifies under that device's P-256 key from the device list, or under R, by §4.5's rules; genesis's, under the R it sets. |
 | **Its authority** | Only an entry by the code sets new code keys (O2), and then sets both, with a code proof that verifies under the new R; every removed device is a member; the added device's id and P-256 key were never listed before; and at most 15 members remain. |
 
-Otherwise it answers, checking in this order, `409` with the head when the head has moved, then `403` when the actor or
-its authority fails, then `400` for any other fault. A request that fails §13.2's authentication is refused before
-any of these. **When a change lands, the service, in one step,** appends it, makes the next generation current, and
-applies it to the device list. From then on it refuses every request of a removed device, but one: a
-removed device may read the log up to and including the entry that removed it, to verify its removal (§6.7).
+Otherwise it answers, checking in this order, `409` with the head when the head has moved (the index is not the head's
+plus one, or `prev` is not the head's hash), then `403` when the actor or its authority fails, then `400` for any other
+fault. A request that fails §13.2's authentication is refused before any of these. **When a change lands, the service,
+in one step,** appends it, makes the next generation current, and applies it to the device list. From then on it refuses
+every request of a removed device, but one: a removed device may read the log up to and including the entry that removed
+it, to verify its removal (§6.7).
 
 **Every entry signed is fresh.** `G_new` and every slot are drawn afresh for every entry the writer signs, a retry's
 included: an attempt that did not land was seen by the service, and its slots may wrap to a device the retry leaves
@@ -527,10 +527,10 @@ wrote it.
 
    That is at most 154 bytes. **The QR code uses error-correction level M,** at which a version-10 code in byte mode
    holds 213 bytes. Levels Q and H hold 151 and 119 there, too few.
-3. **The member scans it.** It refuses a code whose HPKE key is not a valid X25519 key (§4.4), whose P-256 key does
-   not decompress to a valid point (§4.6), or whose name is not UTF-8, and tells the person the pairing failed.
-   Otherwise it shows the device's name, asks for its owner's authentication, and writes the change entry that adds
-   the device, with the QR code's name and the uncompressed key (§6.6).
+3. **The member scans it.** It refuses a code whose HPKE key is not a valid X25519 key (§4.4), whose P-256 key does not
+   decompress to a valid point (§4.6), or whose version or name breaks the table above, and tells the person the pairing
+   failed. Otherwise it shows the device's name, asks for its owner's authentication, and writes the change entry that
+   adds the device, with the QR code's name and the uncompressed key (§6.6).
 4. **Once that entry has landed, the member deposits a pairing message at mailbox `m`,** by `PUT /mailbox/{m}`, a
    write (§13.3). **Any answer but `201`** means it was not delivered: `409`, someone else reached the mailbox first;
    `404`, the mailbox is closed. The member tells the person that the pairing failed and should be done again, and
@@ -790,8 +790,8 @@ signed bytes = "aeyo-vault/1 request"
   form, `/v1/` included, with `?` and the query string where there is one; under Oblivious HTTP, the encapsulated
   request's own. `H(body)` is SHA-256 of the body's bytes, and of zero bytes when there is none.
 - **Authoriser `1`, a device:** `device id` is its id, and the signature is its ECDSA P-256 `r ‖ s`, verified under
-  the key the device list holds for it (§4.5). The service refuses a device that is not current, with the one
-  exception of §6.4.
+  the key the device list holds for it (§4.5), with no low-S rule, which binds log entries. The service refuses a
+  device that is not current, with the one exception of §6.4.
 - **Authoriser `2`, the code:** `device id` is 16 zero bytes, and the signature is Ed25519 by R, verified by §4.5's
   rule. For `GET /recovery/…`, where the vault id is not yet known, `vault_id` is 16 zero bytes. For `POST /vaults`
   it is the genesis entry's, and the signature verifies under the R that genesis sets.

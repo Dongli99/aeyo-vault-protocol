@@ -1,0 +1,503 @@
+//! §6: the membership log as state. One pure fold over the entries gives the head, the generation and each
+//! generation's commitment, the members, the code's keys, every device id and key ever listed, and whether the log is
+//! erased. The service's verdict on an entry (§6.4) and a member's (§6.5) are the same checks against that state; a
+//! member adds the secrets it holds.
+
+use crate::{
+    Error, ecdsa, eddsa,
+    entry::{self, Actor, CODE_ID, Entry, Kind, MAX_MEMBERS, ParseError},
+    envelope::hash,
+    keys,
+    slot::{self, Reader, SecretRefusal},
+};
+
+/// A device in the membership.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub id: [u8; 16],
+    /// SEC1 uncompressed.
+    pub p256: [u8; 65],
+    pub hpke: [u8; 32],
+}
+
+/// The code's two public keys: R (Ed25519) and RH (X25519).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CodeKeys {
+    pub signing: [u8; 32],
+    pub hpke: [u8; 32],
+}
+
+/// What the log says after some entries. `State::new` is the empty log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct State {
+    pub vault_id: [u8; 16],
+    /// How many entries: the next entry's index.
+    pub entries: u64,
+    /// `H` of the newest entry's bytes; zeros for the empty log.
+    pub head_hash: [u8; 32],
+    /// The current generation; `0` before genesis.
+    pub generation: u32,
+    /// `commitments[g − 1]` is generation `g`'s.
+    pub commitments: Vec<[u8; 32]>,
+    /// In ascending id order.
+    pub members: Vec<Member>,
+    pub code: Option<CodeKeys>,
+    /// Every device id the log has listed, and every P-256 key, in the order listed.
+    pub listed_ids: Vec<[u8; 16]>,
+    pub listed_p256: Vec<[u8; 65]>,
+    pub erased: bool,
+}
+
+impl State {
+    pub fn new(vault_id: [u8; 16]) -> State {
+        State {
+            vault_id,
+            entries: 0,
+            head_hash: [0; 32],
+            generation: 0,
+            commitments: vec![],
+            members: vec![],
+            code: None,
+            listed_ids: vec![],
+            listed_p256: vec![],
+            erased: false,
+        }
+    }
+
+    /// The membership after `entry`: the members less the removed devices, plus the added one.
+    pub fn members_after(&self, entry: &Entry) -> Vec<Member> {
+        let mut members: Vec<Member> =
+            self.members.iter().filter(|m| !entry.head.removed.contains(&m.id)).copied().collect();
+        if let Some(a) = &entry.head.added {
+            members.push(Member { id: a.id, p256: a.p256, hpke: a.hpke });
+        }
+        members.sort_by_key(|m| m.id);
+        members
+    }
+
+    /// The state after an entry that has passed its checks. `bytes` are the entry's full bytes.
+    pub fn apply(&self, entry: &Entry, bytes: &[u8]) -> State {
+        let mut next = self.clone();
+        next.entries += 1;
+        next.head_hash = hash(bytes);
+        let head = &entry.head;
+        if head.kind == Kind::Erase {
+            next.erased = true;
+            return next;
+        }
+        next.members = self.members_after(entry);
+        next.generation = head.new_generation();
+        next.commitments.push(head.commitment);
+        if head.kind == Kind::Genesis || head.sets_code_keys() {
+            next.code = Some(CodeKeys { signing: head.new_code_sign, hpke: head.new_code_hpke });
+        }
+        if let Some(a) = &head.added {
+            next.listed_ids.push(a.id);
+            next.listed_p256.push(a.p256);
+        }
+        next
+    }
+
+    /// Folds the entries of a log from its first, with the checks of a member that holds no secret. Stops at the
+    /// first entry that fails them, or that this build does not know.
+    pub fn fold(vault_id: [u8; 16], entries: &[&[u8]]) -> Result<State, FoldStop> {
+        let mut state = State::new(vault_id);
+        for (at, bytes) in entries.iter().enumerate() {
+            let entry = match member_checks(&state, bytes) {
+                Ok(entry) => entry,
+                Err(Stop::Unknown) => return Err(FoldStop { at, reason: StopReason::Unknown }),
+                Err(Stop::Rejected(r)) => return Err(FoldStop { at, reason: StopReason::Broken(r) }),
+            };
+            state = state.apply(&entry, bytes);
+        }
+        Ok(state)
+    }
+}
+
+/// Why a fold stopped, and at which entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FoldStop {
+    pub at: usize,
+    pub reason: StopReason,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    /// A format version or kind this build does not know (§6.5): not broken.
+    Unknown,
+    Broken(Reject),
+}
+
+/// The party that authenticated the request (§13.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Party {
+    Device([u8; 16]),
+    Code,
+}
+
+/// §6.4: why an entry is not appended, as the service answers it, in this order: `409`, `403`, `400`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reject {
+    Moved(Moved),
+    Forbidden(Forbidden),
+    Invalid(Invalid),
+}
+
+impl Reject {
+    pub fn status(&self) -> u16 {
+        match self {
+            Reject::Moved(_) => 409,
+            Reject::Forbidden(_) => 403,
+            Reject::Invalid(_) => 400,
+        }
+    }
+
+    pub fn reason(&self) -> String {
+        match self {
+            Reject::Moved(r) => format!("{r:?}"),
+            Reject::Forbidden(r) => format!("{r:?}"),
+            Reject::Invalid(r) => format!("{r:?}"),
+        }
+    }
+}
+
+/// `409`: the head has moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moved {
+    /// The index is not the head's plus one.
+    IndexNotNext,
+    /// The index is right and `prev` is not the head's hash.
+    PrevNotHead,
+}
+
+/// `403`: the actor or its authority fails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Forbidden {
+    /// The entry's actor is not the party that authenticated the request.
+    ActorNotParty,
+    /// The actor is a device that is not a current member, or the code in a log that has none.
+    ActorNotCurrent,
+    /// A device's signature has `s > n/2` (§4.5).
+    SignatureHighS,
+    SignatureInvalid,
+    /// A device's entry sets code keys (O2).
+    CodeKeysByDevice,
+    /// The code's change sets one code key and not the other.
+    CodeKeysIncomplete,
+    /// The code proof does not verify under the new R.
+    CodeProofInvalid,
+    RemovedNotMember,
+    /// The added device's id was listed before.
+    AddedIdListed,
+    /// The added device's P-256 key was listed before.
+    AddedKeyListed,
+    TooManyMembers,
+}
+
+/// `400`: any other fault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Invalid {
+    Malformed(ParseError),
+    VaultMismatch,
+    /// Nothing follows an erase.
+    AfterErase,
+    /// Genesis at an index other than the first, or a change or erase as the first entry.
+    KindNotExpected,
+    /// The entry's generation is not the current one (`1` for genesis).
+    GenerationNotCurrent,
+    /// A change at generation `2^32 − 1` has no next generation.
+    GenerationExhausted,
+    GenesisAddsNoDevice,
+    GenesisRemovesDevices,
+    EraseSetsCodeKeys,
+    EraseHasCommitment,
+    EraseAddsDevice,
+    EraseRemovesDevices,
+    EraseHasSlots,
+    RemovedNotAscending,
+    /// The slot labels are not exactly the members after the entry and the code, in ascending order.
+    SlotLabels,
+    AddedIdZero,
+    AddedP256Invalid,
+    AddedHpkeInvalid,
+    /// A new RH is not a valid X25519 key (§4.4).
+    NewHpkeInvalid,
+    /// A new R is held by a vault.
+    NewCodeKeyHeld,
+}
+
+fn invalid(i: Invalid) -> Reject {
+    Reject::Invalid(i)
+}
+
+/// 409: the head has moved.
+fn moved(state: &State, index: u64, prev: &[u8]) -> Option<Reject> {
+    if index != state.entries {
+        return Some(Reject::Moved(Moved::IndexNotNext));
+    }
+    (prev != state.head_hash).then_some(Reject::Moved(Moved::PrevNotHead))
+}
+
+/// §6.4: what the service answers to an entry posted by `party`, as `Ok` with the parsed entry when it appends it.
+/// `code_key_held` is the service's own fact, that some vault holds a code's public key R.
+pub fn service_verdict(
+    state: &State,
+    bytes: &[u8],
+    party: &Party,
+    code_key_held: &dyn Fn(&[u8; 32]) -> bool,
+) -> Result<Entry, Reject> {
+    // The index and `prev` sit at fixed offsets of a format-1 entry, so `409` can come before the rest is read.
+    if bytes.first() == Some(&entry::FORMAT_VERSION) && bytes.len() >= 58 {
+        let index = u64::from_be_bytes(bytes[18..26].try_into().expect("8 bytes"));
+        if let Some(r) = moved(state, index, &bytes[26..58]) {
+            return Err(r);
+        }
+    }
+    let entry = Entry::parse(bytes).map_err(|e| invalid(Invalid::Malformed(e)))?;
+    check(state, &entry, party, code_key_held)?;
+    Ok(entry)
+}
+
+/// Every check of §6.4 on a parsed entry, in its order: `409`, `403`, `400`.
+fn check(state: &State, entry: &Entry, party: &Party, code_key_held: &dyn Fn(&[u8; 32]) -> bool) -> Result<(), Reject> {
+    if let Some(r) = moved(state, entry.head.index, &entry.head.prev) {
+        return Err(r);
+    }
+    if let Some(f) = forbidden(state, entry, party) {
+        return Err(Reject::Forbidden(f));
+    }
+    if let Some(i) = invalid_entry(state, entry, code_key_held) {
+        return Err(invalid(i));
+    }
+    Ok(())
+}
+
+/// What stopped a member: an entry this build does not know, or a broken one.
+enum Stop {
+    Unknown,
+    Rejected(Reject),
+}
+
+/// A member's checks that need no secret: it reads who signed from the entry itself, and cannot know whether a new R
+/// is held by another vault.
+fn member_checks(state: &State, bytes: &[u8]) -> Result<Entry, Stop> {
+    let entry = match Entry::parse(bytes) {
+        Ok(entry) => entry,
+        Err(ParseError::UnknownVersion | ParseError::UnknownKind) => return Err(Stop::Unknown),
+        Err(e) => return Err(Stop::Rejected(invalid(Invalid::Malformed(e)))),
+    };
+    let party = match entry.head.actor {
+        Actor::Device(id) => Party::Device(id),
+        Actor::Code => Party::Code,
+    };
+    check(state, &entry, &party, &|_| false).map_err(Stop::Rejected)?;
+    Ok(entry)
+}
+
+/// 403: the actor and its authority.
+fn forbidden(state: &State, entry: &Entry, party: &Party) -> Option<Forbidden> {
+    let head = &entry.head;
+    let message = entry.signed_message();
+    let actor_matches = match (&head.actor, party) {
+        (Actor::Device(a), Party::Device(p)) => a == p,
+        (Actor::Code, Party::Code) => true,
+        _ => false,
+    };
+    if !actor_matches {
+        return Some(Forbidden::ActorNotParty);
+    }
+    match &head.actor {
+        Actor::Device(id) => {
+            let Some(member) = state.members.iter().find(|m| m.id == *id) else {
+                return Some(Forbidden::ActorNotCurrent);
+            };
+            match ecdsa::verify_p256_low_s(&member.p256, &message, &entry.signature) {
+                Ok(()) => {}
+                Err(Error::EcdsaHighS) => return Some(Forbidden::SignatureHighS),
+                Err(_) => return Some(Forbidden::SignatureInvalid),
+            }
+        }
+        Actor::Code => {
+            // Genesis is signed under the R it sets; every other entry under the R the log holds.
+            let r = if head.kind == Kind::Genesis { Some(head.new_code_sign) } else { state.code.map(|c| c.signing) };
+            let Some(r) = r else { return Some(Forbidden::ActorNotCurrent) };
+            if eddsa::verify(&r, &message, &entry.signature).is_err() {
+                return Some(Forbidden::SignatureInvalid);
+            }
+        }
+    }
+    if head.kind != Kind::Change {
+        return None;
+    }
+    let both = head.new_code_sign != [0; 32] && head.new_code_hpke != [0; 32];
+    if head.sets_code_keys() {
+        if head.actor != Actor::Code {
+            return Some(Forbidden::CodeKeysByDevice);
+        }
+        if !both {
+            return Some(Forbidden::CodeKeysIncomplete);
+        }
+        let proof_ok = entry
+            .code_proof
+            .is_some_and(|proof| eddsa::verify(&head.new_code_sign, &entry.proof_message(), &proof).is_ok());
+        if !proof_ok {
+            return Some(Forbidden::CodeProofInvalid);
+        }
+    }
+    if head.removed.iter().any(|id| !state.members.iter().any(|m| m.id == *id)) {
+        return Some(Forbidden::RemovedNotMember);
+    }
+    if let Some(a) = &head.added {
+        if state.listed_ids.contains(&a.id) {
+            return Some(Forbidden::AddedIdListed);
+        }
+        if state.listed_p256.contains(&a.p256) {
+            return Some(Forbidden::AddedKeyListed);
+        }
+    }
+    if state.members_after(entry).len() > MAX_MEMBERS {
+        return Some(Forbidden::TooManyMembers);
+    }
+    None
+}
+
+/// 400: the layout, the keys, and the rest.
+fn invalid_entry(state: &State, entry: &Entry, code_key_held: &dyn Fn(&[u8; 32]) -> bool) -> Option<Invalid> {
+    let head = &entry.head;
+    if head.vault_id != state.vault_id {
+        return Some(Invalid::VaultMismatch);
+    }
+    if state.erased {
+        return Some(Invalid::AfterErase);
+    }
+    if (head.kind == Kind::Genesis) != (state.entries == 0) {
+        return Some(Invalid::KindNotExpected);
+    }
+    let expected_generation = if head.kind == Kind::Genesis { 1 } else { state.generation };
+    if head.generation != expected_generation {
+        return Some(Invalid::GenerationNotCurrent);
+    }
+    if head.kind == Kind::Change && head.generation == u32::MAX {
+        return Some(Invalid::GenerationExhausted);
+    }
+    match head.kind {
+        Kind::Genesis => {
+            if head.added.is_none() {
+                return Some(Invalid::GenesisAddsNoDevice);
+            }
+            if !head.removed.is_empty() {
+                return Some(Invalid::GenesisRemovesDevices);
+            }
+        }
+        Kind::Erase => {
+            if head.sets_code_keys() {
+                return Some(Invalid::EraseSetsCodeKeys);
+            }
+            if head.commitment != [0; 32] {
+                return Some(Invalid::EraseHasCommitment);
+            }
+            if head.added.is_some() {
+                return Some(Invalid::EraseAddsDevice);
+            }
+            if !head.removed.is_empty() {
+                return Some(Invalid::EraseRemovesDevices);
+            }
+            if !entry.slots.is_empty() {
+                return Some(Invalid::EraseHasSlots);
+            }
+        }
+        Kind::Change => {}
+    }
+    if head.removed.windows(2).any(|w| w[0] >= w[1]) {
+        return Some(Invalid::RemovedNotAscending);
+    }
+    if let Some(a) = &head.added {
+        if a.id == CODE_ID {
+            return Some(Invalid::AddedIdZero);
+        }
+        if keys::validate_p256_uncompressed(&a.p256).is_err() {
+            return Some(Invalid::AddedP256Invalid);
+        }
+        if keys::check_x25519_public(&a.hpke).is_err() {
+            return Some(Invalid::AddedHpkeInvalid);
+        }
+    }
+    if head.kind == Kind::Genesis || head.kind == Kind::Change && head.sets_code_keys() {
+        if keys::check_x25519_public(&head.new_code_hpke).is_err() {
+            return Some(Invalid::NewHpkeInvalid);
+        }
+        if code_key_held(&head.new_code_sign) {
+            return Some(Invalid::NewCodeKeyHeld);
+        }
+    }
+    if head.kind != Kind::Erase {
+        let mut labels = vec![CODE_ID];
+        labels.extend(state.members_after(entry).iter().map(|m| m.id));
+        labels.sort();
+        if entry.slots.iter().map(|s| s.label).ne(labels.iter().copied()) {
+            return Some(Invalid::SlotLabels);
+        }
+    }
+    None
+}
+
+/// Why a member does not apply an entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Broken {
+    /// It fails a check the service makes, against the state this device derived (§6.5).
+    Rejected(Reject),
+    /// Its slot, previous secret or name fails.
+    Secret(SecretRefusal),
+}
+
+/// §6.5: a member's verdict on the next entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Every check passes. `secrets` is what the reader could open, if it holds the new generation.
+    Apply {
+        entry: Box<Entry>,
+        secrets: Option<slot::EntrySecrets>,
+    },
+    Broken(Broken),
+    /// A format version or kind this build does not know: apply nothing past the last entry understood.
+    Unknown,
+}
+
+/// §6.5: every check the service makes, against `state`, then the reader's own slot, the previous secret and the
+/// name. The one check a member cannot make is that a new R is held by no vault.
+pub fn member_verdict(state: &State, bytes: &[u8], reader: &Reader) -> Outcome {
+    let entry = match member_checks(state, bytes) {
+        Ok(entry) => entry,
+        Err(Stop::Unknown) => return Outcome::Unknown,
+        Err(Stop::Rejected(r)) => return Outcome::Broken(Broken::Rejected(r)),
+    };
+    let previous_commitment = (entry.head.kind == Kind::Change)
+        .then(|| (entry.head.generation as usize).checked_sub(1).and_then(|i| state.commitments.get(i)))
+        .flatten();
+    match slot::open_entry_secrets(&entry, reader, previous_commitment) {
+        Ok(secrets) => Outcome::Apply { entry: Box::new(entry), secrets },
+        Err(e) => Outcome::Broken(Broken::Secret(e)),
+    }
+}
+
+/// Why a removed device does not take its removal as verified (§6.7 step 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemovalRefusal {
+    /// The entry fails a check that needs no secret.
+    Rejected(Reject),
+    /// The entry is of a version or kind this build does not know.
+    Unknown,
+    /// The device's id is not among the entry's removed devices.
+    NotRemoved,
+}
+
+/// §6.7 step 3: the checks of §6.5 that need no secret, which a removed device makes on the entry that removed it
+/// against the state it derived from the log before it: the chain, the actor's signature and authority, and its own
+/// id among the removed.
+pub fn check_removal(state: &State, bytes: &[u8], own_id: &[u8; 16]) -> Result<(), RemovalRefusal> {
+    let entry = member_checks(state, bytes).map_err(|s| match s {
+        Stop::Unknown => RemovalRefusal::Unknown,
+        Stop::Rejected(r) => RemovalRefusal::Rejected(r),
+    })?;
+    if entry.head.removed.contains(own_id) { Ok(()) } else { Err(RemovalRefusal::NotRemoved) }
+}

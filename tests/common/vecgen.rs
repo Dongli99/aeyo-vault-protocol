@@ -27,7 +27,7 @@ pub fn seed<const N: usize>(label: &str) -> [u8; N] {
     stream(label, N).try_into().unwrap()
 }
 
-fn file(kind: &str, about: &str, vectors: Vec<Value>) -> Value {
+pub fn file(kind: &str, about: &str, vectors: Vec<Value>) -> Value {
     let mut m = Map::new();
     m.insert("kind".into(), json!(kind));
     m.insert("about".into(), json!(about));
@@ -35,7 +35,7 @@ fn file(kind: &str, about: &str, vectors: Vec<Value>) -> Value {
     Value::Object(m)
 }
 
-fn err_name(e: aeyo_vault::Error) -> String {
+pub fn err_name(e: aeyo_vault::Error) -> String {
     format!("{e:?}")
 }
 
@@ -274,11 +274,11 @@ fn x25519() -> Value {
 
 // ---- sec1.json: §4.6 ------------------------------------------------------------------------------------------
 
-fn p256_key(label: &str) -> SigningKey {
+pub fn p256_key(label: &str) -> SigningKey {
     SigningKey::from_bytes(&seed::<32>(label).into()).unwrap()
 }
 
-fn public_key(sk: &SigningKey) -> [u8; 65] {
+pub fn public_key(sk: &SigningKey) -> [u8; 65] {
     sk.verifying_key().to_sec1_point(false).as_bytes().try_into().unwrap()
 }
 
@@ -350,7 +350,7 @@ fn sec1() -> Value {
 // ---- ecdsa.json: §4.5 -----------------------------------------------------------------------------------------
 
 /// `n - s` for a signature's `s`, so a low-S signature becomes high-S, computed by p256's arithmetic.
-fn flip_s(sig: &Signature) -> [u8; 64] {
+pub fn flip_s(sig: &Signature) -> [u8; 64] {
     let (r, s) = (sig.r().to_bytes(), (-*sig.s().as_ref()).to_bytes());
     let mut out = [0u8; 64];
     out[..32].copy_from_slice(&r);
@@ -433,7 +433,7 @@ fn l_le() -> [u8; 32] {
     unhex_n("edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010")
 }
 
-fn add_l(s: &[u8]) -> [u8; 32] {
+pub fn add_l(s: &[u8]) -> [u8; 32] {
     let l = l_le();
     let mut out = [0u8; 32];
     let mut carry = 0u16;
@@ -950,7 +950,7 @@ fn recovery_vectors() -> Value {
 
 /// Every vector file, by name.
 pub fn all() -> Vec<(&'static str, Value)> {
-    vec![
+    let mut files = vec![
         ("generation.json", generation()),
         ("object.json", object()),
         ("hpke.json", hpke()),
@@ -962,7 +962,9 @@ pub fn all() -> Vec<(&'static str, Value)> {
         ("envelope.json", envelope_vectors()),
         ("envelope-seal.json", envelope_seal_vectors()),
         ("recovery.json", recovery_vectors()),
-    ]
+    ];
+    files.extend(super::vecgen_log::all());
+    files
 }
 
 pub fn render(value: &Value) -> String {

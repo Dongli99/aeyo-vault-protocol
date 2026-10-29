@@ -1,0 +1,2153 @@
+//! The vector generator for the membership log, slots, pairing and requests (§6, §7, §13). Inputs are labelled
+//! seeds; every expected value is computed by the library under test, and `xcheck` in the round's harness
+//! recomputes the entry's signed bytes, the slot's `info` and `aad`, and the sealed parts' keys independently.
+
+use super::vecgen::{err_name, file, flip_s, p256_key, public_key, seed, sign_low_s, stream};
+use super::{hex, reject_json, state_json};
+use aeyo_vault::{
+    aead, b64,
+    derive::GenerationKeys,
+    eddsa,
+    entry::{self, Actor, AddedDevice, CODE_ID, Entry, Head, Kind},
+    envelope::hash,
+    hpke_seal,
+    log::{self, Party, State},
+    recovery::{Code, Derived},
+    request,
+    slot::{self, Reader, Recipient},
+};
+use p256::ecdsa::SigningKey;
+use serde_json::{Value, json};
+
+// ---- the world: devices, codes and a builder for entries ---------------------------------------------------------
+
+#[derive(Clone)]
+pub struct Dev {
+    pub id: [u8; 16],
+    pub sk: SigningKey,
+    pub p256: [u8; 65],
+    pub hpke_sk: [u8; 32],
+    pub hpke_pk: [u8; 32],
+}
+
+pub fn dev(label: &str) -> Dev {
+    let sk = p256_key(&format!("log device p256 {label}"));
+    let (hpke_sk, hpke_pk) = hpke_seal::derive_keypair(&seed::<32>(&format!("log device hpke {label}")));
+    Dev { id: seed(&format!("log device id {label}")), p256: public_key(&sk), sk, hpke_sk, hpke_pk }
+}
+
+pub fn code(label: &str) -> Derived {
+    Code::from_entropy(&seed::<25>(label)).derive()
+}
+
+#[derive(Clone, Copy)]
+pub enum Who<'a> {
+    Device(&'a Dev),
+    Code(&'a Derived),
+}
+
+impl Who<'_> {
+    fn actor(&self) -> Actor {
+        match self {
+            Who::Device(d) => Actor::Device(d.id),
+            Who::Code(_) => Actor::Code,
+        }
+    }
+
+    pub fn party(&self) -> Party {
+        match self {
+            Who::Device(d) => Party::Device(d.id),
+            Who::Code(_) => Party::Code,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Spec<'a> {
+    pub kind: Kind,
+    pub actor: Who<'a>,
+    pub secret: [u8; 32],
+    pub previous: Option<[u8; 32]>,
+    pub added: Option<&'a Dev>,
+    pub name: Vec<u8>,
+    pub removed: Vec<[u8; 16]>,
+    pub new_code: Option<&'a Derived>,
+    /// A secret whose commitment the head carries instead of the new generation's own (a negative).
+    pub commit_of: Option<[u8; 32]>,
+    /// A name's 65 plaintext bytes, instead of the ones `name` gives (a negative).
+    pub name_plain: Option<[u8; 65]>,
+}
+
+pub fn secret(label: &str) -> [u8; 32] {
+    seed(&format!("log generation secret {label}"))
+}
+
+pub fn sign(e: &mut Entry, who: &Who) {
+    e.signature = match who {
+        Who::Device(d) => sign_low_s(&d.sk, &e.signed_message()),
+        Who::Code(c) => eddsa::sign(&c.sign_seed, &e.signed_message()),
+    };
+}
+
+/// After a field of an entry is edited: the code proof (if there is one) and the signature are made again.
+pub fn resign(e: &mut Entry, who: &Who, new_code: Option<&Derived>) {
+    if let (true, Some(c)) = (e.code_proof.is_some(), new_code) {
+        e.code_proof = Some(eddsa::sign(&c.sign_seed, &e.proof_message()));
+    }
+    sign(e, who);
+}
+
+pub fn recipients_for(st: &State, e: &Entry, new_code: Option<&Derived>) -> Vec<Recipient> {
+    let mut rec: Vec<Recipient> = st
+        .members_after(e)
+        .iter()
+        .map(|m| Recipient {
+            label: m.id,
+            pk: m.hpke,
+            ikm_e: seed(&format!("log slot ikm {} {}", st.entries, hex(&m.id))),
+        })
+        .collect();
+    let code_pk = new_code.map(|c| c.rh_public).or(st.code.map(|c| c.hpke)).expect("the code's RH");
+    rec.push(Recipient { label: CODE_ID, pk: code_pk, ikm_e: seed(&format!("log slot ikm {} code", st.entries)) });
+    rec
+}
+
+pub fn build(st: &State, s: &Spec) -> Entry {
+    let vault_id = st.vault_id;
+    let generation = if s.kind == Kind::Genesis { 1 } else { st.generation };
+    let new_generation = if s.kind == Kind::Change { generation + 1 } else { generation };
+    let (new_code_sign, new_code_hpke) = s.new_code.map_or(([0; 32], [0; 32]), |c| (c.r_public, c.rh_public));
+    let keys = GenerationKeys::derive(&vault_id, new_generation, &s.secret);
+    let head = Head {
+        kind: s.kind,
+        vault_id,
+        index: st.entries,
+        prev: st.head_hash,
+        generation,
+        actor: s.actor.actor(),
+        new_code_sign,
+        new_code_hpke,
+        commitment: match (s.kind, s.commit_of) {
+            (Kind::Erase, _) => [0; 32],
+            (_, Some(other)) => GenerationKeys::derive(&vault_id, new_generation, &other).commit,
+            _ => keys.commit,
+        },
+        added: s.added.map(|d| AddedDevice { id: d.id, p256: d.p256, hpke: d.hpke_pk }),
+        removed: s.removed.clone(),
+    };
+    let mut e = Entry { head, slots: vec![], previous_secret: None, name: None, code_proof: None, signature: [0; 64] };
+    if s.kind != Kind::Erase {
+        let rec = recipients_for(st, &e, s.new_code);
+        e.slots = slot::seal_slots(&vault_id, e.head.index, new_generation, &e.head.encode(), &s.secret, &rec).unwrap();
+        if s.kind == Kind::Change {
+            e.previous_secret =
+                Some(entry::seal_previous_secret(&keys.log_root, &e.through_slots(), &s.previous.unwrap()));
+        }
+        if s.added.is_some() {
+            let aad = e.through_previous_secret();
+            e.name = Some(match s.name_plain {
+                None => entry::seal_name(&keys.log_root, &aad, &s.name).unwrap(),
+                Some(plain) => {
+                    aead::seal(&entry::name_key(&keys.log_root), &aead::ZERO_NONCE, &aad, &plain).try_into().unwrap()
+                }
+            });
+        }
+        if s.kind == Kind::Change && e.head.sets_code_keys() {
+            e.code_proof = Some(eddsa::sign(&s.new_code.unwrap().sign_seed, &e.proof_message()));
+        }
+    }
+    sign(&mut e, &s.actor);
+    e
+}
+
+pub struct Chain {
+    pub states: Vec<State>,
+    pub entries: Vec<Entry>,
+    pub bytes: Vec<Vec<u8>>,
+}
+
+impl Chain {
+    pub fn new(vault_id: [u8; 16]) -> Chain {
+        Chain { states: vec![State::new(vault_id)], entries: vec![], bytes: vec![] }
+    }
+
+    pub fn state(&self) -> &State {
+        self.states.last().unwrap()
+    }
+
+    pub fn push(&mut self, s: &Spec) {
+        let st = self.state();
+        let e = build(st, s);
+        let bytes = e.encode();
+        log::service_verdict(st, &bytes, &s.actor.party(), &|_| false).expect("the chain's own entries are valid");
+        let next = st.apply(&e, &bytes);
+        self.states.push(next);
+        self.entries.push(e);
+        self.bytes.push(bytes);
+    }
+}
+
+pub fn spec<'a>(kind: Kind, actor: Who<'a>, secret_label: &str) -> Spec<'a> {
+    Spec {
+        kind,
+        actor,
+        secret: secret(secret_label),
+        previous: None,
+        added: None,
+        name: vec![],
+        removed: vec![],
+        new_code: None,
+        commit_of: None,
+        name_plain: None,
+    }
+}
+
+pub struct World {
+    pub a: Dev,
+    pub b: Dev,
+    pub c: Dev,
+    pub d: Dev,
+    pub x: Dev,
+    pub code1: Derived,
+    pub code2: Derived,
+    pub vault_id: [u8; 16],
+    pub chain: Chain,
+}
+
+pub const NAME_A: &str = "Ada’s iPhone";
+pub const NAME_B: &str = "Ben’s iPad";
+pub const NAME_C: &str = "Cy’s Pixel";
+pub const NAME_D: &str = "Dee’s phone";
+
+/// Six entries: genesis by the code (adds A); A adds B; B adds C; C removes A; the code replaces itself, adds D and
+/// removes C; B erases. Generations 1 to 5.
+pub fn world() -> World {
+    let (a, b, c, d, x) = (dev("A"), dev("B"), dev("C"), dev("D"), dev("X"));
+    let (code1, code2) = (code("log code one"), code("log code two"));
+    let vault_id: [u8; 16] = seed("log vault id");
+    let mut chain = Chain::new(vault_id);
+    let mut s = spec(Kind::Genesis, Who::Code(&code1), "1");
+    s.new_code = Some(&code1);
+    s.added = Some(&a);
+    s.name = NAME_A.into();
+    chain.push(&s);
+    let mut s = spec(Kind::Change, Who::Device(&a), "2");
+    s.previous = Some(secret("1"));
+    s.added = Some(&b);
+    s.name = NAME_B.into();
+    chain.push(&s);
+    let mut s = spec(Kind::Change, Who::Device(&b), "3");
+    s.previous = Some(secret("2"));
+    s.added = Some(&c);
+    s.name = NAME_C.into();
+    chain.push(&s);
+    let mut s = spec(Kind::Change, Who::Device(&c), "4");
+    s.previous = Some(secret("3"));
+    s.removed = vec![a.id];
+    chain.push(&s);
+    let mut s = spec(Kind::Change, Who::Code(&code1), "5");
+    s.previous = Some(secret("4"));
+    s.new_code = Some(&code2);
+    s.added = Some(&d);
+    s.name = NAME_D.into();
+    s.removed = vec![c.id];
+    chain.push(&s);
+    chain.push(&spec(Kind::Erase, Who::Device(&b), "6"));
+    World { a, b, c, d, x, code1, code2, vault_id, chain }
+}
+
+fn party_json(p: &Party) -> Value {
+    match p {
+        Party::Device(id) => json!({ "device": hex(id) }),
+        Party::Code => json!("code"),
+    }
+}
+
+// ---- entry.json: §6.2 ----------------------------------------------------------------------------------------
+
+fn entry_json(name: &str, st: &State, s: &Spec, e: &Entry) -> Value {
+    let h = &e.head;
+    let new_generation = h.new_generation();
+    let rec = if s.kind == Kind::Erase { vec![] } else { recipients_for(st, e, s.new_code) };
+    let signer = match s.actor {
+        Who::Device(d) => json!({ "p256_public": hex(&d.p256) }),
+        Who::Code(c) if s.kind == Kind::Genesis => json!({ "r": hex(&c.r_public) }),
+        Who::Code(_) => json!({ "r": hex(&st.code.unwrap().signing) }),
+    };
+    json!({
+        "name": name,
+        "vault_id": hex(&h.vault_id), "kind": h.kind.code(), "index": h.index, "prev": hex(&h.prev),
+        "generation": h.generation,
+        "actor": match h.actor { Actor::Device(id) => json!({ "device": hex(&id) }), Actor::Code => json!("code") },
+        "new_code_sign": hex(&h.new_code_sign), "new_code_hpke": hex(&h.new_code_hpke),
+        "added": h.added.map(|a| json!({ "id": hex(&a.id), "p256": hex(&a.p256), "hpke": hex(&a.hpke) })),
+        "removed": h.removed.iter().map(|r| hex(r)).collect::<Vec<_>>(),
+        "new_generation": new_generation,
+        "new_secret": hex(&s.secret),
+        "recipients": rec.iter().map(|r| json!({ "label": hex(&r.label), "pk": hex(&r.pk), "ikm_e": hex(&r.ikm_e) })).collect::<Vec<_>>(),
+        "previous_secret": s.previous.map(|p| hex(&p)),
+        "device_name": s.added.map(|_| hex(&s.name)),
+        "code_proof_seed": if e.code_proof.is_some() { json!(hex(&s.new_code.unwrap().sign_seed)) } else { Value::Null },
+        "signer": signer,
+        // Everything derived:
+        "commitment": hex(&h.commitment), "head": hex(&h.encode()),
+        "slots": e.slots.iter().map(|s| json!({ "label": hex(&s.label), "enc": hex(&s.enc), "ciphertext": hex(&s.ciphertext) })).collect::<Vec<_>>(),
+        "previous_secret_aad": hex(&e.through_slots()),
+        "previous_secret_sealed": e.previous_secret.map(|p| hex(&p)),
+        "name_aad": hex(&e.through_previous_secret()),
+        "name_sealed": e.name.map(|p| hex(&p)),
+        "proof_message": hex(&e.proof_message()), "code_proof": e.code_proof.map(|p| hex(&p)),
+        "signed_message": hex(&e.signed_message()), "signature": hex(&e.signature),
+        "entry": hex(&e.encode()), "entry_hash": hex(&e.hash()),
+    })
+}
+
+/// The `Spec` of each entry of the main chain, for the vectors that show how it was built.
+fn main_specs(w: &World) -> Vec<Spec<'_>> {
+    let mut v = vec![];
+    let mut s = spec(Kind::Genesis, Who::Code(&w.code1), "1");
+    s.new_code = Some(&w.code1);
+    s.added = Some(&w.a);
+    s.name = NAME_A.into();
+    v.push(s);
+    let mut s = spec(Kind::Change, Who::Device(&w.a), "2");
+    s.previous = Some(secret("1"));
+    s.added = Some(&w.b);
+    s.name = NAME_B.into();
+    v.push(s);
+    let mut s = spec(Kind::Change, Who::Device(&w.b), "3");
+    s.previous = Some(secret("2"));
+    s.added = Some(&w.c);
+    s.name = NAME_C.into();
+    v.push(s);
+    let mut s = spec(Kind::Change, Who::Device(&w.c), "4");
+    s.previous = Some(secret("3"));
+    s.removed = vec![w.a.id];
+    v.push(s);
+    let mut s = spec(Kind::Change, Who::Code(&w.code1), "5");
+    s.previous = Some(secret("4"));
+    s.new_code = Some(&w.code2);
+    s.added = Some(&w.d);
+    s.name = NAME_D.into();
+    s.removed = vec![w.c.id];
+    v.push(s);
+    v.push(spec(Kind::Erase, Who::Device(&w.b), "6"));
+    v
+}
+
+fn entry_vectors(w: &World) -> Value {
+    let specs = main_specs(w);
+    let names = [
+        "genesis, by the code: adds the first device, sets the code's keys, no previous secret, no proof",
+        "a change by a device that adds a device: previous secret and name sealed",
+        "a change by a device that adds a second device",
+        "a change by a device that removes a device and adds none: no name",
+        "a change by the code that replaces the code, adds a device and removes one: a code proof by the new R",
+        "an erase by a device: no slots, no sealed parts, a zero commitment",
+    ];
+    let v = (0..6).map(|i| entry_json(names[i], &w.chain.states[i], &specs[i], &w.chain.entries[i])).collect();
+    file(
+        "entry",
+        "§6.2: an entry of each kind, end to end. Every input is given (the head's fields, the new generation's secret, each slot's recipient and ephemeral seed, the previous secret, the name, the new code's signing seed for the proof), then every byte derived: the head, the commitment, the slots, the sealed parts with their associated data, the bytes the code proof and the actor sign, the proof, the signature, the entry and its hash. The signature is given, not recomputed: ECDSA here is RFC 6979 and Ed25519 deterministic, but a second implementation need only verify it.",
+        v,
+    )
+}
+
+// ---- log.json: §6 as state ---------------------------------------------------------------------------------------
+
+/// A full vault: genesis, then 14 devices added, each by the device added before it. 15 members.
+fn full_chain() -> (Chain, Vec<Dev>, Derived, [u8; 16]) {
+    let devs: Vec<Dev> = (0..15).map(|i| dev(&format!("full {i}"))).collect();
+    let (code, vault_id) = (code("log full code"), seed::<16>("log full vault id"));
+    let mut full = Chain::new(vault_id);
+    let mut s = spec(Kind::Genesis, Who::Code(&code), "full 0");
+    s.new_code = Some(&code);
+    s.added = Some(&devs[0]);
+    s.name = b"device 0".to_vec();
+    full.push(&s);
+    for i in 1..15 {
+        let mut s = spec(Kind::Change, Who::Device(&devs[i - 1]), &format!("full {i}"));
+        s.previous = Some(secret(&format!("full {}", i - 1)));
+        s.added = Some(&devs[i]);
+        s.name = format!("device {i}").into_bytes();
+        full.push(&s);
+    }
+    (full, devs, code, vault_id)
+}
+
+fn log_vectors(w: &World) -> Value {
+    let c = &w.chain;
+    let mut v = vec![json!({
+        "name": "main: genesis, three changes by devices and one by the code, then an erase",
+        "vault_id": hex(&w.vault_id),
+        "entries": c.bytes.iter().map(|b| hex(b)).collect::<Vec<_>>(),
+        "states": c.states[1..].iter().map(state_json).collect::<Vec<_>>(),
+    })];
+    let (full, _, _, vault_id) = full_chain();
+    v.push(json!({
+        "name": "full: genesis and 14 changes, each adding a device: 15 members",
+        "vault_id": hex(&vault_id),
+        "entries": full.bytes.iter().map(|b| hex(b)).collect::<Vec<_>>(),
+        "final_state": state_json(full.state()),
+    }));
+    // Folds that stop.
+    let mut broken = c.bytes[..3].to_vec();
+    let mut e = c.entries[2].clone();
+    e.signature[5] ^= 1;
+    broken[2] = e.encode();
+    let stop = log::State::fold(w.vault_id, &broken.iter().map(Vec::as_slice).collect::<Vec<_>>()).unwrap_err();
+    v.push(json!({
+        "name": "a log whose third entry's signature is changed: the fold stops there, broken",
+        "vault_id": hex(&w.vault_id), "entries": broken.iter().map(|b| hex(b)).collect::<Vec<_>>(),
+        "stop": { "at": stop.at, "reason": format!("{:?}", stop.reason) },
+    }));
+    let mut unknown = c.bytes[..3].to_vec();
+    let mut b = c.bytes[3].clone();
+    b[0] = 2;
+    unknown.push(b);
+    let stop = log::State::fold(w.vault_id, &unknown.iter().map(Vec::as_slice).collect::<Vec<_>>()).unwrap_err();
+    v.push(json!({
+        "name": "a log whose fourth entry has a format version this build does not know: the fold stops there, not broken",
+        "vault_id": hex(&w.vault_id), "entries": unknown.iter().map(|b| hex(b)).collect::<Vec<_>>(),
+        "stop": { "at": stop.at, "reason": format!("{:?}", stop.reason) },
+    }));
+    file(
+        "log",
+        "§6: a log as state. 'entries' are the entries' bytes in order; 'states' the state after each (head, generation, commitments, members, the code's keys, every id and P-256 key ever listed, erased); 'final_state' only the last. A 'stop' says where the fold of the entries stops, and why: broken (a check fails) or unknown (a format version or kind this build does not know).",
+        v,
+    )
+}
+
+// ---- log-service.json: §6.4 ------------------------------------------------------------------------------------
+
+/// Edits an entry built from `s`, then makes the proof and the signature again.
+fn edited(st: &State, s: &Spec, f: impl FnOnce(&mut Entry)) -> Vec<u8> {
+    let mut e = build(st, s);
+    f(&mut e);
+    resign(&mut e, &s.actor, s.new_code);
+    e.encode()
+}
+
+/// Edits an entry's bytes, with no signature made again.
+fn raw(st: &State, s: &Spec, f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+    let mut b = build(st, s).encode();
+    f(&mut b);
+    b
+}
+
+struct Cases {
+    v: Vec<Value>,
+}
+
+impl Cases {
+    /// One service vector: the state is `log` after `applied` entries; `expect` is the status and reason the
+    /// generator intends, checked against what the library answers.
+    #[allow(clippy::too_many_arguments)]
+    fn add(
+        &mut self,
+        name: &str,
+        log: &str,
+        applied: usize,
+        st: &State,
+        party: Party,
+        held: &[[u8; 32]],
+        bytes: &[u8],
+        expect: Option<(u16, &str)>,
+    ) {
+        let got = log::service_verdict(st, bytes, &party, &|k| held.contains(k));
+        let verdict = match (&got, expect) {
+            (Ok(_), None) => json!("append"),
+            (Err(r), Some((status, reason))) => {
+                assert_eq!((r.status(), r.reason().as_str()), (status, reason), "{name}");
+                reject_json(r)
+            }
+            other => panic!("{name}: intended {expect:?}, got {:?}", other.0.as_ref().map(|_| "append")),
+        };
+        self.v.push(json!({
+            "name": name, "log": log, "applied": applied, "party": party_json(&party),
+            "held": held.iter().map(|k| hex(k)).collect::<Vec<_>>(), "entry": hex(bytes), "verdict": verdict,
+        }));
+    }
+}
+
+fn service_vectors(w: &World) -> Value {
+    let (full, full_devs, _, _) = full_chain();
+    let st = &w.chain.states;
+    let (a, b, c, x) = (&w.a, &w.b, &w.c, &w.x);
+    let mut k = Cases { v: vec![] };
+
+    // The entries the main chain already shows are appended at their own state.
+    for (i, bytes) in w.chain.bytes.iter().enumerate() {
+        let party = match w.chain.entries[i].head.actor {
+            Actor::Device(id) => Party::Device(id),
+            Actor::Code => Party::Code,
+        };
+        let name = format!("appended: entry {i} of the main log, at its own state");
+        k.add(&name, "main", i, &st[i], party, &[], bytes, None);
+    }
+
+    // Candidates at the state after three entries (members A, B, C; generation 3).
+    let s3 = &st[3];
+    let mut base = spec(Kind::Change, Who::Device(a), "4x");
+    base.previous = Some(secret("3"));
+    base.added = Some(x);
+    base.name = "Xavi’s phone".into();
+    let pa = Party::Device(a.id);
+    let at3 = |k: &mut Cases, name: &str, party: Party, bytes: &[u8], expect: Option<(u16, &str)>| {
+        k.add(name, "main", 3, s3, party, &[], bytes, expect);
+    };
+    at3(&mut k, "appended: a change by a member that adds a device", pa, &build(s3, &base).encode(), None);
+    let mut rm = spec(Kind::Change, Who::Device(b), "4x");
+    rm.previous = Some(secret("3"));
+    rm.removed = vec![a.id, c.id];
+    at3(
+        &mut k,
+        "appended: a change that removes two devices, one of them the writer's neighbour",
+        Party::Device(b.id),
+        &build(s3, &rm).encode(),
+        None,
+    );
+    let mut selfrm = spec(Kind::Change, Who::Device(c), "4x");
+    selfrm.previous = Some(secret("3"));
+    selfrm.removed = vec![c.id];
+    at3(&mut k, "appended: a member removes itself (O3)", Party::Device(c.id), &build(s3, &selfrm).encode(), None);
+    let mut by_code = spec(Kind::Change, Who::Code(&w.code1), "4x");
+    by_code.previous = Some(secret("3"));
+    by_code.removed = vec![c.id];
+    at3(
+        &mut k,
+        "appended: a change by the code, with the code keys unchanged",
+        Party::Code,
+        &build(s3, &by_code).encode(),
+        None,
+    );
+    let mut er = spec(Kind::Erase, Who::Device(b), "4x");
+    er.previous = None;
+    at3(&mut k, "appended: an erase by a member", Party::Device(b.id), &build(s3, &er).encode(), None);
+    let mut er_code = spec(Kind::Erase, Who::Code(&w.code1), "4x");
+    er_code.previous = None;
+    at3(&mut k, "appended: an erase by the code", Party::Code, &build(s3, &er_code).encode(), None);
+
+    // 409
+    at3(
+        &mut k,
+        "409: the index is not the head's plus one",
+        pa,
+        &edited(s3, &base, |e| e.head.index += 1),
+        Some((409, "IndexNotNext")),
+    );
+    at3(
+        &mut k,
+        "409: the index is the head's plus one and prev is not the head's hash",
+        pa,
+        &edited(s3, &base, |e| e.head.prev[0] ^= 1),
+        Some((409, "PrevNotHead")),
+    );
+    k.add(
+        "409: a second genesis at a vault that has one",
+        "main",
+        1,
+        &st[1],
+        Party::Code,
+        &[],
+        &w.chain.bytes[0],
+        Some((409, "IndexNotNext")),
+    );
+
+    // 403
+    at3(
+        &mut k,
+        "403: the entry's actor is not the party that authenticated the request",
+        Party::Device(b.id),
+        &build(s3, &base).encode(),
+        Some((403, "ActorNotParty")),
+    );
+    let mut by_x = base.clone();
+    by_x.actor = Who::Device(x);
+    by_x.added = Some(&w.d);
+    at3(
+        &mut k,
+        "403: the actor is a device that is not a member",
+        Party::Device(x.id),
+        &build(s3, &by_x).encode(),
+        Some((403, "ActorNotCurrent")),
+    );
+    let mut code_first = spec(Kind::Change, Who::Code(&w.code1), "4x");
+    code_first.previous = Some(secret("3"));
+    k.add(
+        "403: a change by the code in a log that has no code yet (it also breaks the kind rule, which comes later)",
+        "main",
+        0,
+        &st[0],
+        Party::Code,
+        &[],
+        &edited(s3, &code_first, |e| {
+            e.head.index = 0;
+            e.head.prev = [0; 32];
+        }),
+        Some((403, "ActorNotCurrent")),
+    );
+    // `edited` signs again, so these are edited by hand.
+    at3(
+        &mut k,
+        "403: a device's signature with s above n/2",
+        pa,
+        &{
+            let mut e = build(s3, &base);
+            e.signature = flip_s_bytes(&e.signature);
+            e.encode()
+        },
+        Some((403, "SignatureHighS")),
+    );
+    let sig_flip = |f: fn(&mut Entry)| {
+        let mut e = build(s3, &base);
+        f(&mut e);
+        e.encode()
+    };
+    at3(
+        &mut k,
+        "403: a device's signature with a byte changed",
+        pa,
+        &sig_flip(|e| e.signature[3] ^= 1),
+        Some((403, "SignatureInvalid")),
+    );
+    at3(
+        &mut k,
+        "403: a device's signature by another key than the log lists for it",
+        pa,
+        &{
+            let mut e = build(s3, &base);
+            sign(&mut e, &Who::Device(x));
+            e.encode()
+        },
+        Some((403, "SignatureInvalid")),
+    );
+    at3(
+        &mut k,
+        "403: a head byte changed after signing",
+        pa,
+        &sig_flip(|e| e.head.commitment[0] ^= 1),
+        Some((403, "SignatureInvalid")),
+    );
+    at3(
+        &mut k,
+        "403: the code's signature with a byte changed",
+        Party::Code,
+        &{
+            let mut e = build(s3, &by_code);
+            e.signature[40] ^= 1;
+            e.encode()
+        },
+        Some((403, "SignatureInvalid")),
+    );
+    let mut dev_codes = base.clone();
+    dev_codes.new_code = Some(&w.code2);
+    at3(
+        &mut k,
+        "403: a device's entry sets code keys (O2)",
+        pa,
+        &build(s3, &dev_codes).encode(),
+        Some((403, "CodeKeysByDevice")),
+    );
+    at3(
+        &mut k,
+        "403: the code sets one code key and not the other",
+        Party::Code,
+        &{
+            let mut s = by_code.clone();
+            s.new_code = Some(&w.code2);
+            edited(s3, &s, |e| e.head.new_code_hpke = [0; 32])
+        },
+        Some((403, "CodeKeysIncomplete")),
+    );
+    let mut replace = spec(Kind::Change, Who::Code(&w.code1), "4x");
+    replace.previous = Some(secret("3"));
+    replace.new_code = Some(&w.code2);
+    replace.added = Some(x);
+    replace.name = "Xavi’s phone".into();
+    at3(&mut k, "appended: the code replaces itself", Party::Code, &build(s3, &replace).encode(), None);
+    at3(
+        &mut k,
+        "403: the code proof does not verify under the new R",
+        Party::Code,
+        &{
+            let mut e = build(s3, &replace);
+            e.code_proof.as_mut().unwrap()[0] ^= 1;
+            sign(&mut e, &replace.actor);
+            e.encode()
+        },
+        Some((403, "CodeProofInvalid")),
+    );
+    at3(
+        &mut k,
+        "403: the code proof is by another key than the new R",
+        Party::Code,
+        &{
+            let mut e = build(s3, &replace);
+            e.code_proof = Some(eddsa::sign(&w.code1.sign_seed, &e.proof_message()));
+            sign(&mut e, &replace.actor);
+            e.encode()
+        },
+        Some((403, "CodeProofInvalid")),
+    );
+    let mut not_member = base.clone();
+    not_member.removed = vec![x.id];
+    at3(
+        &mut k,
+        "403: a removed device is not a member",
+        pa,
+        &build(s3, &not_member).encode(),
+        Some((403, "RemovedNotMember")),
+    );
+    // At the state after four entries, A is removed and still listed.
+    let s4 = &st[4];
+    let mut readd = spec(Kind::Change, Who::Device(b), "5x");
+    readd.previous = Some(secret("4"));
+    let mut a_again = x.clone();
+    a_again.id = a.id;
+    readd.added = Some(&a_again);
+    readd.name = b"again".to_vec();
+    k.add(
+        "403: the added device's id was listed before",
+        "main",
+        4,
+        s4,
+        Party::Device(b.id),
+        &[],
+        &build(s4, &readd).encode(),
+        Some((403, "AddedIdListed")),
+    );
+    let mut a_key = x.clone();
+    a_key.p256 = a.p256;
+    readd.added = Some(&a_key);
+    k.add(
+        "403: the added device's P-256 key was listed before",
+        "main",
+        4,
+        s4,
+        Party::Device(b.id),
+        &[],
+        &build(s4, &readd).encode(),
+        Some((403, "AddedKeyListed")),
+    );
+    // 15 members, and a sixteenth.
+    let sf = full.state();
+    let mut sixteenth = spec(Kind::Change, Who::Device(&full_devs[14]), "full 15");
+    sixteenth.previous = Some(secret("full 14"));
+    let newcomer = dev("sixteenth");
+    sixteenth.added = Some(&newcomer);
+    sixteenth.name = b"sixteenth".to_vec();
+    let sixteenth_bytes = {
+        // Seventeen slots cannot be sealed by `seal_slots`: build with the fifteen, then add a copy of a slot.
+        let mut e = build_over_cap(sf, &sixteenth);
+        resign(&mut e, &sixteenth.actor, None);
+        e.encode()
+    };
+    k.add(
+        "403: a sixteenth member",
+        "full",
+        15,
+        sf,
+        Party::Device(full_devs[14].id),
+        &[],
+        &sixteenth_bytes,
+        Some((403, "TooManyMembers")),
+    );
+    let mut swap = spec(Kind::Change, Who::Device(&full_devs[14]), "full 15");
+    swap.previous = Some(secret("full 14"));
+    swap.added = Some(&newcomer);
+    swap.name = b"sixteenth".to_vec();
+    swap.removed = vec![full_devs[0].id];
+    k.add(
+        "appended: the sixteenth is added as the first is removed: 15 members remain",
+        "full",
+        15,
+        sf,
+        Party::Device(full_devs[14].id),
+        &[],
+        &build(sf, &swap).encode(),
+        None,
+    );
+
+    // 400
+    at3(
+        &mut k,
+        "400: truncated by one byte",
+        pa,
+        &raw(s3, &base, |b| {
+            b.pop();
+        }),
+        Some((400, "Malformed(Truncated)")),
+    );
+    at3(
+        &mut k,
+        "400: a byte after the signature",
+        pa,
+        &raw(s3, &base, |b| b.push(0)),
+        Some((400, "Malformed(TrailingBytes)")),
+    );
+    at3(
+        &mut k,
+        "400: a format version this build does not know",
+        pa,
+        &raw(s3, &base, |b| b[0] = 2),
+        Some((400, "Malformed(UnknownVersion)")),
+    );
+    at3(
+        &mut k,
+        "400: an entry kind this build does not know",
+        pa,
+        &raw(s3, &base, |b| b[1] = 9),
+        Some((400, "Malformed(UnknownKind)")),
+    );
+    at3(
+        &mut k,
+        "400: an actor byte that is neither 1 nor 2",
+        pa,
+        &raw(s3, &base, |b| b[62] = 9),
+        Some((400, "Malformed(ActorUnknown)")),
+    );
+    at3(
+        &mut k,
+        "400: the code's actor field carries an id",
+        Party::Code,
+        &raw(s3, &by_code, |b| {
+            b[62] = 2;
+            b[63] = 1;
+        }),
+        Some((400, "Malformed(CodeActorIdNotZero)")),
+    );
+    at3(
+        &mut k,
+        "400: an added count of 2",
+        pa,
+        &raw(s3, &base, |b| b[175] = 2),
+        Some((400, "Malformed(AddedCountInvalid)")),
+    );
+    let mut other_vault = base.clone();
+    other_vault.actor = Who::Device(a);
+    at3(
+        &mut k,
+        "400: a vault id that is not the request's",
+        pa,
+        &edited(s3, &other_vault, |e| e.head.vault_id[0] ^= 1),
+        Some((400, "VaultMismatch")),
+    );
+    k.add(
+        "400: an entry after an erase",
+        "main",
+        6,
+        &st[6],
+        Party::Device(b.id),
+        &[],
+        &build(&st[6], &{
+            let mut s = spec(Kind::Change, Who::Device(b), "7");
+            s.previous = Some(secret("5"));
+            s
+        })
+        .encode(),
+        Some((400, "AfterErase")),
+    );
+    let mut second_genesis = spec(Kind::Genesis, Who::Code(&w.code1), "1b");
+    second_genesis.new_code = Some(&w.code1);
+    second_genesis.added = Some(x);
+    second_genesis.name = b"x".to_vec();
+    k.add(
+        "400: a genesis where the log has an entry already (generation 1, so only the kind is wrong)",
+        "main",
+        1,
+        &st[1],
+        Party::Code,
+        &[],
+        &build(&st[1], &second_genesis).encode(),
+        Some((400, "KindNotExpected")),
+    );
+    at3(
+        &mut k,
+        "400: a generation that is not the current one",
+        pa,
+        &edited(s3, &base, |e| e.head.generation = 2),
+        Some((400, "GenerationNotCurrent")),
+    );
+    let mut g0 = spec(Kind::Genesis, Who::Code(&w.code1), "1");
+    g0.new_code = Some(&w.code1);
+    g0.name = b"x".to_vec();
+    k.add(
+        "400: a genesis that adds no device",
+        "main",
+        0,
+        &st[0],
+        Party::Code,
+        &[],
+        &build(&st[0], &g0).encode(),
+        Some((400, "GenesisAddsNoDevice")),
+    );
+    g0.added = Some(a);
+    g0.removed = vec![x.id];
+    k.add(
+        "400: a genesis that removes a device",
+        "main",
+        0,
+        &st[0],
+        Party::Code,
+        &[],
+        &build(&st[0], &g0).encode(),
+        Some((400, "GenesisRemovesDevices")),
+    );
+    let mut g1 = spec(Kind::Genesis, Who::Code(&w.code1), "1");
+    g1.new_code = Some(&w.code1);
+    g1.added = Some(a);
+    g1.name = NAME_A.into();
+    k.add(
+        "400: a genesis whose RH is not a valid X25519 key",
+        "main",
+        0,
+        &st[0],
+        Party::Code,
+        &[],
+        &edited(&st[0], &g1, |e| e.head.new_code_hpke = LOW_ORDER),
+        Some((400, "NewHpkeInvalid")),
+    );
+    k.add(
+        "400: a genesis whose R is held by a vault",
+        "main",
+        0,
+        &st[0],
+        Party::Code,
+        &[w.code1.r_public],
+        &build(&st[0], &g1).encode(),
+        Some((400, "NewCodeKeyHeld")),
+    );
+    k.add(
+        "appended: a genesis whose R no vault holds",
+        "main",
+        0,
+        &st[0],
+        Party::Code,
+        &[w.code2.r_public],
+        &build(&st[0], &g1).encode(),
+        None,
+    );
+
+    // Erase entries that carry what an erase must not.
+    let erase_tweak = |k: &mut Cases, name: &str, why: &str, f: fn(&mut Entry)| {
+        let bytes = edited(s3, &er, f);
+        k.add(name, "main", 3, s3, Party::Device(b.id), &[], &bytes, Some((400, why)));
+    };
+    erase_tweak(&mut k, "400: an erase that sets code keys", "EraseSetsCodeKeys", |e| e.head.new_code_hpke[0] = 1);
+    erase_tweak(&mut k, "400: an erase with a commitment", "EraseHasCommitment", |e| e.head.commitment[0] = 1);
+    erase_tweak(&mut k, "400: an erase that adds a device", "EraseAddsDevice", |e| {
+        e.head.added = Some(AddedDevice { id: [1; 16], p256: [4; 65], hpke: [9; 32] });
+        e.name = Some([0; 81]);
+    });
+    erase_tweak(&mut k, "400: an erase that removes a device", "EraseRemovesDevices", |e| {
+        e.head.removed = vec![[1; 16]]
+    });
+    erase_tweak(&mut k, "400: an erase with a slot", "EraseHasSlots", |e| {
+        e.slots.push(entry::Slot { label: [1; 16], enc: [0; 32], ciphertext: [0; 48] });
+    });
+
+    // Layout
+    let mut ids = [a.id, c.id];
+    ids.sort();
+    let mut two = spec(Kind::Change, Who::Device(b), "4x");
+    two.previous = Some(secret("3"));
+    two.removed = vec![ids[1], ids[0]];
+    k.add(
+        "400: removed devices not in ascending order",
+        "main",
+        3,
+        s3,
+        Party::Device(b.id),
+        &[],
+        &build(s3, &two).encode(),
+        Some((400, "RemovedNotAscending")),
+    );
+    at3(
+        &mut k,
+        "400: a member without a slot",
+        pa,
+        &edited(s3, &base, |e| {
+            e.slots.remove(1);
+        }),
+        Some((400, "SlotLabels")),
+    );
+    at3(
+        &mut k,
+        "400: a slot for the code missing",
+        pa,
+        &edited(s3, &base, |e| {
+            e.slots.remove(0);
+        }),
+        Some((400, "SlotLabels")),
+    );
+    at3(
+        &mut k,
+        "400: a slot for a device that is not a member",
+        pa,
+        &edited(s3, &base, |e| e.slots[1].label = [0xee; 16]),
+        Some((400, "SlotLabels")),
+    );
+    at3(
+        &mut k,
+        "400: slot labels not in ascending order",
+        pa,
+        &edited(s3, &base, |e| e.slots.swap(1, 2)),
+        Some((400, "SlotLabels")),
+    );
+    at3(
+        &mut k,
+        "400: the added device's id is zero (the slot labels cannot hold either: two zeros do not ascend)",
+        pa,
+        &edited(s3, &base, |e| e.head.added.as_mut().unwrap().id = [0; 16]),
+        Some((400, "AddedIdZero")),
+    );
+    at3(
+        &mut k,
+        "400: the added P-256 key is off the curve",
+        pa,
+        &edited(s3, &base, |e| e.head.added.as_mut().unwrap().p256[64] ^= 1),
+        Some((400, "AddedP256Invalid")),
+    );
+    at3(
+        &mut k,
+        "400: the added P-256 key does not start with 04",
+        pa,
+        &edited(s3, &base, |e| e.head.added.as_mut().unwrap().p256[0] = 2),
+        Some((400, "AddedP256Invalid")),
+    );
+    at3(
+        &mut k,
+        "400: the added HPKE key is not a valid X25519 key",
+        pa,
+        &edited(s3, &base, |e| e.head.added.as_mut().unwrap().hpke = [0; 32]),
+        Some((400, "AddedHpkeInvalid")),
+    );
+    at3(
+        &mut k,
+        "400: the new RH is not a valid X25519 key",
+        Party::Code,
+        &edited(s3, &replace, |e| e.head.new_code_hpke = LOW_ORDER),
+        Some((400, "NewHpkeInvalid")),
+    );
+    k.add(
+        "400: the new R is held by a vault",
+        "main",
+        3,
+        s3,
+        Party::Code,
+        &[w.code2.r_public],
+        &build(s3, &replace).encode(),
+        Some((400, "NewCodeKeyHeld")),
+    );
+
+    // The order: 409, then 403, then 400.
+    at3(
+        &mut k,
+        "order: a head that moved and a bad signature are a 409",
+        pa,
+        &raw(s3, &base, |b| {
+            b[25] ^= 1;
+            b[100] ^= 1;
+        }),
+        Some((409, "IndexNotNext")),
+    );
+    at3(
+        &mut k,
+        "order: a head that moved and an entry that does not parse are a 409",
+        pa,
+        &raw(s3, &base, |b| {
+            b[26] ^= 1;
+            b.push(0);
+        }),
+        Some((409, "PrevNotHead")),
+    );
+    at3(
+        &mut k,
+        "order: a bad signature and a slot fault are a 403",
+        pa,
+        &{
+            let mut e = build(s3, &base);
+            e.slots.remove(1);
+            e.signature[0] ^= 1;
+            e.encode()
+        },
+        Some((403, "SignatureInvalid")),
+    );
+    at3(
+        &mut k,
+        "order: a party that is not the actor and a layout fault are a 403",
+        Party::Device(b.id),
+        &edited(s3, &base, |e| {
+            e.slots.remove(1);
+        }),
+        Some((403, "ActorNotParty")),
+    );
+    at3(
+        &mut k,
+        "order: a removed device that is no member and a layout fault are a 403",
+        pa,
+        &{
+            let mut s = base.clone();
+            s.removed = vec![x.id];
+            edited(s3, &s, |e| e.head.generation = 9)
+        },
+        Some((403, "RemovedNotMember")),
+    );
+
+    file(
+        "log-service",
+        "§6.4: the service's verdict on an entry. 'log' and 'applied' name the state: the entries of the log in log.json, the first 'applied' of them applied. 'party' is who authenticated the request, 'held' the code public keys R that some vault holds, 'entry' the bytes posted. The verdict is 'append', or a status (409, 403, 400) with the reason (a variant name). Each negative breaks one rule, except those named 'order', which break two and pin §6.4's order.",
+        k.v,
+    )
+}
+
+/// The X25519 point `u = 1`, of low order: not a valid public key (§4.4).
+const LOW_ORDER: [u8; 32] = {
+    let mut k = [0u8; 32];
+    k[0] = 1;
+    k
+};
+
+fn flip_s_bytes(sig: &[u8; 64]) -> [u8; 64] {
+    // n − s, so a low-S signature becomes the high-S one that verifies as well.
+    let sk = p256::ecdsa::Signature::from_bytes(sig.into()).unwrap();
+    flip_s(&sk)
+}
+
+/// Builds an entry whose slots are for 16 members and the code: one more slot than `seal_slots` seals.
+fn build_over_cap(st: &State, s: &Spec) -> Entry {
+    let mut fewer = s.clone();
+    fewer.added = None;
+    let mut e = build(st, &fewer);
+    e.head.added = s.added.map(|d| AddedDevice { id: d.id, p256: d.p256, hpke: d.hpke_pk });
+    let mut extra = e.slots[1];
+    extra.label = s.added.unwrap().id;
+    e.slots.push(extra);
+    e.slots.sort_by_key(|sl| sl.label);
+    e.name = Some([0; 81]);
+    e
+}
+
+// ---- log-member.json: §6.5, §6.7 --------------------------------------------------------------------------------
+
+fn reader_json(r: &Reader) -> Value {
+    json!({ "label": hex(&r.label), "hpke_secret": hex(&r.hpke_secret), "held": r.held.map(|h| hex(&h)) })
+}
+
+fn outcome_json(o: &log::Outcome) -> (Value, String) {
+    match o {
+        log::Outcome::Apply { secrets: Some(s), .. } => (
+            json!({ "apply": {
+                "new_secret": hex(&s.new_secret), "previous_secret": s.previous_secret.map(|p| hex(&p)),
+                "name": s.name.as_ref().map(|n| hex(n)),
+            } }),
+            "apply".into(),
+        ),
+        log::Outcome::Apply { secrets: None, .. } => (json!({ "apply": null }), "apply-nothing".into()),
+        log::Outcome::Broken(log::Broken::Rejected(r)) => {
+            (json!({ "broken": { "rejected": reject_json(r) } }), format!("rejected:{}:{}", r.status(), r.reason()))
+        }
+        log::Outcome::Broken(log::Broken::Secret(s)) => {
+            (json!({ "broken": { "secret": format!("{s:?}") } }), format!("secret:{s:?}"))
+        }
+        log::Outcome::Unknown => (json!("unknown"), "unknown".into()),
+    }
+}
+
+struct MemberCases {
+    v: Vec<Value>,
+}
+
+impl MemberCases {
+    #[allow(clippy::too_many_arguments)]
+    fn add(&mut self, name: &str, log: &str, applied: usize, st: &State, reader: &Reader, bytes: &[u8], expect: &str) {
+        let (json, label) = outcome_json(&log::member_verdict(st, bytes, reader));
+        assert_eq!(label, expect, "{name}");
+        self.v.push(json!({
+            "op": "member", "name": name, "log": log, "applied": applied, "reader": reader_json(reader),
+            "entry": hex(bytes), "outcome": json,
+        }));
+    }
+
+    fn removal(&mut self, name: &str, applied: usize, st: &State, own: &[u8; 16], bytes: &[u8], expect: &str) {
+        let got = log::check_removal(st, bytes, own);
+        let (result, label) = match got {
+            Ok(()) => (json!("verified"), "verified".to_string()),
+            Err(log::RemovalRefusal::NotRemoved) => (json!({ "refuse": "NotRemoved" }), "NotRemoved".into()),
+            Err(log::RemovalRefusal::Unknown) => (json!({ "refuse": "Unknown" }), "Unknown".into()),
+            Err(log::RemovalRefusal::Rejected(r)) => (
+                json!({ "refuse": { "rejected": reject_json(&r) } }),
+                format!("rejected:{}:{}", r.status(), r.reason()),
+            ),
+        };
+        assert_eq!(label, expect, "{name}");
+        self.v.push(json!({
+            "op": "removal", "name": name, "log": "main", "applied": applied, "own_id": hex(own),
+            "entry": hex(bytes), "result": result,
+        }));
+    }
+}
+
+fn reader_of(d: &Dev) -> Reader {
+    Reader { label: d.id, hpke_secret: d.hpke_sk, held: None }
+}
+
+fn code_reader(c: &Derived) -> Reader {
+    Reader { label: CODE_ID, hpke_secret: c.rh_secret, held: None }
+}
+
+fn member_vectors(w: &World) -> Value {
+    let st = &w.chain.states;
+    let by = &w.chain.bytes;
+    let mut k = MemberCases { v: vec![] };
+    let (a, b, c, d) = (&w.a, &w.b, &w.c, &w.d);
+
+    k.add(
+        "applied: genesis, read by the first device (its slot, no previous secret, its name)",
+        "main",
+        0,
+        &st[0],
+        &reader_of(a),
+        &by[0],
+        "apply",
+    );
+    k.add(
+        "applied: genesis, read by the code (its slot opens with RH)",
+        "main",
+        0,
+        &st[0],
+        &code_reader(&w.code1),
+        &by[0],
+        "apply",
+    );
+    k.add("applied: a change, read by the device it adds", "main", 1, &st[1], &reader_of(b), &by[1], "apply");
+    k.add("applied: a change, read by the member that wrote it", "main", 1, &st[1], &reader_of(a), &by[1], "apply");
+    k.add(
+        "applied: a change, read by a member that was already there",
+        "main",
+        2,
+        &st[2],
+        &reader_of(a),
+        &by[2],
+        "apply",
+    );
+    k.add("applied: a change, read by the code", "main", 2, &st[2], &code_reader(&w.code1), &by[2], "apply");
+    k.add("applied: a removal, read by a member that stays", "main", 3, &st[3], &reader_of(b), &by[3], "apply");
+    k.add(
+        "applied: a removal, read by the removed device: no slot, nothing to open",
+        "main",
+        3,
+        &st[3],
+        &reader_of(a),
+        &by[3],
+        "apply-nothing",
+    );
+    k.add(
+        "applied: the code replaces itself, read by the device it adds",
+        "main",
+        4,
+        &st[4],
+        &reader_of(d),
+        &by[4],
+        "apply",
+    );
+    k.add(
+        "applied: the code replaces itself, read by the new code",
+        "main",
+        4,
+        &st[4],
+        &code_reader(&w.code2),
+        &by[4],
+        "apply",
+    );
+    k.add(
+        "broken: the code replaces itself, read by the old code, whose RH no longer has a slot that opens",
+        "main",
+        4,
+        &st[4],
+        &code_reader(&w.code1),
+        &by[4],
+        "secret:SlotDoesNotOpen",
+    );
+    k.add("applied: an erase, read by a member", "main", 5, &st[5], &reader_of(b), &by[5], "apply-nothing");
+    let writer = Reader { label: [0xaa; 16], hpke_secret: [0; 32], held: Some(secret("4")) };
+    k.add(
+        "applied: the writer holds the new generation's secret and needs no slot",
+        "main",
+        3,
+        &st[3],
+        &writer,
+        &by[3],
+        "apply",
+    );
+    let wrong_held = Reader { held: Some(secret("zz")), ..writer };
+    k.add(
+        "broken: a held secret that does not reproduce the commitment",
+        "main",
+        3,
+        &st[3],
+        &wrong_held,
+        &by[3],
+        "secret:SlotCommitmentMismatch",
+    );
+
+    // Rejected by the checks the service makes.
+    let mut base = spec(Kind::Change, Who::Device(b), "3");
+    base.previous = Some(secret("2"));
+    base.added = Some(c);
+    base.name = NAME_C.into();
+    let rb = reader_of(b);
+    let s2 = &st[2];
+    let mut sig = build(s2, &base);
+    sig.signature[7] ^= 1;
+    k.add(
+        "broken: a signature that does not verify",
+        "main",
+        2,
+        s2,
+        &rb,
+        &sig.encode(),
+        "rejected:403:SignatureInvalid",
+    );
+    k.add("broken: an entry that does not continue the head", "main", 2, s2, &rb, &by[3], "rejected:409:IndexNotNext");
+    k.add(
+        "broken: slot labels that are not the members and the code",
+        "main",
+        2,
+        s2,
+        &rb,
+        &edited(s2, &base, |e| {
+            e.slots.remove(0);
+        }),
+        "rejected:400:SlotLabels",
+    );
+    let mut unknown_version = by[2].clone();
+    unknown_version[0] = 2;
+    k.add("unknown: a format version this build does not know", "main", 2, s2, &rb, &unknown_version, "unknown");
+    let mut unknown_kind = by[2].clone();
+    unknown_kind[1] = 9;
+    k.add("unknown: an entry kind this build does not know", "main", 2, s2, &rb, &unknown_kind, "unknown");
+    // The secrets of an entry.
+    let broken_by = |k: &mut MemberCases, name: &str, expect: &str, f: &dyn Fn(&mut Spec), g: &dyn Fn(&mut Entry)| {
+        let mut s = base.clone();
+        f(&mut s);
+        let mut e = build(s2, &s);
+        g(&mut e);
+        resign(&mut e, &s.actor, None);
+        k.add(name, "main", 2, s2, &rb, &e.encode(), expect);
+    };
+    let none_s: &dyn Fn(&mut Spec) = &|_| {};
+    let none_e: &dyn Fn(&mut Entry) = &|_| {};
+    broken_by(&mut k, "broken: the member's slot, a byte changed", "secret:SlotDoesNotOpen", none_s, &|e| {
+        let i = e.slots.iter().position(|s| s.label == b.id).unwrap();
+        e.slots[i].ciphertext[0] ^= 1;
+    });
+    broken_by(
+        &mut k,
+        "broken: the slot opens and does not reproduce the commitment",
+        "secret:SlotCommitmentMismatch",
+        &|s| s.commit_of = Some(secret("zz")),
+        none_e,
+    );
+    broken_by(
+        &mut k,
+        "broken: the previous secret, a byte changed",
+        "secret:PreviousSecretDoesNotOpen",
+        none_s,
+        &|e| e.previous_secret.as_mut().unwrap()[0] ^= 1,
+    );
+    broken_by(
+        &mut k,
+        "broken: the previous secret opens and does not reproduce its generation's commitment",
+        "secret:PreviousSecretCommitmentMismatch",
+        &|s| s.previous = Some(secret("zz")),
+        none_e,
+    );
+    broken_by(&mut k, "broken: the name, a byte changed", "secret:NameDoesNotOpen", none_s, &|e| {
+        e.name.as_mut().unwrap()[0] ^= 1
+    });
+    let plain = |len: u8, bytes: &[u8], pad: Option<(usize, u8)>| {
+        let mut p = [0u8; 65];
+        p[0] = len;
+        p[1..1 + bytes.len()].copy_from_slice(bytes);
+        if let Some((i, v)) = pad {
+            p[i] = v;
+        }
+        p
+    };
+    let with_name = |p: [u8; 65]| move |s: &mut Spec| s.name_plain = Some(p);
+    broken_by(&mut k, "broken: a name of length 0", "secret:NameLength", &with_name(plain(0, b"", None)), none_e);
+    broken_by(&mut k, "broken: a name of length 65", "secret:NameLength", &with_name(plain(65, b"abc", None)), none_e);
+    broken_by(
+        &mut k,
+        "broken: a name that is not UTF-8",
+        "secret:NameNotUtf8",
+        &with_name(plain(2, &[0xff, 0xfe], None)),
+        none_e,
+    );
+    broken_by(
+        &mut k,
+        "broken: a name with a zero byte",
+        "secret:NameHasZeroByte",
+        &with_name(plain(3, b"a\0b", None)),
+        none_e,
+    );
+    broken_by(
+        &mut k,
+        "broken: a name whose padding is not zeros",
+        "secret:NamePaddingNotZero",
+        &with_name(plain(1, b"a", Some((10, 1)))),
+        none_e,
+    );
+    let longest = plain(64, &[b'n'; 64], None);
+    broken_by(&mut k, "applied: a name of 64 bytes, the longest", "apply", &with_name(longest), none_e);
+
+    // §6.7 step 3: a removed device verifies its removal without any secret.
+    k.removal("verified: the removed device, on the entry that removes it", 3, &st[3], &a.id, &by[3], "verified");
+    k.removal("not verified: a device the entry does not remove", 3, &st[3], &b.id, &by[3], "NotRemoved");
+    let mut bad = w.chain.entries[3].clone();
+    bad.signature[9] ^= 1;
+    k.removal(
+        "not verified: a signature that does not verify",
+        3,
+        &st[3],
+        &a.id,
+        &bad.encode(),
+        "rejected:403:SignatureInvalid",
+    );
+    k.removal(
+        "not verified: an entry that does not continue the chain",
+        2,
+        &st[2],
+        &a.id,
+        &by[3],
+        "rejected:409:IndexNotNext",
+    );
+    let mut v2 = by[3].clone();
+    v2[0] = 2;
+    k.removal("not verified: an entry of a format this build does not know", 3, &st[3], &a.id, &v2, "Unknown");
+    k.removal("not verified: an erase removes no device", 5, &st[5], &b.id, &by[5], "NotRemoved");
+
+    file(
+        "log-member",
+        "§6.5, §6.7: a member's verdict on the next entry ('op': 'member') and a removed device's check of the entry that removed it ('op': 'removal'). 'log' and 'applied' name the state, as in log-service. A reader is a slot label (a device id, or zeros for the code), its HPKE secret key, and optionally the secret of the generation the entry starts, which a writer holds. The outcome is 'apply' (with what the reader opened, or null), 'broken' (rejected with a status and reason, or a secret refusal), or 'unknown'. A removal result is 'verified' or a refusal.",
+        k.v,
+    )
+}
+
+// ---- slot.json: §6.3, §4.2 -------------------------------------------------------------------------------------
+
+fn slots_json(slots: &[entry::Slot]) -> Value {
+    json!(
+        slots
+            .iter()
+            .map(|s| json!({ "label": hex(&s.label), "enc": hex(&s.enc), "ciphertext": hex(&s.ciphertext) }))
+            .collect::<Vec<_>>()
+    )
+}
+
+fn slot_vectors(w: &World) -> Value {
+    let mut v = vec![];
+    let vault_id: [u8; 16] = seed("slot vault id");
+    let head = stream("slot head", 290);
+    let secret_g: [u8; 32] = seed("slot generation secret");
+    let (index, generation) = (7u64, 4u32);
+    let rec =
+        |dv: &Dev, label: &str| Recipient { label: dv.id, pk: dv.hpke_pk, ikm_e: seed(&format!("slot ikm {label}")) };
+    let seal = |name: &str, recipients: &[Recipient], v: &mut Vec<Value>| {
+        let got = slot::seal_slots(&vault_id, index, generation, &head, &secret_g, recipients);
+        let result = match &got {
+            Ok(slots) => json!({ "slots": slots_json(slots) }),
+            Err(e) => json!({ "error": err_name(*e) }),
+        };
+        v.push(json!({
+            "op": "seal_slots", "name": name, "vault_id": hex(&vault_id), "index": index, "new_generation": generation,
+            "head": hex(&head), "secret": hex(&secret_g),
+            "recipients": recipients.iter().map(|r| json!({ "label": hex(&r.label), "pk": hex(&r.pk), "ikm_e": hex(&r.ikm_e) })).collect::<Vec<_>>(),
+            "result": result,
+        }));
+    };
+    let code_rec = Recipient { label: CODE_ID, pk: w.code1.rh_public, ikm_e: seed("slot ikm code") };
+    seal(
+        "three recipients, given out of order: the slots come out in ascending label order, the code's zeros first",
+        &[rec(&w.b, "b"), rec(&w.a, "a"), code_rec],
+        &mut v,
+    );
+    let many: Vec<Dev> = (0..16).map(|i| dev(&format!("slot many {i}"))).collect();
+    let mut sixteen: Vec<Recipient> =
+        many.iter().take(15).enumerate().map(|(i, d)| rec(d, &format!("many {i}"))).collect();
+    sixteen.push(code_rec);
+    seal("15 members and the code: 16 slots, the most there can be", &sixteen, &mut v);
+    let mut seventeen = sixteen.clone();
+    seventeen.push(rec(&many[15], "many 15"));
+    seal("16 members and the code: refused", &seventeen, &mut v);
+    seal("two recipients with one label: refused", &[rec(&w.a, "a"), rec(&w.a, "a2"), code_rec], &mut v);
+
+    // The commitment, forward.
+    let keys = GenerationKeys::derive(&vault_id, generation, &secret_g);
+    let commit_case = |name: &str, vault: &[u8; 16], g: u32, sec: &[u8; 32], v: &mut Vec<Value>| {
+        v.push(json!({
+            "op": "commits", "name": name, "vault_id": hex(vault), "generation": g, "secret": hex(sec),
+            "commitment": hex(&keys.commit), "result": slot::commits(vault, g, sec, &keys.commit),
+        }));
+    };
+    commit_case("the secret reproduces the commitment", &vault_id, generation, &secret_g, &mut v);
+    commit_case("another secret", &vault_id, generation, &secret("other"), &mut v);
+    commit_case("the same secret read as another generation", &vault_id, generation + 1, &secret_g, &mut v);
+    commit_case("the same secret in another vault", &seed("slot other vault"), generation, &secret_g, &mut v);
+
+    // Walking back, from generation 5 of the main log.
+    let c = &w.chain;
+    let changes: Vec<Vec<u8>> = c.bytes[1..5].to_vec();
+    let commitments = &c.states[5].commitments;
+    let walk = |name: &str,
+                from: u32,
+                from_secret: &[u8; 32],
+                changes: &[Vec<u8>],
+                commitments: &[[u8; 32]],
+                v: &mut Vec<Value>| {
+        let parsed: Vec<Entry> = changes.iter().map(|b| Entry::parse(b).unwrap()).collect();
+        let got = slot::walk_back(&w.vault_id, from, from_secret, &parsed, commitments);
+        let result = match got {
+            Ok(list) => {
+                json!({ "secrets": list.iter().map(|(g, s)| json!({ "generation": g, "secret": hex(s) })).collect::<Vec<_>>() })
+            }
+            Err(e) => json!({ "error": format!("{e:?}") }),
+        };
+        v.push(json!({
+            "op": "walk_back", "name": name, "vault_id": hex(&w.vault_id), "from_generation": from,
+            "from_secret": hex(from_secret), "changes": changes.iter().map(|b| hex(b)).collect::<Vec<_>>(),
+            "commitments": commitments.iter().map(|x| hex(x)).collect::<Vec<_>>(), "result": result,
+        }));
+    };
+    walk(
+        "from generation 5 back to generation 1, through four change entries",
+        5,
+        &secret("5"),
+        &changes,
+        commitments,
+        &mut v,
+    );
+    walk("from generation 3, back to generation 1", 3, &secret("3"), &changes, commitments, &mut v);
+    walk("from generation 1: nothing to walk", 1, &secret("1"), &changes, commitments, &mut v);
+    let mut without = changes.clone();
+    without.remove(1);
+    walk("the change entry that starts generation 3 is missing", 5, &secret("5"), &without, commitments, &mut v);
+    let mut tampered = changes.clone();
+    let mut e = Entry::parse(&tampered[2]).unwrap();
+    e.previous_secret.as_mut().unwrap()[0] ^= 1;
+    tampered[2] = e.encode();
+    walk("a previous secret with a byte changed", 5, &secret("5"), &tampered, commitments, &mut v);
+    let mut wrong_commit = commitments.clone();
+    wrong_commit[1][0] ^= 1;
+    walk("a commitment that the previous secret does not reproduce", 5, &secret("5"), &changes, &wrong_commit, &mut v);
+    walk("a starting secret that does not reproduce its commitment", 5, &secret("zz"), &changes, commitments, &mut v);
+
+    file(
+        "slot",
+        "§6.3, §4.2: 'seal_slots' (recipients in any order, slots out in ascending label order; at most 16; no label twice), 'commits' (a secret against a commitment: the vault id, the generation and the secret are all in it), and 'walk_back' (from a secret and its generation through the change entries' previous secrets, each checked against its commitment).",
+        v,
+    )
+}
+
+// ---- pairing.json: §7 ---------------------------------------------------------------------------------------------
+
+fn compressed(d: &Dev) -> [u8; 33] {
+    d.sk.verifying_key().to_sec1_point(true).as_bytes().try_into().unwrap()
+}
+
+fn pairing_vectors(w: &World) -> Value {
+    let mut v = vec![];
+    let x = &w.x;
+    let (s, m): ([u8; 32], [u8; 16]) = (seed("pairing secret s"), seed("pairing mailbox m"));
+
+    // QR payloads, encoded.
+    let encode = |name: &str, v: &mut Vec<Value>| {
+        let got = aeyo_vault::pairing::encode_qr(&x.id, &compressed(x), &x.hpke_pk, &s, &m, name);
+        v.push(json!({
+            "op": "qr_encode", "name": format!("name {name:?}"), "device_id": hex(&x.id), "p256_compressed": hex(&compressed(x)),
+            "hpke": hex(&x.hpke_pk), "s": hex(&s), "m": hex(&m), "device_name": hex(name.as_bytes()),
+            "result": match &got { Ok(b) => json!({ "payload": hex(b) }), Err(e) => json!({ "error": err_name(*e) }) },
+        }));
+    };
+    encode("Xavi’s phone", &mut v);
+    encode("abcdefghijklmnopqrstuvwx", &mut v);
+    encode("abcdefghijklmnopqrstuvwxyz0123", &mut v);
+    encode("ééééééééééééé", &mut v);
+    encode("日本語日本語日本語日本語日", &mut v);
+    encode("😀😀😀😀😀😀😀", &mut v);
+    encode("a日日日日日日日日", &mut v);
+    encode("", &mut v);
+    encode("a\0b", &mut v);
+
+    // QR payloads, parsed.
+    let good = aeyo_vault::pairing::encode_qr(&x.id, &compressed(x), &x.hpke_pk, &s, &m, "Xavi’s phone").unwrap();
+    let parse = |name: &str, bytes: &[u8], v: &mut Vec<Value>| {
+        let result = match aeyo_vault::pairing::parse_qr(bytes) {
+            Ok(q) => json!({ "parsed": {
+                "device_id": hex(&q.device_id), "p256": hex(&q.p256), "hpke": hex(&q.hpke), "s": hex(&q.s), "m": hex(&q.m),
+                "device_name": hex(q.name.as_bytes()),
+            } }),
+            Err(e) => json!({ "error": err_name(e) }),
+        };
+        v.push(json!({ "op": "qr_parse", "name": name, "payload": hex(bytes), "result": result }));
+    };
+    parse("a payload as the writer makes it", &good, &mut v);
+    let mut name24 = good[..130].to_vec();
+    name24.extend_from_slice(b"abcdefghijklmnopqrstuvwx");
+    parse("a name of 24 bytes, the longest", &name24, &mut v);
+    let edit = |f: &dyn Fn(&mut Vec<u8>)| {
+        let mut b = good.clone();
+        f(&mut b);
+        b
+    };
+    parse("version 2", &edit(&|b| b[0] = 2), &mut v);
+    parse("shorter than the fixed fields", &good[..129], &mut v);
+    parse("empty", &[], &mut v);
+    parse("an HPKE key with its top bit set", &edit(&|b| b[81] |= 0x80), &mut v);
+    parse(
+        "an HPKE key not below p",
+        &edit(&|b| {
+            b[50] = 0xed;
+            b[51..81].fill(0xff);
+            b[81] = 0x7f;
+        }),
+        &mut v,
+    );
+    parse(
+        "an HPKE key of low order: u = 1",
+        &edit(&|b| {
+            b[50..82].fill(0);
+            b[50] = 1;
+        }),
+        &mut v,
+    );
+    parse("a P-256 key whose tag byte is 04", &edit(&|b| b[17] = 4), &mut v);
+    let off_curve = (0u32..)
+        .map(|i| {
+            let mut key = [0u8; 33];
+            key[0] = 2;
+            key[1..].copy_from_slice(&seed::<32>(&format!("pairing no y {i}")));
+            key
+        })
+        .find(|key| aeyo_vault::keys::decompress_p256(key).is_err())
+        .unwrap();
+    parse("a P-256 key whose x has no y", &edit(&|b| b[17..50].copy_from_slice(&off_curve)), &mut v);
+    parse("no name", &good[..130], &mut v);
+    let mut long = good[..130].to_vec();
+    long.extend_from_slice(&[b'n'; 25]);
+    parse("a name of 25 bytes", &long, &mut v);
+    parse(
+        "a name that is not UTF-8",
+        &edit(&|b| b.truncate(130)).into_iter().chain([0xff, 0xfe]).collect::<Vec<_>>(),
+        &mut v,
+    );
+    parse(
+        "a name with a zero byte",
+        &edit(&|b| b.truncate(130)).into_iter().chain(*b"a\0b").collect::<Vec<_>>(),
+        &mut v,
+    );
+
+    // The pairing message: the new device is B, the entry is the one that adds it, the depositing member is A.
+    let new_device = &w.b;
+    let entry1 = &w.chain.bytes[1];
+    let member_name = NAME_A.as_bytes();
+    let ikm_e: [u8; 32] = seed("pairing ephemeral ikm");
+    let message = aeyo_vault::pairing::seal_pairing(&new_device.hpke_pk, &m, &s, entry1, member_name, &ikm_e).unwrap();
+    let info = aeyo_vault::pairing::pairing_info(&m);
+    let mut plain = vec![1u8];
+    plain.extend_from_slice(&(entry1.len() as u16).to_be_bytes());
+    plain.extend_from_slice(entry1);
+    plain.extend_from_slice(&entry::name_plaintext(member_name).unwrap());
+    v.push(json!({
+        "op": "seal_pairing", "name": "a pairing message: HPKE PSK mode, info and psk_id both 'aeyo-vault/1 pairing' and m, aad empty, psk = s",
+        "pk_r": hex(&new_device.hpke_pk), "m": hex(&m), "s": hex(&s), "ikm_e": hex(&ikm_e), "entry": hex(entry1),
+        "member_name": hex(member_name), "info": hex(&info), "plaintext": hex(&plain), "result": { "message": hex(&message) },
+    }));
+    let seal_case = |name: &str, entry_len: usize, member_name: &[u8], v: &mut Vec<Value>| {
+        let entry_bytes = stream("pairing entry stand-in", entry_len);
+        let result =
+            match aeyo_vault::pairing::seal_pairing(&new_device.hpke_pk, &m, &s, &entry_bytes, member_name, &ikm_e) {
+                Ok(msg) => json!({ "length": msg.len(), "sha256": hex(&hash(&msg)) }),
+                Err(e) => json!({ "error": err_name(e) }),
+            };
+        v.push(json!({
+            "op": "seal_pairing", "name": name, "pk_r": hex(&new_device.hpke_pk), "m": hex(&m), "s": hex(&s),
+            "ikm_e": hex(&ikm_e), "entry": hex(&entry_bytes), "member_name": hex(member_name), "result": result,
+        }));
+    };
+    seal_case("an entry that makes the sealed message exactly 4096 bytes", 3980, b"A", &mut v);
+    seal_case("an entry one byte longer: refused", 3981, b"A", &mut v);
+    seal_case("a member name of length 0: refused", 100, b"", &mut v);
+
+    let open = |name: &str, sk: &[u8; 32], m: &[u8; 16], s: &[u8; 32], msg: &[u8], v: &mut Vec<Value>| {
+        let result = match aeyo_vault::pairing::open_pairing(sk, m, s, msg) {
+            Ok(o) => json!({ "entry": hex(&o.entry), "member_name": hex(&o.member_name) }),
+            Err(e) => json!({ "error": err_name(e) }),
+        };
+        v.push(json!({
+            "op": "open_pairing", "name": name, "sk_r": hex(sk), "m": hex(m), "s": hex(s), "message": hex(msg), "result": result,
+        }));
+    };
+    let sk = &new_device.hpke_sk;
+    open("the message above, opened by the new device", sk, &m, &s, &message, &mut v);
+    let mut other_s = s;
+    other_s[0] ^= 1;
+    open("another pairing secret", sk, &m, &other_s, &message, &mut v);
+    let mut other_m = m;
+    other_m[0] ^= 1;
+    open("another mailbox id", sk, &other_m, &s, &message, &mut v);
+    let mut flipped = message.clone();
+    flipped[40] ^= 1;
+    open("a ciphertext byte changed", sk, &m, &s, &flipped, &mut v);
+    open("another device's HPKE key", &w.c.hpke_sk, &m, &s, &message, &mut v);
+    open("longer than 4096 bytes", sk, &m, &s, &vec![0u8; 4097], &mut v);
+    open("shorter than an encapsulated key and a tag", sk, &m, &s, &message[..47], &mut v);
+    let sealed = |plain: &[u8]| {
+        let sealed =
+            aeyo_vault::hpke_seal::seal_psk(&new_device.hpke_pk, &info, &[], plain, &s, &info, &ikm_e).unwrap();
+        [sealed.enc.as_slice(), &sealed.ciphertext].concat()
+    };
+    let with = |f: &dyn Fn(&mut Vec<u8>)| {
+        let mut p = plain.clone();
+        f(&mut p);
+        sealed(&p)
+    };
+    let name_at = plain.len() - 65;
+    open("a plaintext shorter than its fixed fields", sk, &m, &s, &sealed(&plain[..20]), &mut v);
+    open("version 2", sk, &m, &s, &with(&|p| p[0] = 2), &mut v);
+    open("an entry length that overruns the plaintext", sk, &m, &s, &with(&|p| p[2] += 1), &mut v);
+    open("a byte after the member name", sk, &m, &s, &with(&|p| p.push(0)), &mut v);
+    open("a member name of length 0", sk, &m, &s, &with(&|p| p[name_at] = 0), &mut v);
+    open(
+        "a member name that is not UTF-8",
+        sk,
+        &m,
+        &s,
+        &with(&|p| {
+            p[name_at] = 2;
+            p[name_at + 1] = 0xff;
+            p[name_at + 2] = 0xfe;
+        }),
+        &mut v,
+    );
+    open(
+        "a member name with a zero byte",
+        sk,
+        &m,
+        &s,
+        &with(&|p| {
+            p[name_at] = 3;
+            p[name_at + 1..name_at + 4].copy_from_slice(b"a\0b");
+        }),
+        &mut v,
+    );
+    open("a member name whose padding is not zeros", sk, &m, &s, &with(&|p| p[name_at + 64] = 1), &mut v);
+
+    // What the new device checks on the entry.
+    let me = |d: &Dev| aeyo_vault::pairing::NewDevice {
+        id: d.id,
+        p256: d.p256,
+        hpke_public: d.hpke_pk,
+        hpke_secret: d.hpke_sk,
+    };
+    let join = |name: &str, me: &aeyo_vault::pairing::NewDevice, bytes: &[u8], v: &mut Vec<Value>| {
+        let result = match aeyo_vault::pairing::check_join_entry(bytes, me) {
+            Ok(s) => json!({ "secrets": {
+                "new_secret": hex(&s.new_secret), "previous_secret": s.previous_secret.map(|p| hex(&p)),
+                "name": s.name.as_ref().map(|n| hex(n)),
+            } }),
+            Err(e) => json!({ "refuse": e.name() }),
+        };
+        v.push(json!({
+            "op": "join", "name": name,
+            "me": { "id": hex(&me.id), "p256": hex(&me.p256), "hpke_public": hex(&me.hpke_public), "hpke_secret": hex(&me.hpke_secret) },
+            "entry": hex(bytes), "result": result,
+        }));
+    };
+    let mb = me(&w.b);
+    join(
+        "the entry adds this device: its slot opens, the commitment holds, the previous secret and the name open",
+        &mb,
+        entry1,
+        &mut v,
+    );
+    join("an entry cut short", &mb, &entry1[..entry1.len() - 1], &mut v);
+    join("a genesis, not a change", &mb, &w.chain.bytes[0], &mut v);
+    join("a change that adds no device", &mb, &w.chain.bytes[3], &mut v);
+    join("the added device has another id", &aeyo_vault::pairing::NewDevice { id: w.x.id, ..mb }, entry1, &mut v);
+    join(
+        "the added device has another P-256 key",
+        &aeyo_vault::pairing::NewDevice { p256: w.x.p256, ..mb },
+        entry1,
+        &mut v,
+    );
+    join(
+        "the added device has another HPKE key",
+        &aeyo_vault::pairing::NewDevice { hpke_public: w.x.hpke_pk, ..mb },
+        entry1,
+        &mut v,
+    );
+    let tweaked = |f: &dyn Fn(&mut Entry)| {
+        let mut e = Entry::parse(entry1).unwrap();
+        f(&mut e);
+        e.encode()
+    };
+    join("the entry has no slot for this device", &mb, &tweaked(&|e| e.slots.retain(|s| s.label != w.b.id)), &mut v);
+    join(
+        "this device's slot, a byte changed",
+        &mb,
+        &tweaked(&|e| {
+            let i = e.slots.iter().position(|s| s.label == w.b.id).unwrap();
+            e.slots[i].ciphertext[0] ^= 1;
+        }),
+        &mut v,
+    );
+    let mut off = spec(Kind::Change, Who::Device(&w.a), "2");
+    off.previous = Some(secret("1"));
+    off.added = Some(&w.b);
+    off.name = NAME_B.into();
+    off.commit_of = Some(secret("zz"));
+    join(
+        "the slot opens and does not reproduce the commitment",
+        &mb,
+        &build(&w.chain.states[1], &off).encode(),
+        &mut v,
+    );
+    join(
+        "the previous secret, a byte changed",
+        &mb,
+        &tweaked(&|e| e.previous_secret.as_mut().unwrap()[0] ^= 1),
+        &mut v,
+    );
+    join("the name, a byte changed", &mb, &tweaked(&|e| e.name.as_mut().unwrap()[0] ^= 1), &mut v);
+
+    // The comparison with the fetched log.
+    let in_log = |name: &str, index: u64, h: &[u8; 32], v: &mut Vec<Value>| {
+        let result = match aeyo_vault::pairing::entry_in_log(entry1, index, h) {
+            Ok(()) => json!("ok"),
+            Err(e) => json!({ "refuse": e.name() }),
+        };
+        v.push(json!({ "op": "in_log", "name": name, "entry": hex(entry1), "log_index": index, "log_hash": hex(h), "result": result }));
+    };
+    let h1 = hash(entry1);
+    in_log("the log has this entry at its index and hash", 1, &h1, &mut v);
+    in_log("the log has another entry at this index", 1, &w.chain.states[3].head_hash, &mut v);
+    in_log("the log's entry is at another index", 2, &h1, &mut v);
+
+    file(
+        "pairing",
+        "§7: 'qr_encode' (the writer cuts a name on a character boundary), 'qr_parse' (the scanning member's refusals), 'seal_pairing' and 'open_pairing' (the PSK-mode message: at most 4096 bytes sealed), 'join' (what the new device checks on the entry, and what it opens) and 'in_log' (the entry's index and hash against the fetched log's).",
+        v,
+    )
+}
+
+// ---- request.json, encoding.json: §13.1, §13.2 ------------------------------------------------------------------
+
+fn request_vectors(w: &World) -> Value {
+    let mut v = vec![];
+    let a = &w.a;
+    let vault = w.vault_id;
+    let vault_b64 = b64::encode(&vault);
+    let body = stream("request body", 300);
+
+    struct Req<'a> {
+        name: &'a str,
+        method: &'a str,
+        target: String,
+        vault_id: [u8; 16],
+        auth: request::Auth,
+        body: Vec<u8>,
+        key: request::VerifyKey,
+    }
+    let device_req = |name: &'static str, method: &'static str, target: String, body: Vec<u8>, high_s: bool| {
+        let msg = request::signed_bytes(method, &target, &vault, request::Authoriser::Device, &a.id, &body).unwrap();
+        let low = sign_low_s(&a.sk, &msg);
+        let signature = if high_s { flip_s_bytes(&low) } else { low };
+        Req {
+            name,
+            method,
+            target,
+            vault_id: vault,
+            auth: request::Auth { authoriser: request::Authoriser::Device, device_id: a.id, signature },
+            body,
+            key: request::VerifyKey::Device(a.p256),
+        }
+    };
+    let code_req =
+        |name: &'static str, method: &'static str, target: String, vault_id: [u8; 16], body: Vec<u8>, c: &Derived| {
+            let msg =
+                request::signed_bytes(method, &target, &vault_id, request::Authoriser::Code, &[0; 16], &body).unwrap();
+            Req {
+                name,
+                method,
+                target,
+                vault_id,
+                auth: request::Auth {
+                    authoriser: request::Authoriser::Code,
+                    device_id: [0; 16],
+                    signature: eddsa::sign(&c.sign_seed, &msg),
+                },
+                body,
+                key: request::VerifyKey::Code(c.r_public),
+            }
+        };
+    let key_json = |k: &request::VerifyKey| match k {
+        request::VerifyKey::Device(p) => json!({ "p256": hex(p) }),
+        request::VerifyKey::Code(r) => json!({ "r": hex(r) }),
+    };
+    let authoriser_of = |r: &Req| r.auth.authoriser.code();
+    let push = |r: &Req, v: &mut Vec<Value>| {
+        let signed =
+            request::signed_bytes(r.method, &r.target, &r.vault_id, r.auth.authoriser, &r.auth.device_id, &r.body)
+                .unwrap();
+        v.push(json!({
+            "op": "verify", "name": r.name, "method": r.method, "target": r.target, "vault_id": hex(&r.vault_id),
+            "authoriser": authoriser_of(r), "device_id": hex(&r.auth.device_id), "body": hex(&r.body),
+            "key": key_json(&r.key), "signed_bytes": hex(&signed), "signature": hex(&r.auth.signature),
+            "aeyo_auth": r.auth.encode(),
+            "result": match request::verify(&r.auth, r.method, &r.target, &r.vault_id, &r.body, &r.key) {
+                Ok(()) => json!("ok"), Err(e) => json!({ "error": err_name(e) }),
+            },
+        }));
+    };
+
+    let get_log = device_req(
+        "a device reads the log: no body",
+        "GET",
+        format!("/v1/vaults/{vault_b64}/log?from=3"),
+        vec![],
+        false,
+    );
+    push(&get_log, &mut v);
+    let post =
+        device_req("a device uploads a batch", "POST", format!("/v1/vaults/{vault_b64}/batches"), body.clone(), false);
+    push(&post, &mut v);
+    push(
+        &device_req(
+            "a device's signature with s above n/2 verifies: the low-S rule binds log entries, not requests",
+            "POST",
+            format!("/v1/vaults/{vault_b64}/batches"),
+            body.clone(),
+            true,
+        ),
+        &mut v,
+    );
+    push(
+        &code_req(
+            "the code looks up its vault: GET /recovery, a vault id of zeros",
+            "GET",
+            format!("/v1/recovery/{}", b64::encode(&w.code1.r_public)),
+            request::RECOVERY_VAULT_ID,
+            vec![],
+            &w.code1,
+        ),
+        &mut v,
+    );
+    let code_post = code_req(
+        "the code posts a log entry",
+        "POST",
+        format!("/v1/vaults/{vault_b64}/log"),
+        vault,
+        w.chain.bytes[3].clone(),
+        &w.code1,
+    );
+    push(&code_post, &mut v);
+    // POST /vaults: the genesis entry's vault id, and the R it sets.
+    let genesis = &w.chain.bytes[0];
+    let (genesis_vault, genesis_key) = request::genesis_signer(genesis).unwrap();
+    let mut create = code_req(
+        "the code creates the vault: POST /vaults signs the genesis entry's vault id, under the R it sets",
+        "POST",
+        "/v1/vaults".into(),
+        genesis_vault,
+        genesis.clone(),
+        &w.code1,
+    );
+    create.key = genesis_key;
+    push(&create, &mut v);
+    v.push(json!({
+        "op": "genesis_signer", "name": "the vault id and R that POST /vaults reads from the genesis entry", "entry": hex(genesis),
+        "vault_id": hex(&genesis_vault), "r": hex(&w.code1.r_public),
+    }));
+
+    // Each field of the request is in the signature.
+    let broken = |name: &'static str, base: &Req, f: &dyn Fn(&mut Req), v: &mut Vec<Value>| {
+        let mut r = Req {
+            name,
+            method: base.method,
+            target: base.target.clone(),
+            vault_id: base.vault_id,
+            auth: base.auth,
+            body: base.body.clone(),
+            key: base.key,
+        };
+        f(&mut r);
+        push(&r, v);
+    };
+    broken("a body byte changed", &post, &|r| r.body[0] ^= 1, &mut v);
+    broken("the body dropped", &post, &|r| r.body.clear(), &mut v);
+    broken("the method changed", &post, &|r| r.method = "PUT", &mut v);
+    broken("the target changed: another path", &post, &|r| r.target = r.target.replace("batches", "log"), &mut v);
+    broken("the target changed: a query added", &get_log, &|r| r.target.push_str("&x=1"), &mut v);
+    broken("the vault id changed", &post, &|r| r.vault_id[0] ^= 1, &mut v);
+    broken("the device id in the header changed", &post, &|r| r.auth.device_id = w.b.id, &mut v);
+    broken("another device's key", &post, &|r| r.key = request::VerifyKey::Device(w.b.p256), &mut v);
+    broken("a signature byte changed", &post, &|r| r.auth.signature[0] ^= 1, &mut v);
+    broken(
+        "a device's authoriser and a key of the code",
+        &post,
+        &|r| r.key = request::VerifyKey::Code(w.code1.r_public),
+        &mut v,
+    );
+    broken(
+        "the code's authoriser and a device's key",
+        &code_post,
+        &|r| r.key = request::VerifyKey::Device(a.p256),
+        &mut v,
+    );
+    broken("another code's R", &code_post, &|r| r.key = request::VerifyKey::Code(w.code2.r_public), &mut v);
+    broken(
+        "the code's signature with S not reduced (S + L): §4.5's rule 1",
+        &code_post,
+        &|r| {
+            let s = super::vecgen::add_l(&r.auth.signature[32..]);
+            r.auth.signature[32..].copy_from_slice(&s);
+        },
+        &mut v,
+    );
+    broken(
+        "the code's signature with R of small order: §4.5's rule 3",
+        &code_post,
+        &|r| {
+            r.auth.signature[..32].fill(0);
+            r.auth.signature[0] = 1;
+        },
+        &mut v,
+    );
+
+    // The header.
+    let text = post.auth.encode();
+    let parse = |name: &str, text: &str, v: &mut Vec<Value>| {
+        let result = match request::Auth::parse(text) {
+            Ok(a) => {
+                json!({ "parsed": { "authoriser": a.authoriser.code(), "device_id": hex(&a.device_id), "signature": hex(&a.signature) } })
+            }
+            Err(e) => json!({ "error": err_name(e) }),
+        };
+        v.push(json!({ "op": "auth_parse", "name": name, "text": text, "result": result }));
+    };
+    parse("a device's header: 108 characters", &text, &mut v);
+    parse("the code's header", &code_post.auth.encode(), &mut v);
+    parse("padded: the last character is =", &format!("{}=", &text[..107]), &mut v);
+    parse("a character outside the alphabet: +", &format!("{}+", &text[..107]), &mut v);
+    parse("one character short", &text[..107], &mut v);
+    parse("one character long", &format!("{text}A"), &mut v);
+    let encode_raw = |f: &dyn Fn(&mut Vec<u8>)| {
+        let mut b = vec![1u8];
+        b.extend_from_slice(&a.id);
+        b.extend_from_slice(&post.auth.signature);
+        f(&mut b);
+        b64::encode(&b)
+    };
+    parse("an authoriser of 3", &encode_raw(&|b| b[0] = 3), &mut v);
+    parse("an authoriser of 0", &encode_raw(&|b| b[0] = 0), &mut v);
+    parse("the code's authoriser with a device id", &encode_raw(&|b| b[0] = 2), &mut v);
+
+    file(
+        "request",
+        "§13.2: a request's signed bytes, its Aeyo-Auth header and its verification ('verify', with the key it is verified under: a device's P-256 key, or R). A device's signature is FIPS 186-5's, with no low-S rule; the code's is §4.5's one rule. 'genesis_signer' is what POST /vaults reads from its body. 'auth_parse' is the header's strict parse. The negatives change one field after signing.",
+        v,
+    )
+}
+
+fn encoding_vectors(w: &World) -> Value {
+    let mut v = vec![];
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let id: [u8; 16] = w.vault_id;
+    let key: [u8; 32] = w.code1.r_public;
+    let t16 = b64::encode(&id);
+    let t32 = b64::encode(&key);
+    let b64_case = |name: &str, n: usize, text: &str, v: &mut Vec<Value>| {
+        let result = match n {
+            16 => b64::decode_exact::<16>(text).map(|b| hex(&b)),
+            _ => b64::decode_exact::<32>(text).map(|b| hex(&b)),
+        };
+        v.push(json!({
+            "op": "base64url", "name": name, "bytes": n, "text": text,
+            "result": match result { Ok(h) => json!({ "bytes": h }), Err(e) => json!({ "error": err_name(e) }) },
+        }));
+    };
+    b64_case("a vault id: 16 bytes in 22 characters", 16, &t16, &mut v);
+    b64_case("a code public key: 32 bytes in 43 characters", 32, &t32, &mut v);
+    b64_case("all zero bytes, 16", 16, &b64::encode(&[0u8; 16]), &mut v);
+    b64_case("all 0xff bytes, 32: the alphabet's - and _", 32, &b64::encode(&[0xffu8; 32]), &mut v);
+    let swap_last = |t: &str, f: &dyn Fn(usize) -> usize| {
+        let last = *t.as_bytes().last().unwrap();
+        let i = ALPHABET.iter().position(|&c| c == last).unwrap();
+        format!("{}{}", &t[..t.len() - 1], char::from(ALPHABET[f(i)]))
+    };
+    b64_case(
+        "22 characters: the last carries bits no byte uses (4 of them)",
+        16,
+        &swap_last(&t16, &|i| (i & !15) | 1),
+        &mut v,
+    );
+    b64_case(
+        "43 characters: the last carries bits no byte uses (2 of them)",
+        32,
+        &swap_last(&t32, &|i| (i & !3) | 1),
+        &mut v,
+    );
+    b64_case("22 characters: the last bits are zero in another character", 16, &swap_last(&t16, &|i| i & !15), &mut v);
+    b64_case("padded to 24 characters with ==: refused for its length", 16, &format!("{t16}=="), &mut v);
+    b64_case("the last character replaced by =", 16, &format!("{}=", &t16[..21]), &mut v);
+    b64_case("a + in place of a -", 32, &b64::encode(&[0xffu8; 32]).replace('_', "+"), &mut v);
+    b64_case("a / in place of a _", 32, &b64::encode(&[0xffu8; 32]).replace('-', "/"), &mut v);
+    b64_case("a space", 16, &format!("{} ", &t16[..21]), &mut v);
+    b64_case("a character that is not ASCII", 16, &format!("{}é", &t16[..21]), &mut v);
+    b64_case("21 characters", 16, &t16[..21], &mut v);
+    b64_case("23 characters", 16, &format!("{t16}A"), &mut v);
+    b64_case("empty", 16, "", &mut v);
+    b64_case("a 16-byte id given where 32 bytes are asked", 32, &t16, &mut v);
+
+    let decimal = |name: &str, text: &str, v: &mut Vec<Value>| {
+        v.push(json!({
+            "op": "decimal", "name": name, "text": text,
+            "result": match request::decimal_param(text) { Ok(n) => json!({ "value": n.to_string() }), Err(e) => json!({ "error": err_name(e) }) },
+        }));
+    };
+    decimal("zero", "0", &mut v);
+    decimal("a number", "4096", &mut v);
+    decimal("the largest u64", "18446744073709551615", &mut v);
+    decimal("empty", "", &mut v);
+    decimal("a plus sign", "+1", &mut v);
+    decimal("a minus sign", "-1", &mut v);
+    decimal("a space", " 1", &mut v);
+    decimal("a letter", "1a", &mut v);
+    decimal("a leading zero", "01", &mut v);
+    decimal("two zeros", "00", &mut v);
+    decimal("one more than the largest u64", "18446744073709551616", &mut v);
+    decimal("a digit that is not ASCII: Arabic-Indic three", "٣", &mut v);
+
+    file(
+        "encoding",
+        "§13.1: path parameters are base64url without padding, strict: the exact length for the bytes (22 characters for 16, 43 for 32), the alphabet only, and zero bits where no byte uses them. Query parameters are decimal ASCII with no sign and no leading zeros.",
+        v,
+    )
+}
+
+pub fn all() -> Vec<(&'static str, Value)> {
+    let w = world();
+    vec![
+        ("entry.json", entry_vectors(&w)),
+        ("log.json", log_vectors(&w)),
+        ("log-service.json", service_vectors(&w)),
+        ("log-member.json", member_vectors(&w)),
+        ("slot.json", slot_vectors(&w)),
+        ("pairing.json", pairing_vectors(&w)),
+        ("request.json", request_vectors(&w)),
+        ("encoding.json", encoding_vectors(&w)),
+    ]
+}

@@ -7,13 +7,19 @@
 #![forbid(unsafe_code)]
 
 pub mod aead;
+pub mod b64;
 pub mod derive;
 pub mod ecdsa;
 pub mod eddsa;
+pub mod entry;
 pub mod envelope;
 pub mod error;
 pub mod hpke_seal;
 pub mod keys;
+pub mod log;
+pub mod pairing;
 pub mod recovery;
+pub mod request;
+pub mod slot;
 
 pub use error::Error;

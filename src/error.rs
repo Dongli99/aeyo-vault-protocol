@@ -2,7 +2,8 @@
 
 use core::fmt;
 
-/// A primitive or the recovery code refused its input. `envelope::Refusal` is the envelope's own list.
+/// A primitive, an encoding or the recovery code refused its input. `envelope::Refusal` is the envelope's own list,
+/// `log::Reject` and `log::Broken` the log's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     /// §4.4: the 32 bytes' top bit is 1.
@@ -55,6 +56,59 @@ pub enum Error {
     FirstBatchPrevNotZero,
     /// §13.3: the padded envelope is longer than 16 MiB, which no device writes.
     EnvelopeTooLarge,
+
+    /// §13.1: a base64url character outside the alphabet, which includes `=` padding.
+    Base64Character,
+    /// §13.1: a base64url string of the wrong length for the bytes it must hold.
+    Base64Length,
+    /// §13.1: the last base64url character carries bits that are not zero.
+    Base64TrailingBits,
+    /// §13.1: a decimal parameter with no digits.
+    DecimalEmpty,
+    /// §13.1: a decimal parameter with a character that is not an ASCII digit, a sign included.
+    DecimalNotDigit,
+    /// §13.1: a decimal parameter with a leading zero.
+    DecimalLeadingZero,
+    /// §13.1: a decimal parameter that does not fit a `u64`.
+    DecimalOverflow,
+
+    /// §6.2, §7: a device name outside its length (1 to 64 bytes in a log entry, 1 to 24 in a QR code).
+    NameLength,
+    /// §6.2, §7: a device name that is not UTF-8.
+    NameNotUtf8,
+    /// §6.2, §7: a device name with a zero byte in it.
+    NameHasZeroByte,
+    /// §6.2: the bytes after a sealed name's length are not zero.
+    NamePaddingNotZero,
+
+    /// §6.3: more than 15 members and the code: more than 16 slots.
+    SlotsTooMany,
+    /// §6.3: two slots with one label.
+    SlotLabelRepeated,
+
+    /// §7: a QR payload whose version is not 1.
+    QrUnknownVersion,
+    /// §7: a QR payload shorter than its fixed fields.
+    QrTruncated,
+    /// §7: the sealed pairing message is longer than 4096 bytes.
+    PairingMessageTooLong,
+    /// §7: shorter than an encapsulated key and a tag, or than the plaintext's fixed fields.
+    PairingMessageTooShort,
+    /// §7: the pairing message's version is not 1.
+    PairingUnknownVersion,
+    /// §7: the entry length overruns the plaintext.
+    PairingEntryOverrun,
+    /// §7: bytes after the member name.
+    PairingTrailingBytes,
+
+    /// §13.2: a method or target longer than a `u16` can count.
+    RequestFieldTooLong,
+    /// §13.2: the key given to verify a request is not the kind its authoriser names.
+    AuthoriserKeyMismatch,
+    /// §13.2: an authoriser that is neither `1`, a device, nor `2`, the code.
+    AuthoriserUnknown,
+    /// §13.2: the code's authoriser carries a device id that is not zeros.
+    CodeAuthDeviceIdNotZero,
 
     /// §8.1 Typing: a character that is not in the alphabet after folding.
     CodeInvalidCharacter,
