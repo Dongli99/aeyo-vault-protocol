@@ -4,7 +4,10 @@ How Aeyo's apps keep a person's private data in sync without Aeyo, or anyone els
 repo holds the part a privacy claim cannot be checked without:
 - **the protocol spec:** the wire format, sealing, keys, pairing, recovery, and the vault service's API;
 - **the sealing code,** in part: the crate `aeyo-vault`, which decides what leaves a person's device. It has the keys of
-  §4, the batch envelope of §5 and the recovery code of §8.1 and §8.2 so far, and its test vectors.
+  §4; the batch envelope of §5; the membership log of §6 (entries, slots, the log as state, and the verdicts of the
+  service and of a member); pairing, §7; the recovery code of §8.1 and §8.2; and §13.1 and §13.2, the encodings and the
+  signing of a request. It does not yet have the service's endpoints (§10, §13.3), the attestation (§9) or recovery's
+  steps (§8.3). Its test vectors pin the bytes.
 
 ⚠️ **Everything in this repo is meant to be published.** Once the spec is accepted, it becomes a public repo.
 So every file added here is written to be read by anyone:
