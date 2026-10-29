@@ -538,3 +538,32 @@ fn encoding() {
         }
     }
 }
+
+// ---- what no vector can hold ---------------------------------------------------------------------------------------
+
+#[test]
+fn a_change_at_the_last_generation_has_no_next_one() {
+    use common::vecgen_log::{Who, build, resign, secret, spec, world};
+    let w = world();
+    let mut st = w.chain.states[3].clone();
+    st.generation = u32::MAX;
+    let mut s = spec(Kind::Change, Who::Device(&w.a), "4x");
+    s.previous = Some(secret("3"));
+    // Built one generation earlier, then edited: a writer could not build it.
+    let mut e = build(&w.chain.states[3], &s);
+    e.head.generation = u32::MAX;
+    resign(&mut e, &s.actor, None);
+    let got = log::service_verdict(&st, &e.encode(), &Party::Device(w.a.id), &|_| false).unwrap_err();
+    assert_eq!(got.reason(), "GenerationExhausted");
+    assert_eq!(got.status(), 400);
+}
+
+#[test]
+fn a_method_or_target_longer_than_a_u16_is_refused() {
+    let sign = |target: &str| request::signed_bytes("GET", target, &[0; 16], request::Authoriser::Code, &[0; 16], &[]);
+    assert!(sign(&"a".repeat(65535)).is_ok());
+    assert_eq!(sign(&"a".repeat(65536)).unwrap_err(), Error::RequestFieldTooLong);
+    let method = "G".repeat(65536);
+    let got = request::signed_bytes(&method, "/v1/time", &[0; 16], request::Authoriser::Code, &[0; 16], &[]);
+    assert_eq!(got.unwrap_err(), Error::RequestFieldTooLong);
+}

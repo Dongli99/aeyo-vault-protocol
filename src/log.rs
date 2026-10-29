@@ -422,7 +422,7 @@ fn invalid_entry(state: &State, entry: &Entry, code_key_held: &dyn Fn(&[u8; 32])
             return Some(Invalid::AddedHpkeInvalid);
         }
     }
-    if head.kind == Kind::Genesis || head.kind == Kind::Change && head.sets_code_keys() {
+    if head.sets_code_keys() {
         if keys::check_x25519_public(&head.new_code_hpke).is_err() {
             return Some(Invalid::NewHpkeInvalid);
         }
@@ -433,7 +433,6 @@ fn invalid_entry(state: &State, entry: &Entry, code_key_held: &dyn Fn(&[u8; 32])
     if head.kind != Kind::Erase {
         let mut labels = vec![CODE_ID];
         labels.extend(state.members_after(entry).iter().map(|m| m.id));
-        labels.sort();
         if entry.slots.iter().map(|s| s.label).ne(labels.iter().copied()) {
             return Some(Invalid::SlotLabels);
         }

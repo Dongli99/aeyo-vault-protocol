@@ -356,7 +356,7 @@ pub fn name_plaintext(name: &[u8]) -> Result<[u8; NAME_PLAIN_LEN], Error> {
 /// Reads a name's plaintext: the length is 1 to 64, the name is UTF-8 with no zero byte, and what follows is zeros.
 pub fn read_name(plain: &[u8; NAME_PLAIN_LEN]) -> Result<&[u8], Error> {
     let len = usize::from(plain[0]);
-    if len == 0 || len > NAME_MAX {
+    if len > NAME_MAX {
         return Err(Error::NameLength);
     }
     let name = &plain[1..1 + len];

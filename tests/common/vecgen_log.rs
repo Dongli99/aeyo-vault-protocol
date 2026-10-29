@@ -953,6 +953,18 @@ fn service_vectors(w: &World) -> Value {
     let mut two = spec(Kind::Change, Who::Device(b), "4x");
     two.previous = Some(secret("3"));
     two.removed = vec![ids[1], ids[0]];
+    let mut twice = two.clone();
+    twice.removed = vec![ids[0], ids[0]];
+    k.add(
+        "400: a removed device listed twice: the order is strict",
+        "main",
+        3,
+        s3,
+        Party::Device(b.id),
+        &[],
+        &build(s3, &twice).encode(),
+        Some((400, "RemovedNotAscending")),
+    );
     k.add(
         "400: removed devices not in ascending order",
         "main",
