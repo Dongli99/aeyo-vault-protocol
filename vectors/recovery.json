@@ -144,6 +144,22 @@
       }
     },
     {
+      "name": "a long s upper-cases to S in Unicode, and does not fold",
+      "op": "parse",
+      "input": "ABCDE-FGHJK-MNPQR-ſTVWX-YZ012",
+      "expect": {
+        "error": "CodeInvalidCharacter"
+      }
+    },
+    {
+      "name": "a dotless i upper-cases to I in Unicode, and does not fold",
+      "op": "parse",
+      "input": "ABCDE-FGHJK-MNPQR-STVWX-YZ0ı2",
+      "expect": {
+        "error": "CodeInvalidCharacter"
+      }
+    },
+    {
       "name": "a code from a fixed seed",
       "op": "derive",
       "input": "ZGKJY-CNZCJ-EMBQN-VJ2C6-8TN13",

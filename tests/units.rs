@@ -186,6 +186,8 @@ fn recovery_code_typing_rules() {
         ("ABCDE\u{a0}FGHJK-MNPQR-STVWX-YZ012", Error::CodeInvalidCharacter),
         ("ABCDE\u{2013}FGHJK-MNPQR-STVWX-YZ012", Error::CodeInvalidCharacter),
         ("\u{ff21}BCDE-FGHJK-MNPQR-STVWX-YZ012", Error::CodeInvalidCharacter),
+        ("ABCDE-FGHJK-MNPQR-\u{17f}TVWX-YZ012", Error::CodeInvalidCharacter),
+        ("ABCDE-FGHJK-MNPQR-STVWX-YZ0\u{131}2", Error::CodeInvalidCharacter),
         ("ABCDE-FGHJK-MNPQR-STVWX-YZ01", Error::CodeWrongLength),
         ("ABCDE-FGHJK-MNPQR-STVWX-YZ0123", Error::CodeWrongLength),
         ("", Error::CodeWrongLength),

@@ -862,6 +862,8 @@ fn recovery_vectors() -> Value {
         ("an en dash is not a hyphen-minus", "ABCDE\u{2013}FGHJK-MNPQR-STVWX-YZ012"),
         ("a full-width O does not fold", "\u{ff2f}BCDE-FGHJK-MNPQR-STVWX-YZ012"),
         ("an underscore", "ABCDE_FGHJK-MNPQR-STVWX-YZ012"),
+        ("a long s upper-cases to S in Unicode, and does not fold", "ABCDE-FGHJK-MNPQR-\u{17f}TVWX-YZ012"),
+        ("a dotless i upper-cases to I in Unicode, and does not fold", "ABCDE-FGHJK-MNPQR-STVWX-YZ0\u{131}2"),
     ];
     for (name, input) in typing {
         let expect = match recovery::Code::parse(input) {

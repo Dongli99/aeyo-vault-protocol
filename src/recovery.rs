@@ -21,7 +21,7 @@ impl Code {
     pub fn parse(input: &str) -> Result<Code, Error> {
         let mut symbols = Vec::with_capacity(SYMBOLS);
         for ch in input.chars() {
-            if ch == '-' || (ch.is_ascii() && ch.is_ascii_whitespace()) {
+            if ch == '-' || ch.is_ascii_whitespace() {
                 continue;
             }
             let folded = match ch.to_ascii_uppercase() {
