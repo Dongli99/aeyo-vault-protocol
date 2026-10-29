@@ -33,6 +33,7 @@ The line between the two halves is a repo boundary, never a filter.
 
 - `SPEC.md`: the protocol, version 1.
 - `CHECK.md`: how anyone can check, with an intercepting proxy, that what their device sends is ciphertext.
+- `LICENSE`: the Apache License 2.0.
 - `Cargo.toml`, `src/`: the crate. No I/O and no clock; the one source of randomness is the RNG a caller passes in. The
   test tools that break the rules above (unchecked constructors, raw sealers, the unanchored fold) are in `vectors`,
   behind the `vectors` cargo feature, which the tests and examples turn on and a build that ships does not.
