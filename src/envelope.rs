@@ -1,7 +1,8 @@
 //! §5: the sealed batch envelope. Building `M`, the batch hash and the inner plaintext; padding to §5.4's class;
 //! sealing; and one verdict on an envelope that arrives: accept, refuse with its reason, or hold.
 
-use crate::{Error, aead, derive, ecdsa};
+use crate::{Error, aead, derive, derive::GenerationKeys, ecdsa};
+use rand_core::CryptoRng;
 use ring::digest;
 
 pub const FORMAT_VERSION: u8 = 1;
@@ -66,7 +67,7 @@ impl Header {
 }
 
 /// What the merge layer hands this layer, with the author's number and previous batch (§5.1).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Batch<'a> {
     pub vault_id: [u8; 16],
     pub d: [u8; 16],
@@ -74,6 +75,16 @@ pub struct Batch<'a> {
     /// The batch hash of the author's batch `n − 1`; 32 zero bytes when `n = 1`.
     pub prev: [u8; 32],
     pub payload: &'a [u8],
+}
+
+impl core::fmt::Debug for Batch<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Batch")
+            .field("d", &self.d)
+            .field("n", &self.n)
+            .field("payload", &self.payload.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Batch<'_> {
@@ -116,23 +127,24 @@ pub fn hash(bytes: &[u8]) -> [u8; 32] {
     out
 }
 
-/// §5.1, §5.3: pads a signed batch to its size class and seals it under `generation`'s `batch_root`, with the
-/// fresh 32 random bytes `r`. `signature` is the author's ECDSA P-256 `r ‖ s` over `Batch::signed_message`.
-/// Refuses `n = 0`, a first batch whose `prev` is not zeros, and an envelope past 16 MiB once padded.
+/// §5.1, §5.3: pads a signed batch to its size class and seals it under `keys`' `batch_root`, with 32 bytes `r` drawn
+/// afresh from `rng`. `signature` is the author's ECDSA P-256 `r ‖ s` over `Batch::signed_message`. Refuses keys of
+/// another vault, `n = 0`, a first batch whose `prev` is not zeros, and an envelope past 16 MiB once padded.
 pub fn seal_batch(
     batch: &Batch,
-    generation: u32,
-    r: &[u8; 32],
-    batch_root: &[u8; 32],
+    keys: &GenerationKeys,
     signature: &[u8; 64],
+    rng: &mut impl CryptoRng,
 ) -> Result<Vec<u8>, Error> {
+    if keys.vault_id != batch.vault_id {
+        return Err(Error::KeysOfAnotherVault);
+    }
     if batch.n == 0 {
         return Err(Error::BatchNumberZero);
     }
     if batch.n == 1 && batch.prev != [0u8; 32] {
         return Err(Error::FirstBatchPrevNotZero);
     }
-    let header = Header { vault_id: batch.vault_id, generation, d: batch.d, n: batch.n, r: *r }.encode();
     let mut inner = batch.inner_prefix()?;
     inner.extend_from_slice(signature);
     let unpadded = (HEADER_LEN + inner.len() + aead::TAG_LEN) as u64;
@@ -140,10 +152,13 @@ pub fn seal_batch(
     if class > MAX_ENVELOPE {
         return Err(Error::EnvelopeTooLarge);
     }
+    let mut r = [0u8; 32];
+    rng.fill_bytes(&mut r);
+    let header = Header { vault_id: batch.vault_id, generation: keys.generation, d: batch.d, n: batch.n, r }.encode();
     let padded_inner = class as usize - HEADER_LEN - aead::TAG_LEN;
     inner.resize(padded_inner, 0);
 
-    let sealed = aead::seal_object(&derive::object_key(batch_root, r), &header, &inner);
+    let sealed = aead::seal_object(&derive::object_key(&keys.batch_root, &r), &header, &inner);
     let mut envelope = header.to_vec();
     envelope.extend_from_slice(&sealed);
     Ok(envelope)
@@ -164,7 +179,7 @@ pub enum Lookup {
 }
 
 /// An envelope that passed every check.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Opened {
     pub header: Header,
     pub prev: [u8; 32],
@@ -172,6 +187,16 @@ pub struct Opened {
     pub signature: [u8; 64],
     /// §5.2: `H(M)`.
     pub batch_hash: [u8; 32],
+}
+
+impl core::fmt::Debug for Opened {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Opened")
+            .field("header", &self.header)
+            .field("payload", &format_args!("<{} bytes>", self.payload.len()))
+            .field("batch_hash", &self.batch_hash)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Why a member refuses an envelope: §5.1's list, then the checks §10.2 makes before accepting.

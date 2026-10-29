@@ -62,6 +62,15 @@ pub fn decompress_p256(compressed: &[u8; 33]) -> Result<[u8; 65], Error> {
     uncompressed(compressed)
 }
 
+/// §4.6: a 65-byte SEC1 uncompressed key as the 33-byte compressed form a QR code carries. Refuses a point off the curve.
+pub fn compress_p256(uncompressed: &[u8; 65]) -> Result<[u8; 33], Error> {
+    if uncompressed[0] != 0x04 {
+        return Err(Error::Sec1Encoding);
+    }
+    let key = PublicKey::from_sec1_bytes(uncompressed).map_err(|_| Error::P256PointInvalid)?;
+    Ok(key.to_sec1_point(true).as_bytes().try_into().expect("a compressed point is 33 bytes"))
+}
+
 /// §6.4: a 65-byte SEC1 uncompressed key that is a point of the curve other than the identity.
 pub fn validate_p256_uncompressed(key: &[u8; 65]) -> Result<(), Error> {
     if key[0] != 0x04 {

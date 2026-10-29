@@ -6,7 +6,7 @@ mod common;
 use aeyo_vault::{
     Error, aead, derive, ecdsa, eddsa,
     envelope::{self, Batch, Lookup, Refusal, Verdict},
-    hpke_seal, keys, recovery,
+    hpke_seal, keys, recovery, vectors as tools,
 };
 use common::*;
 use serde_json::Value;
@@ -33,13 +33,13 @@ fn expect_result<T>(name: &str, expect: &Value, got: Result<T, Error>) {
 #[test]
 fn generation() {
     for v in vectors("generation.json", "generation") {
-        let k = derive::GenerationKeys::derive(
+        let k = derive::GenerationKeys::from_secret(
             &unhex_n(s(&v, "vault_id")),
             v["generation"].as_u64().unwrap() as u32,
             &unhex_n(s(&v, "secret")),
         );
         for (field, got) in
-            [("prk", k.prk), ("batch_root", k.batch_root), ("log_root", k.log_root), ("commit", k.commit)]
+            [("prk", *k.prk()), ("batch_root", *k.batch_root()), ("log_root", *k.log_root()), ("commit", *k.commit())]
         {
             assert_eq!(hex(&got), s(&v, field), "{} {field}", v["name"]);
         }
@@ -54,7 +54,7 @@ fn object() {
         let key: [u8; 32] = unhex_n(s(&v, "object_key"));
         if v["batch_root"].is_string() {
             assert_eq!(
-                hex(&derive::object_key(&unhex_n(s(&v, "batch_root")), &unhex_n(s(&v, "r")))),
+                hex(&tools::object_key(&unhex_n(s(&v, "batch_root")), &unhex_n(s(&v, "r")))),
                 s(&v, "object_key"),
                 "{name}"
             );
@@ -75,11 +75,19 @@ fn hpke() {
         let aad = unhex(s(&v, "aad"));
         if v["ikm_e"].is_string() {
             let pk_r: [u8; 32] = unhex_n(s(&v, "pk_r"));
-            let (pt, ikm_e) = (unhex(s(&v, "plaintext")), unhex_n(s(&v, "ikm_e")));
+            let (pt, ikm_e) = (unhex(s(&v, "plaintext")), unhex_n::<32>(s(&v, "ikm_e")));
             let sealed = if psk {
-                hpke_seal::seal_psk(&pk_r, &info, &aad, &pt, &unhex_n(s(&v, "psk")), &unhex(s(&v, "psk_id")), &ikm_e)
+                tools::seal_psk(
+                    &pk_r,
+                    &info,
+                    &aad,
+                    &pt,
+                    &unhex_n(s(&v, "psk")),
+                    &unhex(s(&v, "psk_id")),
+                    &mut Script::one(&ikm_e),
+                )
             } else {
-                hpke_seal::seal_base(&pk_r, &info, &aad, &pt, &ikm_e)
+                tools::seal_base(&pk_r, &info, &aad, &pt, &mut Script::one(&ikm_e))
             };
             if v["seal"].is_object() {
                 expect_result(name, &v["seal"], sealed);
@@ -184,12 +192,16 @@ fn envelope_seal() {
             prev: unhex_n(s(&v, "prev")),
             payload: &payload,
         };
+        let keys = derive::GenerationKeys::from_batch_root(
+            &batch.vault_id,
+            v["generation"].as_u64().unwrap() as u32,
+            &unhex_n(s(&v, "batch_root")),
+        );
         let got = envelope::seal_batch(
             &batch,
-            v["generation"].as_u64().unwrap() as u32,
-            &unhex_n(s(&v, "r")),
-            &unhex_n(s(&v, "batch_root")),
+            &keys,
             &unhex_n(s(&v, "signature")),
+            &mut Script::one(&unhex_n::<32>(s(&v, "r"))),
         );
         let want = &v["seal"];
         match got {
@@ -227,18 +239,18 @@ fn envelope() {
                 (unhex_n(s(&v, "d")), unhex_n(s(&v, "prev")), unhex_n(s(&v, "r")));
             let secret: [u8; 32] = unhex_n(s(&v, "generation_secret"));
             let generation = v["generation"].as_u64().unwrap() as u32;
-            let keys = derive::GenerationKeys::derive(&vault_id, generation, &secret);
-            assert_eq!(hex(&keys.batch_root), s(&v, "batch_root"), "{name}");
+            let keys = derive::GenerationKeys::from_secret(&vault_id, generation, &secret);
+            assert_eq!(hex(keys.batch_root()), s(&v, "batch_root"), "{name}");
             let batch = Batch { vault_id, d, n: v["n"].as_u64().unwrap(), prev, payload: &payload };
             assert_eq!(hex(&batch.signed_message().unwrap()), s(&v, "signed_message"), "{name}");
             assert_eq!(hex(&batch.hash().unwrap()), s(&v, "batch_hash"), "{name}");
             let sig: [u8; 64] = unhex_n(s(&v, "signature"));
-            let sealed = envelope::seal_batch(&batch, generation, &r, &keys.batch_root, &sig).unwrap();
+            let sealed = envelope::seal_batch(&batch, &keys, &sig, &mut Script::one(&r)).unwrap();
             assert_eq!(hex(&sealed), s(&v, "envelope"), "{name}");
             assert_eq!(sealed.len() as u64, v["envelope_length"].as_u64().unwrap(), "{name}");
             assert_eq!(envelope::size_class(v["unpadded_length"].as_u64().unwrap()), sealed.len() as u64, "{name}");
 
-            let lookup = Lookup::Keys { batch_root: keys.batch_root, author_key: unhex_n(s(&v, "author_key")) };
+            let lookup = Lookup::Keys { batch_root: *keys.batch_root(), author_key: unhex_n(s(&v, "author_key")) };
             match envelope::open_batch(&sealed, &vault_id, |_| lookup) {
                 Verdict::Accept(o) => {
                     assert_eq!(
@@ -285,13 +297,13 @@ fn recovery() {
                 assert_eq!(hex(&code.stored_form()), s(&v, "stored_form"), "{name}");
                 let d = code.derive();
                 for (field, got) in [
-                    ("c", &d.c[..]),
-                    ("prk_r", &d.prk),
-                    ("sign_seed", &d.sign_seed),
-                    ("r_public", &d.r_public),
-                    ("hpke_ikm", &d.hpke_ikm),
-                    ("rh_secret", &d.rh_secret),
-                    ("rh_public", &d.rh_public),
+                    ("c", &d.c()[..]),
+                    ("prk_r", d.prk()),
+                    ("sign_seed", d.sign_seed()),
+                    ("r_public", d.r_public()),
+                    ("hpke_ikm", d.hpke_ikm()),
+                    ("rh_secret", d.rh_secret()),
+                    ("rh_public", d.rh_public()),
                 ] {
                     assert_eq!(hex(got), s(&v, field), "{name} {field}");
                 }

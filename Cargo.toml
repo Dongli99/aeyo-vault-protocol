@@ -10,9 +10,16 @@ publish = false
 curve25519-dalek = { version = "5.0.0", default-features = false }
 hpke = { version = "0.15.1", default-features = false, features = ["alloc", "x25519", "chacha"] }
 p256 = { version = "0.14", default-features = false, features = ["arithmetic"] }
+rand_core = { version = "=0.10.1", default-features = false }
 ring = "0.17.14"
 
+[features]
+# The test tools: unchecked constructors, raw sealers, the unanchored fold. Off in every build that ships; the tests
+# and examples turn it on through the dev-dependency below.
+vectors = []
+
 [dev-dependencies]
+aeyo-vault = { path = ".", features = ["vectors"] }
 p256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 x25519-dalek = { version = "3.0.0", default-features = false, features = ["static_secrets"] }

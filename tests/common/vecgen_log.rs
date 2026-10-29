@@ -1,9 +1,9 @@
 //! The vector generator for the membership log, slots, pairing and requests (§6, §7, §13). Inputs are labelled
-//! seeds; every expected value is computed by the library under test, and `xcheck` in the round's harness
-//! recomputes the entry's signed bytes, the slot's `info` and `aad`, and the sealed parts' keys independently.
+//! seeds, which a replaying RNG hands the crate in its own draw order; every expected value is computed by the library
+//! under test, and `tests/independent.rs` recomputes the bytes from SPEC.md without it.
 
 use super::vecgen::{err_name, file, flip_s, p256_key, public_key, seed, sign_low_s, sign_raw, stream};
-use super::{hex, reject_json, state_json};
+use super::{Script, hex, reject_json, state_json};
 use aeyo_vault::{
     aead, b64,
     derive::GenerationKeys,
@@ -12,11 +12,12 @@ use aeyo_vault::{
     envelope::hash,
     hpke_seal,
     log::{self, Party, State},
-    pairing::{NewDevice, Qr},
+    pairing::{NewDevice, Offer},
     recovery::{Code, Derived},
     request, rules,
-    slot::{self, Reader, Recipient},
-    writer::{self, Added, Fresh, Plan},
+    slot::{self, Reader},
+    vectors::{self as tools, Recipient},
+    writer::{self, Added, Plan},
 };
 use p256::ecdsa::SigningKey;
 use serde_json::{Value, json};
@@ -39,7 +40,7 @@ pub fn dev(label: &str) -> Dev {
 }
 
 pub fn code(label: &str) -> Derived {
-    Code::from_entropy(&seed::<25>(label)).derive()
+    Code::generate(&mut Script::one(&seed::<25>(label))).derive()
 }
 
 #[derive(Clone, Copy)]
@@ -80,39 +81,42 @@ pub fn secret(label: &str) -> [u8; 32] {
     seed(&format!("log generation secret {label}"))
 }
 
-/// The seed of the ephemeral key of the slot for `label`, in an entry at index `st.entries`.
-fn slot_seed(st: &State) -> impl Fn(&[u8; 16]) -> [u8; 32] {
-    let index = st.entries;
-    move |label| match *label == CODE_ID {
+/// The seed of the ephemeral key of the slot for `label`, in an entry at `index`.
+fn slot_seed(index: u64, label: &[u8; 16]) -> [u8; 32] {
+    match *label == CODE_ID {
         true => seed(&format!("log slot ikm {index} code")),
         false => seed(&format!("log slot ikm {index} {}", hex(label))),
     }
 }
 
-/// What the writer is asked to write for a spec: the added device comes from a QR code's fields, or, in genesis,
-/// from the writer's own keys.
-fn plan_of<'a>(s: &Spec<'a>) -> Plan<'a> {
-    let added = s.added.map(|d| match s.kind {
-        Kind::Genesis => {
-            Added::own(&NewDevice { id: d.id, p256: d.p256, hpke_public: d.hpke_pk, hpke_secret: d.hpke_sk }, &s.name)
-        }
-        _ => Added::from_qr(&Qr {
-            device_id: d.id,
-            p256: d.p256,
-            hpke: d.hpke_pk,
-            s: [0; 32],
-            m: [0; 16],
-            name: String::from_utf8(s.name.clone()).expect("a spec's name is UTF-8"),
-        }),
-    });
-    Plan {
-        kind: s.kind,
-        by: s.actor.party(),
-        added,
-        removed: s.removed.clone(),
-        new_code: s.new_code,
-        previous: s.previous,
+/// What the writer draws for the slots of recipients labelled `labels`, in the crate's order: ascending label.
+fn slot_draws(index: u64, labels: impl IntoIterator<Item = [u8; 16]>) -> Vec<Vec<u8>> {
+    let mut labels: Vec<[u8; 16]> = labels.into_iter().collect();
+    labels.sort();
+    labels.iter().map(|l| slot_seed(index, l).to_vec()).collect()
+}
+
+/// What `writer::write` draws for a spec on a state, in order: `G_new`, then each slot's seed; an erase draws nothing.
+fn script_for(st: &State, s: &Spec) -> Script {
+    if s.kind == Kind::Erase {
+        return Script::new([]);
     }
+    let mut labels: Vec<[u8; 16]> = st.members().iter().map(|m| m.id).filter(|id| !s.removed.contains(id)).collect();
+    labels.extend(s.added.map(|d| d.id));
+    labels.push(CODE_ID);
+    Script::new(std::iter::once(s.secret.to_vec()).chain(slot_draws(st.entries(), labels)))
+}
+
+/// The keys of the generation a spec's change closes, from the secret the spec names.
+fn previous_of(st: &State, s: &Spec) -> Option<GenerationKeys> {
+    s.previous.map(|p| GenerationKeys::from_secret(st.vault_id(), st.generation(), &p))
+}
+
+/// What the writer is asked to write for a spec: the added device is given by its fields, as a scanned QR code or the
+/// writer's own keys would give them.
+fn plan_of<'a>(s: &Spec<'a>, previous: Option<&'a GenerationKeys>) -> Plan<'a> {
+    let added = s.added.map(|d| Added::from_fields(d.id, d.p256, d.hpke_pk, &s.name));
+    Plan { kind: s.kind, by: s.actor.party(), added, removed: s.removed.clone(), new_code: s.new_code, previous }
 }
 
 /// A signature the platform would give: ECDSA P-256 of the message, `s` in either half.
@@ -123,9 +127,9 @@ fn platform_sign(d: &Dev, message: &[u8]) -> [u8; 64] {
 /// The entry the writer writes for a spec and the actor signs: the way a device writes one. Panics if the writer
 /// refuses, so a spec that gets here is an entry the service appends.
 pub fn build(st: &State, s: &Spec) -> Entry {
-    let seeds = slot_seed(st);
-    let draft =
-        writer::write(st, &plan_of(s), &Fresh { secret: s.secret, slot_seed: &seeds }).expect("a writable spec");
+    let (previous, mut rng) = (previous_of(st, s), script_for(st, s));
+    let draft = writer::write(st, &plan_of(s, previous.as_ref()), &mut rng).expect("a writable spec");
+    rng.assert_drained();
     let message = draft.message();
     let written = match &s.actor {
         Who::Device(d) => draft.finish_device(&platform_sign(d, &message)),
@@ -137,10 +141,9 @@ pub fn build(st: &State, s: &Spec) -> Entry {
 /// The entry composed for a spec with none of §6.4's rules applied, then signed by the actor's test keys: for
 /// entries the service refuses, which the writer will not write.
 pub fn build_any(st: &State, s: &Spec) -> Entry {
-    let seeds = slot_seed(st);
-    let mut e = writer::compose(st, &plan_of(s), &Fresh { secret: s.secret, slot_seed: &seeds })
-        .expect("a composable spec")
-        .into_entry();
+    let (previous, mut rng) = (previous_of(st, s), script_for(st, s));
+    let mut e = tools::compose(st, &plan_of(s, previous.as_ref()), &mut rng).expect("a composable spec").into_entry();
+    rng.assert_drained();
     sign(&mut e, &s.actor);
     e
 }
@@ -148,14 +151,14 @@ pub fn build_any(st: &State, s: &Spec) -> Entry {
 fn sign(e: &mut Entry, who: &Who) {
     e.signature = match who {
         Who::Device(d) => sign_low_s(&d.sk, &e.signed_message()),
-        Who::Code(c) => eddsa::sign(&c.sign_seed, &e.signed_message()),
+        Who::Code(c) => eddsa::sign(c.sign_seed(), &e.signed_message()),
     };
 }
 
 /// After a field of an entry is edited: the code proof (if there is one) and the signature are made again.
 pub fn resign(e: &mut Entry, who: &Who, new_code: Option<&Derived>) {
     if let (true, Some(c)) = (e.code_proof.is_some(), new_code) {
-        e.code_proof = Some(eddsa::sign(&c.sign_seed, &e.proof_message()));
+        e.code_proof = Some(eddsa::sign(c.sign_seed(), &e.proof_message()));
     }
     sign(e, who);
 }
@@ -163,8 +166,8 @@ pub fn resign(e: &mut Entry, who: &Who, new_code: Option<&Derived>) {
 /// An entry's name sealed from other plaintext, under the key of the generation the entry starts: a name the writer
 /// would not write. The signature is not made again.
 fn reseal_name(e: &mut Entry, secret: &[u8; 32], plain: [u8; 65]) {
-    let keys = GenerationKeys::derive(&e.head.vault_id, e.head.new_generation(), secret);
-    let sealed = aead::seal(&entry::name_key(&keys.log_root), &aead::ZERO_NONCE, &e.through_previous_secret(), &plain);
+    let keys = GenerationKeys::from_secret(&e.head.vault_id, e.head.new_generation(), secret);
+    let sealed = aead::seal(&tools::name_key(keys.log_root()), &aead::ZERO_NONCE, &e.through_previous_secret(), &plain);
     e.name = Some(sealed.try_into().unwrap());
 }
 
@@ -174,14 +177,16 @@ fn reseal_name(e: &mut Entry, secret: &[u8; 32], plain: [u8; 65]) {
 fn build_with_commitment_of(st: &State, s: &Spec, other: &[u8; 32]) -> Entry {
     let mut e = build(st, s);
     let new_generation = e.head.new_generation();
-    let keys = GenerationKeys::derive(&e.head.vault_id, new_generation, &s.secret);
-    e.head.commitment = GenerationKeys::derive(&e.head.vault_id, new_generation, other).commit;
+    let keys = GenerationKeys::from_secret(&e.head.vault_id, new_generation, &s.secret);
+    e.head.commitment = *GenerationKeys::from_secret(&e.head.vault_id, new_generation, other).commit();
     let rec = recipients_of(st, &e, None);
+    let mut rng = Script::new(slot_draws(st.entries(), rec.iter().map(|r| r.label)));
     e.slots =
-        slot::seal_slots(&e.head.vault_id, e.head.index, new_generation, &e.head.encode(), &s.secret, &rec).unwrap();
-    e.previous_secret = Some(entry::seal_previous_secret(&keys.log_root, &e.through_slots(), &s.previous.unwrap()));
+        tools::seal_slots(&e.head.vault_id, e.head.index, new_generation, &e.head.encode(), &s.secret, &rec, &mut rng)
+            .unwrap();
+    e.previous_secret = Some(tools::seal_previous_secret(keys.log_root(), &e.through_slots(), &s.previous.unwrap()));
     if s.added.is_some() {
-        e.name = Some(entry::seal_name(&keys.log_root, &e.through_previous_secret(), &s.name).unwrap());
+        e.name = Some(tools::seal_name(keys.log_root(), &e.through_previous_secret(), &s.name).unwrap());
     }
     e
 }
@@ -192,11 +197,9 @@ fn recipients_of(st: &State, e: &Entry, new_code: Option<&Derived>) -> Vec<Recip
     if e.slots.is_empty() {
         return vec![];
     }
-    let seeds = slot_seed(st);
-    let code_pk = new_code.map(|c| c.rh_public).or(st.code.map(|c| c.hpke)).expect("the code's RH");
-    let mut rec: Vec<Recipient> =
-        st.members_after(e).iter().map(|m| Recipient { label: m.id, pk: m.hpke, ikm_e: seeds(&m.id) }).collect();
-    rec.push(Recipient { label: CODE_ID, pk: code_pk, ikm_e: seeds(&CODE_ID) });
+    let code_pk = new_code.map(|c| *c.rh_public()).or(st.code().map(|c| c.hpke)).expect("the code's RH");
+    let mut rec: Vec<Recipient> = st.members_after(e).iter().map(|m| Recipient { label: m.id, pk: m.hpke }).collect();
+    rec.push(Recipient { label: CODE_ID, pk: code_pk });
     rec
 }
 
@@ -208,7 +211,7 @@ pub struct Chain {
 
 impl Chain {
     pub fn new(vault_id: [u8; 16]) -> Chain {
-        Chain { states: vec![State::new(vault_id)], entries: vec![], bytes: vec![] }
+        Chain { states: vec![tools::empty_state(vault_id)], entries: vec![], bytes: vec![] }
     }
 
     pub fn state(&self) -> &State {
@@ -219,7 +222,7 @@ impl Chain {
         let st = self.state();
         let e = build(st, s);
         let bytes = e.encode();
-        let next = st.apply(&e, &bytes);
+        let next = tools::apply(st, &e, &bytes);
         self.states.push(next);
         self.entries.push(e);
         self.bytes.push(bytes);
@@ -308,8 +311,8 @@ fn entry_json(name: &str, st: &State, s: &Spec, e: &Entry) -> Value {
     let rec = recipients_of(st, e, s.new_code);
     let signer = match s.actor {
         Who::Device(d) => json!({ "p256_public": hex(&d.p256) }),
-        Who::Code(c) if s.kind == Kind::Genesis => json!({ "r": hex(&c.r_public) }),
-        Who::Code(_) => json!({ "r": hex(&st.code.unwrap().signing) }),
+        Who::Code(c) if s.kind == Kind::Genesis => json!({ "r": hex(c.r_public()) }),
+        Who::Code(_) => json!({ "r": hex(&st.code().unwrap().signing) }),
     };
     json!({
         "name": name,
@@ -321,10 +324,10 @@ fn entry_json(name: &str, st: &State, s: &Spec, e: &Entry) -> Value {
         "removed": h.removed.iter().map(|r| hex(r)).collect::<Vec<_>>(),
         "new_generation": new_generation,
         "new_secret": hex(&s.secret),
-        "recipients": rec.iter().map(|r| json!({ "label": hex(&r.label), "pk": hex(&r.pk), "ikm_e": hex(&r.ikm_e) })).collect::<Vec<_>>(),
+        "recipients": rec.iter().map(|r| json!({ "label": hex(&r.label), "pk": hex(&r.pk), "ikm_e": hex(&slot_seed(st.entries(), &r.label)) })).collect::<Vec<_>>(),
         "previous_secret": s.previous.map(|p| hex(&p)),
         "device_name": s.added.map(|_| hex(&s.name)),
-        "code_proof_seed": if e.code_proof.is_some() { json!(hex(&s.new_code.unwrap().sign_seed)) } else { Value::Null },
+        "code_proof_seed": if e.code_proof.is_some() { json!(hex(s.new_code.unwrap().sign_seed())) } else { Value::Null },
         "signer": signer,
         // Everything derived:
         "commitment": hex(&h.commitment), "head": hex(&h.encode()),
@@ -432,7 +435,7 @@ fn log_vectors(w: &World) -> Value {
     let mut e = c.entries[2].clone();
     e.signature[5] ^= 1;
     broken[2] = e.encode();
-    let stop = log::State::fold(w.vault_id, &broken.iter().map(Vec::as_slice).collect::<Vec<_>>()).unwrap_err();
+    let stop = tools::fold_unanchored(w.vault_id, &broken.iter().map(Vec::as_slice).collect::<Vec<_>>()).unwrap_err();
     v.push(json!({
         "name": "a log whose third entry's signature is changed: the fold stops there, broken",
         "vault_id": hex(&w.vault_id), "entries": broken.iter().map(|b| hex(b)).collect::<Vec<_>>(),
@@ -442,7 +445,7 @@ fn log_vectors(w: &World) -> Value {
     let mut b = c.bytes[3].clone();
     b[0] = 2;
     unknown.push(b);
-    let stop = log::State::fold(w.vault_id, &unknown.iter().map(Vec::as_slice).collect::<Vec<_>>()).unwrap_err();
+    let stop = tools::fold_unanchored(w.vault_id, &unknown.iter().map(Vec::as_slice).collect::<Vec<_>>()).unwrap_err();
     v.push(json!({
         "name": "a log whose fourth entry has a format version this build does not know: the fold stops there, not broken",
         "vault_id": hex(&w.vault_id), "entries": unknown.iter().map(|b| hex(b)).collect::<Vec<_>>(),
@@ -721,7 +724,7 @@ fn service_vectors(w: &World) -> Value {
         Party::Code,
         &{
             let mut e = build(s3, &replace);
-            e.code_proof = Some(eddsa::sign(&w.code1.sign_seed, &e.proof_message()));
+            e.code_proof = Some(eddsa::sign(w.code1.sign_seed(), &e.proof_message()));
             sign(&mut e, &replace.actor);
             e.encode()
         },
@@ -971,7 +974,7 @@ fn service_vectors(w: &World) -> Value {
         0,
         &st[0],
         Party::Code,
-        &[w.code1.r_public],
+        &[*w.code1.r_public()],
         &build(&st[0], &g1).encode(),
         Some((400, "NewCodeKeyHeld")),
     );
@@ -981,7 +984,7 @@ fn service_vectors(w: &World) -> Value {
         0,
         &st[0],
         Party::Code,
-        &[w.code2.r_public],
+        &[*w.code2.r_public()],
         &build(&st[0], &g1).encode(),
         None,
     );
@@ -1105,7 +1108,7 @@ fn service_vectors(w: &World) -> Value {
         3,
         s3,
         Party::Code,
-        &[w.code2.r_public],
+        &[*w.code2.r_public()],
         &build(s3, &replace).encode(),
         Some((400, "NewCodeKeyHeld")),
     );
@@ -1201,15 +1204,15 @@ fn build_over_cap(st: &State, s: &Spec) -> Entry {
 // ---- log-member.json: §6.5, §6.7 --------------------------------------------------------------------------------
 
 fn reader_json(r: &Reader) -> Value {
-    json!({ "label": hex(&r.label), "hpke_secret": hex(&r.hpke_secret), "held": r.held.map(|h| hex(&h)) })
+    json!({ "label": hex(r.label()), "hpke_secret": hex(r.hpke_secret()), "held": r.held_secret().map(|h| hex(h)) })
 }
 
 fn outcome_json(o: &log::Outcome) -> (Value, String) {
     match o {
         log::Outcome::Apply { secrets: Some(s), .. } => (
             json!({ "apply": {
-                "new_secret": hex(&s.new_secret), "previous_secret": s.previous_secret.map(|p| hex(&p)),
-                "name": s.name.as_ref().map(|n| hex(n)),
+                "new_secret": hex(s.new_keys().secret()), "previous_secret": s.previous_keys().map(|p| hex(p.secret())),
+                "name": s.name().map(hex),
             } }),
             "apply".into(),
         ),
@@ -1259,11 +1262,11 @@ impl MemberCases {
 }
 
 fn reader_of(d: &Dev) -> Reader {
-    Reader { label: d.id, hpke_secret: d.hpke_sk, held: None }
+    Reader::from_fields(d.id, d.hpke_sk, None)
 }
 
 fn code_reader(c: &Derived) -> Reader {
-    Reader { label: CODE_ID, hpke_secret: c.rh_secret, held: None }
+    Reader::from_fields(CODE_ID, *c.rh_secret(), None)
 }
 
 fn member_vectors(w: &World) -> Value {
@@ -1341,7 +1344,8 @@ fn member_vectors(w: &World) -> Value {
     );
     k.add("applied: an erase, read by a member", "main", 5, &st[5], &reader_of(b), &by[5], "apply-nothing");
     k.add("broken: an entry after an erase", "main", 6, &st[6], &reader_of(b), &by[3], "rejected:410:Erased");
-    let writer = Reader { label: [0xaa; 16], hpke_secret: [0; 32], held: Some(secret("4")) };
+    let held = |label: &str| GenerationKeys::from_secret(&w.vault_id, 4, &secret(label));
+    let writer = Reader::from_fields([0xaa; 16], [0; 32], Some(held("4")));
     k.add(
         "applied: the writer holds the new generation's secret and needs no slot",
         "main",
@@ -1351,7 +1355,7 @@ fn member_vectors(w: &World) -> Value {
         &by[3],
         "apply",
     );
-    let wrong_held = Reader { held: Some(secret("zz")), ..writer };
+    let wrong_held = Reader::from_fields([0xaa; 16], [0; 32], Some(held("zz")));
     k.add(
         "broken: a held secret that does not reproduce the commitment",
         "main",
@@ -1528,9 +1532,13 @@ fn slot_vectors(w: &World) -> Value {
     let secret_g: [u8; 32] = seed("slot generation secret");
     let (index, generation) = (7u64, 4u32);
     let rec =
-        |dv: &Dev, label: &str| Recipient { label: dv.id, pk: dv.hpke_pk, ikm_e: seed(&format!("slot ikm {label}")) };
-    let seal = |name: &str, recipients: &[Recipient], v: &mut Vec<Value>| {
-        let got = slot::seal_slots(&vault_id, index, generation, &head, &secret_g, recipients);
+        |dv: &Dev, label: &str| (Recipient { label: dv.id, pk: dv.hpke_pk }, seed::<32>(&format!("slot ikm {label}")));
+    let seal = |name: &str, recipients: &[(Recipient, [u8; 32])], v: &mut Vec<Value>| {
+        let mut in_order = recipients.to_vec();
+        in_order.sort_by_key(|(r, _)| r.label);
+        let mut rng = Script::new(in_order.iter().map(|(_, ikm)| ikm.to_vec()));
+        let just_recipients: Vec<Recipient> = recipients.iter().map(|(r, _)| *r).collect();
+        let got = tools::seal_slots(&vault_id, index, generation, &head, &secret_g, &just_recipients, &mut rng);
         let result = match &got {
             Ok(slots) => json!({ "slots": slots_json(slots) }),
             Err(e) => json!({ "error": err_name(*e) }),
@@ -1538,18 +1546,18 @@ fn slot_vectors(w: &World) -> Value {
         v.push(json!({
             "op": "seal_slots", "name": name, "vault_id": hex(&vault_id), "index": index, "new_generation": generation,
             "head": hex(&head), "secret": hex(&secret_g),
-            "recipients": recipients.iter().map(|r| json!({ "label": hex(&r.label), "pk": hex(&r.pk), "ikm_e": hex(&r.ikm_e) })).collect::<Vec<_>>(),
+            "recipients": recipients.iter().map(|(r, ikm)| json!({ "label": hex(&r.label), "pk": hex(&r.pk), "ikm_e": hex(ikm) })).collect::<Vec<_>>(),
             "result": result,
         }));
     };
-    let code_rec = Recipient { label: CODE_ID, pk: w.code1.rh_public, ikm_e: seed("slot ikm code") };
+    let code_rec = (Recipient { label: CODE_ID, pk: *w.code1.rh_public() }, seed::<32>("slot ikm code"));
     seal(
         "three recipients, given out of order: the slots come out in ascending label order, the code's zeros first",
         &[rec(&w.b, "b"), rec(&w.a, "a"), code_rec],
         &mut v,
     );
     let many: Vec<Dev> = (0..16).map(|i| dev(&format!("slot many {i}"))).collect();
-    let mut sixteen: Vec<Recipient> =
+    let mut sixteen: Vec<(Recipient, [u8; 32])> =
         many.iter().take(15).enumerate().map(|(i, d)| rec(d, &format!("many {i}"))).collect();
     sixteen.push(code_rec);
     seal("15 members and the code: 16 slots, the most there can be", &sixteen, &mut v);
@@ -1559,11 +1567,11 @@ fn slot_vectors(w: &World) -> Value {
     seal("two recipients with one label: refused", &[rec(&w.a, "a"), rec(&w.a, "a2"), code_rec], &mut v);
 
     // The commitment, forward.
-    let keys = GenerationKeys::derive(&vault_id, generation, &secret_g);
+    let keys = GenerationKeys::from_secret(&vault_id, generation, &secret_g);
     let commit_case = |name: &str, vault: &[u8; 16], g: u32, sec: &[u8; 32], v: &mut Vec<Value>| {
         v.push(json!({
             "op": "commits", "name": name, "vault_id": hex(vault), "generation": g, "secret": hex(sec),
-            "commitment": hex(&keys.commit), "result": slot::commits(vault, g, sec, &keys.commit),
+            "commitment": hex(keys.commit()), "result": tools::commits(vault, g, sec, keys.commit()),
         }));
     };
     commit_case("the secret reproduces the commitment", &vault_id, generation, &secret_g, &mut v);
@@ -1574,7 +1582,7 @@ fn slot_vectors(w: &World) -> Value {
     // Walking back, from generation 5 of the main log.
     let c = &w.chain;
     let changes: Vec<Vec<u8>> = c.bytes[1..5].to_vec();
-    let commitments = &c.states[5].commitments;
+    let commitments = c.states[5].commitments();
     let walk = |name: &str,
                 from: u32,
                 from_secret: &[u8; 32],
@@ -1582,10 +1590,11 @@ fn slot_vectors(w: &World) -> Value {
                 commitments: &[[u8; 32]],
                 v: &mut Vec<Value>| {
         let parsed: Vec<Entry> = changes.iter().map(|b| Entry::parse(b).unwrap()).collect();
-        let got = slot::walk_back(&w.vault_id, from, from_secret, &parsed, commitments);
+        let keys = GenerationKeys::from_secret(&w.vault_id, from, from_secret);
+        let got = slot::walk_back(&keys, &parsed, commitments);
         let result = match got {
             Ok(list) => {
-                json!({ "secrets": list.iter().map(|(g, s)| json!({ "generation": g, "secret": hex(s) })).collect::<Vec<_>>() })
+                json!({ "secrets": list.iter().map(|k| json!({ "generation": k.generation(), "secret": hex(k.secret()) })).collect::<Vec<_>>() })
             }
             Err(e) => json!({ "error": format!("{e:?}") }),
         };
@@ -1613,7 +1622,7 @@ fn slot_vectors(w: &World) -> Value {
     e.previous_secret.as_mut().unwrap()[0] ^= 1;
     tampered[2] = e.encode();
     walk("a previous secret with a byte changed", 5, &secret("5"), &tampered, commitments, &mut v);
-    let mut wrong_commit = commitments.clone();
+    let mut wrong_commit = commitments.to_vec();
     wrong_commit[1][0] ^= 1;
     walk("a commitment that the previous secret does not reproduce", 5, &secret("5"), &changes, &wrong_commit, &mut v);
     walk("a starting secret that does not reproduce its commitment", 5, &secret("zz"), &changes, commitments, &mut v);
@@ -1635,10 +1644,13 @@ fn pairing_vectors(w: &World) -> Value {
     let mut v = vec![];
     let x = &w.x;
     let (s, m): ([u8; 32], [u8; 16]) = (seed("pairing secret s"), seed("pairing mailbox m"));
+    let offer = Offer::draw(&mut Script::new([s.to_vec(), m.to_vec()]));
+    let nd = |d: &Dev| NewDevice::restore(d.id, &d.p256, &d.hpke_sk).unwrap();
+    let xdev = nd(x);
 
     // QR payloads, encoded.
     let encode = |name: &str, v: &mut Vec<Value>| {
-        let got = aeyo_vault::pairing::encode_qr(&x.id, &compressed(x), &x.hpke_pk, &s, &m, name);
+        let got = aeyo_vault::pairing::encode_qr(&xdev, &offer, name);
         v.push(json!({
             "op": "qr_encode", "name": format!("name {name:?}"), "device_id": hex(&x.id), "p256_compressed": hex(&compressed(x)),
             "hpke": hex(&x.hpke_pk), "s": hex(&s), "m": hex(&m), "device_name": hex(name.as_bytes()),
@@ -1656,12 +1668,12 @@ fn pairing_vectors(w: &World) -> Value {
     encode("a\0b", &mut v);
 
     // QR payloads, parsed.
-    let good = aeyo_vault::pairing::encode_qr(&x.id, &compressed(x), &x.hpke_pk, &s, &m, "Xavi’s phone").unwrap();
+    let good = aeyo_vault::pairing::encode_qr(&xdev, &offer, "Xavi’s phone").unwrap();
     let parse = |name: &str, bytes: &[u8], v: &mut Vec<Value>| {
         let result = match aeyo_vault::pairing::parse_qr(bytes) {
             Ok(q) => json!({ "parsed": {
-                "device_id": hex(&q.device_id), "p256": hex(&q.p256), "hpke": hex(&q.hpke), "s": hex(&q.s), "m": hex(&q.m),
-                "device_name": hex(q.name.as_bytes()),
+                "device_id": hex(q.device_id()), "p256": hex(q.p256()), "hpke": hex(q.hpke()), "s": hex(q.s()), "m": hex(q.mailbox()),
+                "device_name": hex(q.name().as_bytes()),
             } }),
             Err(e) => json!({ "error": err_name(e) }),
         };
@@ -1728,9 +1740,10 @@ fn pairing_vectors(w: &World) -> Value {
     let entry1 = &w.chain.bytes[1];
     let member_name = NAME_A.as_bytes();
     let ikm_e: [u8; 32] = seed("pairing ephemeral ikm");
-    let qr =
-        Qr { device_id: new_device.id, p256: new_device.p256, hpke: new_device.hpke_pk, s, m, name: NAME_B.into() };
-    let message = aeyo_vault::pairing::seal_pairing(&qr, entry1, member_name, &ikm_e).unwrap();
+    let new_device_nd = nd(new_device);
+    let qr = aeyo_vault::pairing::parse_qr(&aeyo_vault::pairing::encode_qr(&new_device_nd, &offer, NAME_B).unwrap())
+        .unwrap();
+    let message = aeyo_vault::pairing::seal_pairing(&qr, entry1, member_name, &mut Script::one(&ikm_e)).unwrap();
     let info = aeyo_vault::pairing::pairing_info(&m);
     let mut plain = vec![1u8];
     plain.extend_from_slice(&(entry1.len() as u16).to_be_bytes());
@@ -1743,7 +1756,7 @@ fn pairing_vectors(w: &World) -> Value {
     }));
     let seal_case = |name: &str, entry_len: usize, member_name: &[u8], v: &mut Vec<Value>| {
         let entry_bytes = stream("pairing entry stand-in", entry_len);
-        let result = match aeyo_vault::pairing::seal_pairing(&qr, &entry_bytes, member_name, &ikm_e) {
+        let result = match aeyo_vault::pairing::seal_pairing(&qr, &entry_bytes, member_name, &mut Script::one(&ikm_e)) {
             Ok(msg) => json!({ "length": msg.len(), "sha256": hex(&hash(&msg)) }),
             Err(e) => json!({ "error": err_name(e) }),
         };
@@ -1757,7 +1770,9 @@ fn pairing_vectors(w: &World) -> Value {
     seal_case("a member name of length 0: refused", 100, b"", &mut v);
 
     let open = |name: &str, sk: &[u8; 32], m: &[u8; 16], s: &[u8; 32], msg: &[u8], v: &mut Vec<Value>| {
-        let result = match aeyo_vault::pairing::open_pairing(sk, m, s, msg) {
+        let me = NewDevice::restore(new_device.id, &new_device.p256, sk).unwrap();
+        let offer = Offer::draw(&mut Script::new([s.to_vec(), m.to_vec()]));
+        let result = match aeyo_vault::pairing::open_pairing(&me, &offer, msg) {
             Ok(o) => json!({ "entry": hex(&o.entry), "member_name": hex(&o.member_name) }),
             Err(e) => json!({ "error": err_name(e) }),
         };
@@ -1781,7 +1796,7 @@ fn pairing_vectors(w: &World) -> Value {
     open("shorter than an encapsulated key and a tag", sk, &m, &s, &message[..47], &mut v);
     let sealed = |plain: &[u8]| {
         let sealed =
-            aeyo_vault::hpke_seal::seal_psk(&new_device.hpke_pk, &info, &[], plain, &s, &info, &ikm_e).unwrap();
+            tools::seal_psk(&new_device.hpke_pk, &info, &[], plain, &s, &info, &mut Script::one(&ikm_e)).unwrap();
         [sealed.enc.as_slice(), &sealed.ciphertext].concat()
     };
     let with = |f: &dyn Fn(&mut Vec<u8>)| {
@@ -1820,96 +1835,282 @@ fn pairing_vectors(w: &World) -> Value {
     );
     open("a member name whose padding is not zeros", sk, &m, &s, &with(&|p| p[name_at + 64] = 1), &mut v);
 
-    // What the new device checks on the entry.
-    let me = |d: &Dev| aeyo_vault::pairing::NewDevice {
-        id: d.id,
-        p256: d.p256,
-        hpke_public: d.hpke_pk,
-        hpke_secret: d.hpke_sk,
+    file(
+        "pairing",
+        "§7: 'qr_encode' (the writer cuts a name on a character boundary), 'qr_parse' (the scanning member's refusals), and 'seal_pairing' and 'open_pairing' (the PSK-mode message: at most 4096 bytes sealed). What the new device checks on the entry it joins on, against the fetched log, is in anchor.json.",
+        v,
+    )
+}
+
+// ---- anchor.json: §6.5, §7 step 5, §8.3 step 3 ------------------------------------------------------------------
+
+/// What a device that holds no state of its own trusts a log from, as a vector names it.
+enum A<'a> {
+    Entry(u64, [u8; 32]),
+    /// The code, by the seed label of its symbols.
+    Code(&'a str),
+}
+
+fn anchor_vectors(w: &World) -> Value {
+    let (by, st) = (&w.chain.bytes, &w.chain.states);
+    let specs = main_specs(w);
+    let code_of = |label: &str| Code::generate(&mut Script::one(&seed::<25>(label)));
+    let mut v = vec![];
+
+    // A log of the service's own, under the same vault id: its genesis, then a change that adds a device it holds.
+    let svc_code = code("anchor service code");
+    let mut svc = Chain::new(w.vault_id);
+    let mut g = spec(Kind::Genesis, Who::Code(&svc_code), "svc 1");
+    g.new_code = Some(&svc_code);
+    g.added = Some(&w.d);
+    g.name = b"service device".to_vec();
+    svc.push(&g);
+    let mut c = spec(Kind::Change, Who::Device(&w.d), "svc 2");
+    c.previous = Some(secret("svc 1"));
+    c.added = Some(&w.x);
+    c.name = b"service's second".to_vec();
+    svc.push(&c);
+    // A fork of the real log at index 2: B adds the device X instead of C.
+    let mut f = spec(Kind::Change, Who::Device(&w.b), "fork 3");
+    f.previous = Some(secret("2"));
+    f.added = Some(&w.x);
+    f.name = b"fork".to_vec();
+    let fork2 = build(&st[2], &f).encode();
+
+    // A vault whose R is the service's and whose RH is the person's, which the log has made public: only R anchors.
+    let mixed = vec![edited(&tools::empty_state(w.vault_id), &g, |e| e.head.new_code_hpke = *w.code1.rh_public())];
+    let fold = |name: &str, entries: &[Vec<u8>], anchor: A, v: &mut Vec<Value>| {
+        let slices: Vec<&[u8]> = entries.iter().map(Vec::as_slice).collect();
+        let (anchor_json, got) = match anchor {
+            A::Entry(index, hash) => (
+                json!({ "entry": { "index": index, "hash": hex(&hash) } }),
+                State::fold(w.vault_id, &slices, &log::Anchor::Entry { index, hash }),
+            ),
+            A::Code(label) => (
+                json!({ "code": code_of(label).display() }),
+                State::fold(w.vault_id, &slices, &log::Anchor::Code(&code_of(label).derive())),
+            ),
+        };
+        let result = match got {
+            Ok(state) => json!({ "state": state_json(&state) }),
+            Err(stop) => json!({ "stop": { "at": stop.at, "reason": format!("{:?}", stop.reason) } }),
+        };
+        v.push(json!({
+            "op": "fold", "name": name, "vault_id": hex(&w.vault_id),
+            "entries": entries.iter().map(|b| hex(b)).collect::<Vec<_>>(), "anchor": anchor_json, "result": result,
+        }));
     };
-    let join = |name: &str, me: &aeyo_vault::pairing::NewDevice, bytes: &[u8], v: &mut Vec<Value>| {
-        let result = match aeyo_vault::pairing::check_join_entry(bytes, me) {
-            Ok(s) => json!({ "secrets": {
-                "new_secret": hex(&s.new_secret), "previous_secret": s.previous_secret.map(|p| hex(&p)),
-                "name": s.name.as_ref().map(|n| hex(n)),
-            } }),
+    let h = |i: usize| hash(&by[i]);
+    fold(
+        "an entry anchor, held by the log at its index: the fold is the state after it",
+        &by[..3],
+        A::Entry(2, h(2)),
+        &mut v,
+    );
+    fold("an entry anchor in a longer log: the entries after it fold too", &by[..5], A::Entry(2, h(2)), &mut v);
+    fold("an entry anchor at the genesis: a writer's own first entry", &by[..1], A::Entry(0, h(0)), &mut v);
+    fold(
+        "a log that chains to another head under the anchor's entry: the fold stops at it, broken",
+        &[svc.bytes[0].clone(), svc.bytes[1].clone(), by[2].clone()],
+        A::Entry(2, h(2)),
+        &mut v,
+    );
+    fold(
+        "a log with another entry at the anchor's index: nothing holds the anchor",
+        &[by[0].clone(), by[1].clone(), fork2.clone()],
+        A::Entry(2, h(2)),
+        &mut v,
+    );
+    fold("a log that ends before the anchor's index", &by[..2], A::Entry(2, h(2)), &mut v);
+    fold(
+        "an entry anchor whose hash is another entry's: nothing holds it at that index",
+        &by[..3],
+        A::Entry(2, h(1)),
+        &mut v,
+    );
+    fold(
+        "a log with a repeated entry before the anchor: the fold stops there, broken, and that is the reason",
+        &[by[0].clone(), by[1].clone(), by[1].clone()],
+        A::Entry(2, h(2)),
+        &mut v,
+    );
+    fold("a code anchor: the last R the log installs is the code's", &by[..4], A::Code("log code one"), &mut v);
+    fold(
+        "a code anchor after the code replaced itself: the last R is the second code's",
+        &by[..5],
+        A::Code("log code two"),
+        &mut v,
+    );
+    fold(
+        "a code anchor: the last R is the first code's, which the log replaced",
+        &by[..5],
+        A::Code("log code one"),
+        &mut v,
+    );
+    fold(
+        "a code anchor: a vault the service built, with an R of its own, under the person's vault id",
+        &svc.bytes,
+        A::Code("log code one"),
+        &mut v,
+    );
+    fold(
+        "a code anchor: a vault with the service's R and the person's RH is not the person's",
+        &mixed,
+        A::Code("log code one"),
+        &mut v,
+    );
+    fold("a code anchor: an empty log installs no R", &[], A::Code("log code one"), &mut v);
+
+    // What the new device does on the entry its pairing message carried: B joins on the entry A wrote, C on B's.
+    let me_json =
+        |me: &NewDevice| json!({ "id": hex(me.id()), "p256": hex(me.p256()), "hpke_secret": hex(me.hpke_secret()) });
+    let me_of = |d: &Dev| NewDevice::restore(d.id, &d.p256, &d.hpke_sk).unwrap();
+    let join = |name: &str, me: &NewDevice, log: &[&Vec<u8>], entry: &[u8], v: &mut Vec<Value>| {
+        let slices: Vec<&[u8]> = log.iter().map(|b| b.as_slice()).collect();
+        let result = match aeyo_vault::pairing::join(&slices, entry, me) {
+            Ok(j) => {
+                let s = &j.secrets;
+                json!({ "joined": {
+                    "state": state_json(&j.state), "new_secret": hex(s.new_keys().secret()),
+                    "previous_secret": s.previous_keys().map(|p| hex(p.secret())), "name": s.name().map(hex),
+                } })
+            }
             Err(e) => json!({ "refuse": e.name() }),
         };
         v.push(json!({
-            "op": "join", "name": name,
-            "me": { "id": hex(&me.id), "p256": hex(&me.p256), "hpke_public": hex(&me.hpke_public), "hpke_secret": hex(&me.hpke_secret) },
-            "entry": hex(bytes), "result": result,
+            "op": "join", "name": name, "me": me_json(me), "log": log.iter().map(|b| hex(b)).collect::<Vec<_>>(),
+            "entry": hex(entry), "result": result,
         }));
     };
-    let mb = me(&w.b);
+    let (mb, mc) = (me_of(&w.b), me_of(&w.c));
+    let honest = [&by[0], &by[1]];
     join(
-        "the entry adds this device: its slot opens, the commitment holds, the previous secret and the name open",
+        "the entry adds this device, the log holds it: its slot opens, the commitment holds, the previous secret and the name open",
         &mb,
-        entry1,
+        &honest,
+        &by[1],
         &mut v,
     );
-    join("an entry cut short", &mb, &entry1[..entry1.len() - 1], &mut v);
-    join("a genesis, not a change", &mb, &w.chain.bytes[0], &mut v);
-    join("a change that adds no device", &mb, &w.chain.bytes[3], &mut v);
-    join("the added device has another id", &aeyo_vault::pairing::NewDevice { id: w.x.id, ..mb }, entry1, &mut v);
+    join(
+        "the same, with entries after the entry in the log: the state is the one after the entry",
+        &mb,
+        &[&by[0], &by[1], &by[2], &by[3]],
+        &by[1],
+        &mut v,
+    );
+    join(
+        "the same for the next device, on the next entry: the log before it is two entries long",
+        &mc,
+        &[&by[0], &by[1], &by[2]],
+        &by[2],
+        &mut v,
+    );
+    join("an entry cut short", &mb, &honest, &by[1][..by[1].len() - 1], &mut v);
+    join("a genesis, not a change", &mb, &honest, &by[0], &mut v);
+    join("a change that adds no device", &mb, &honest, &by[3], &mut v);
+    join(
+        "the added device has another id",
+        &NewDevice::restore(w.x.id, &w.b.p256, &w.b.hpke_sk).unwrap(),
+        &honest,
+        &by[1],
+        &mut v,
+    );
     join(
         "the added device has another P-256 key",
-        &aeyo_vault::pairing::NewDevice { p256: w.x.p256, ..mb },
-        entry1,
+        &NewDevice::restore(w.b.id, &w.x.p256, &w.b.hpke_sk).unwrap(),
+        &honest,
+        &by[1],
         &mut v,
     );
     join(
         "the added device has another HPKE key",
-        &aeyo_vault::pairing::NewDevice { hpke_public: w.x.hpke_pk, ..mb },
-        entry1,
+        &NewDevice::restore(w.b.id, &w.b.p256, &w.x.hpke_sk).unwrap(),
+        &honest,
+        &by[1],
         &mut v,
     );
-    let tweaked = |f: &dyn Fn(&mut Entry)| {
-        let mut e = Entry::parse(entry1).unwrap();
-        f(&mut e);
-        e.encode()
-    };
-    join("the entry has no slot for this device", &mb, &tweaked(&|e| e.slots.retain(|s| s.label != w.b.id)), &mut v);
+    // Edits a member signs again, so that the fold passes and what is left to refuse is the device's own opening.
+    let resigned = |f: &dyn Fn(&mut Entry)| edited(&st[1], &specs[1], f);
+    let tampered_slot = resigned(&|e| {
+        let i = e.slots.iter().position(|s| s.label == w.b.id).unwrap();
+        e.slots[i].ciphertext[0] ^= 1;
+    });
     join(
-        "this device's slot, a byte changed",
+        "this device's slot, a byte changed, the entry signed again",
         &mb,
-        &tweaked(&|e| {
-            let i = e.slots.iter().position(|s| s.label == w.b.id).unwrap();
-            e.slots[i].ciphertext[0] ^= 1;
-        }),
+        &[&by[0], &tampered_slot],
+        &tampered_slot,
         &mut v,
     );
-    let mut off = spec(Kind::Change, Who::Device(&w.a), "2");
-    off.previous = Some(secret("1"));
-    off.added = Some(&w.b);
-    off.name = NAME_B.into();
-    let mut off = build_with_commitment_of(&w.chain.states[1], &off, &secret("zz"));
+    let mut off = build_with_commitment_of(&st[1], &specs[1], &secret("zz"));
     resign(&mut off, &Who::Device(&w.a), None);
-    join("the slot opens and does not reproduce the commitment", &mb, &off.encode(), &mut v);
+    let off = off.encode();
+    join("the slot opens and does not reproduce the commitment", &mb, &[&by[0], &off], &off, &mut v);
+    let tampered_previous = resigned(&|e| e.previous_secret.as_mut().unwrap()[0] ^= 1);
+    join("the previous secret, a byte changed", &mb, &[&by[0], &tampered_previous], &tampered_previous, &mut v);
+    let mut wrong_previous = specs[1].clone();
+    wrong_previous.previous = Some(secret("zz"));
+    let wrong_previous = build_any(&st[1], &wrong_previous).encode();
     join(
-        "the previous secret, a byte changed",
+        "the previous secret opens and does not reproduce the commitment of the generation it closes",
         &mb,
-        &tweaked(&|e| e.previous_secret.as_mut().unwrap()[0] ^= 1),
+        &[&by[0], &wrong_previous],
+        &wrong_previous,
         &mut v,
     );
-    join("the name, a byte changed", &mb, &tweaked(&|e| e.name.as_mut().unwrap()[0] ^= 1), &mut v);
-
-    // The comparison with the fetched log.
-    let in_log = |name: &str, index: u64, h: &[u8; 32], v: &mut Vec<Value>| {
-        let result = match aeyo_vault::pairing::entry_in_log(entry1, index, h) {
-            Ok(()) => json!("ok"),
-            Err(e) => json!({ "refuse": e.name() }),
-        };
-        v.push(json!({ "op": "in_log", "name": name, "entry": hex(entry1), "log_index": index, "log_hash": hex(h), "result": result }));
-    };
-    let h1 = hash(entry1);
-    in_log("the log has this entry at its index and hash", 1, &h1, &mut v);
-    in_log("the log has another entry at this index", 1, &w.chain.states[3].head_hash, &mut v);
-    in_log("the log's entry is at another index", 2, &h1, &mut v);
+    let tampered_name = resigned(&|e| e.name.as_mut().unwrap()[0] ^= 1);
+    join("the name, a byte changed", &mb, &[&by[0], &tampered_name], &tampered_name, &mut v);
+    // The attack the anchor stops: the service serves the real entry on top of a log of its own.
+    join(
+        "a log of the service's own under the real entry: its head is not the entry's prev",
+        &mc,
+        &[&svc.bytes[0], &svc.bytes[1], &by[2]],
+        &by[2],
+        &mut v,
+    );
+    join("a log with another entry at the entry's index", &mc, &[&by[0], &by[1], &fork2], &by[2], &mut v);
+    join("a log that ends before the entry's index", &mc, &[&by[0], &by[1]], &by[2], &mut v);
+    let mut broken_first = Entry::parse(&by[0]).unwrap();
+    broken_first.signature[5] ^= 1;
+    let broken_first = broken_first.encode();
+    join("a log whose first entry is broken", &mb, &[&broken_first, &by[1]], &by[1], &mut v);
 
     file(
-        "pairing",
-        "§7: 'qr_encode' (the writer cuts a name on a character boundary), 'qr_parse' (the scanning member's refusals), 'seal_pairing' and 'open_pairing' (the PSK-mode message: at most 4096 bytes sealed), 'join' (what the new device checks on the entry, and what it opens) and 'in_log' (the entry's index and hash against the fetched log's).",
+        "anchor",
+        "§6.5, §7 step 5, §8.3 step 3: a device that holds no state of its own trusts a log only from an anchor it holds. 'fold' folds 'entries' from the first and gives the state, or where it stops and why (broken, unknown, or unanchored: every entry passes and the log does not hold the anchor). An 'entry' anchor is an index and a hash: the log must hold that entry there; a 'code' anchor is a typed code: the last R the log installs must be the one it derives. 'join' is a new device's one call on the entry its pairing message carried: it folds 'log' through the entry, which is the anchor, then checks the entry adds this device with its id and both keys, and opens its slot, the previous secret and the name; the result is the state after the entry and what it opened, or the refusal.",
+        v,
+    )
+}
+
+// ---- sealed-parts.json: §6.2 --------------------------------------------------------------------------------------
+
+/// An entry's two sealed parts, each opened under its own key and under the other's. The two keys come from one
+/// `log_root` by different labels, and that is all that keeps a part from opening as the other.
+fn sealed_parts_vectors(w: &World) -> Value {
+    let e = &w.chain.entries[1];
+    let keys = GenerationKeys::from_secret(&w.vault_id, e.head.new_generation(), &secret("2"));
+    let previous = ("aeyo-vault/1 log previous secret", e.through_slots(), e.previous_secret.unwrap().to_vec());
+    let name = ("aeyo-vault/1 log name", e.through_previous_secret(), e.name.unwrap().to_vec());
+    let case = |what: &str, key_label: &str, part: &(&str, Vec<u8>, Vec<u8>)| {
+        let key = tools::expand32(keys.log_root(), key_label.as_bytes());
+        let result = match aead::open(&key, &aead::ZERO_NONCE, &part.1, &part.2) {
+            Ok(plain) => json!({ "plaintext": hex(&plain) }),
+            Err(e) => json!({ "error": err_name(e) }),
+        };
+        json!({
+            "name": what, "log_root": hex(keys.log_root()), "key_label": key_label, "aad": hex(&part.1),
+            "sealed": hex(&part.2), "result": result,
+        })
+    };
+    let v = vec![
+        case("the previous secret opens under its own key", previous.0, &previous),
+        case("the name opens under its own key", name.0, &name),
+        case("the previous secret does not open under the name's key", name.0, &previous),
+        case("the name does not open under the previous secret's key", previous.0, &name),
+    ];
+    file(
+        "sealed-parts",
+        "§6.2: an entry's two sealed parts, the previous secret and the device name, are sealed with the zero nonce under keys that are HKDF-Expand(log_root, label, 32) for two different labels, each with every byte before it as associated data. A part opens under its own key and under no other: 'key_label' names the key tried, and the result is the plaintext or AeadOpenFailed.",
         v,
     )
 }
@@ -2055,10 +2256,10 @@ fn request_vectors(w: &World) -> Value {
                 auth: request::Auth {
                     authoriser: request::Authoriser::Code,
                     device_id: [0; 16],
-                    signature: eddsa::sign(&c.sign_seed, &msg),
+                    signature: eddsa::sign(c.sign_seed(), &msg),
                 },
                 body,
-                key: request::VerifyKey::Code(c.r_public),
+                key: request::VerifyKey::Code(*c.r_public()),
             }
         };
     let key_json = |k: &request::VerifyKey| match k {
@@ -2106,7 +2307,7 @@ fn request_vectors(w: &World) -> Value {
         &code_req(
             "the code looks up its vault: GET /recovery, a vault id of zeros",
             "GET",
-            format!("/v1/recovery/{}", b64::encode(&w.code1.r_public)),
+            format!("/v1/recovery/{}", b64::encode(w.code1.r_public())),
             request::RECOVERY_VAULT_ID,
             vec![],
             &w.code1,
@@ -2137,7 +2338,7 @@ fn request_vectors(w: &World) -> Value {
     push(&create, &mut v);
     v.push(json!({
         "op": "genesis_signer", "name": "the vault id and R that POST /vaults reads from the genesis entry", "entry": hex(genesis),
-        "vault_id": hex(&genesis_vault), "r": hex(&w.code1.r_public),
+        "vault_id": hex(&genesis_vault), "r": hex(w.code1.r_public()),
     }));
 
     // Each field of the request is in the signature.
@@ -2166,7 +2367,7 @@ fn request_vectors(w: &World) -> Value {
     broken(
         "a device's authoriser and a key of the code",
         &post,
-        &|r| r.key = request::VerifyKey::Code(w.code1.r_public),
+        &|r| r.key = request::VerifyKey::Code(*w.code1.r_public()),
         &mut v,
     );
     broken(
@@ -2175,7 +2376,7 @@ fn request_vectors(w: &World) -> Value {
         &|r| r.key = request::VerifyKey::Device(a.p256),
         &mut v,
     );
-    broken("another code's R", &code_post, &|r| r.key = request::VerifyKey::Code(w.code2.r_public), &mut v);
+    broken("another code's R", &code_post, &|r| r.key = request::VerifyKey::Code(*w.code2.r_public()), &mut v);
     broken(
         "the code's signature with S not reduced (S + L): §4.5's rule 1",
         &code_post,
@@ -2234,7 +2435,7 @@ fn encoding_vectors(w: &World) -> Value {
     let mut v = vec![];
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let id: [u8; 16] = w.vault_id;
-    let key: [u8; 32] = w.code1.r_public;
+    let key: [u8; 32] = *w.code1.r_public();
     let t16 = b64::encode(&id);
     let t32 = b64::encode(&key);
     let b64_case = |name: &str, n: usize, text: &str, v: &mut Vec<Value>| {
@@ -2315,6 +2516,8 @@ pub fn all() -> Vec<(&'static str, Value)> {
         ("log-member.json", member_vectors(&w)),
         ("slot.json", slot_vectors(&w)),
         ("pairing.json", pairing_vectors(&w)),
+        ("anchor.json", anchor_vectors(&w)),
+        ("sealed-parts.json", sealed_parts_vectors(&w)),
         ("rules.json", rules_vectors(&w)),
         ("request.json", request_vectors(&w)),
         ("encoding.json", encoding_vectors(&w)),

@@ -10,7 +10,18 @@ repo holds the part a privacy claim cannot be checked without:
   state and an intent, wrapping a secret only to a key the state or a scanned QR code gives; the caller signs in a
   second step, since a device signs with a platform key; and `rules` holds what a writer decides from the state (which
   devices a removal removes, whether the writer stops, whether a rotation is due). It does not yet have the service's
-  endpoints (§10, §13.3), the attestation (§9) or recovery's steps (§8.3). Its test vectors pin the bytes.
+  endpoints (§10, §13.3), the attestation (§9) or recovery's steps (§8.3). Its test vectors pin the bytes. What its
+  types promise:
+  - **A log is trusted only from an anchor the device holds:** the entry its pairing message carries, its own last
+    applied entry, or the code's R. A `State` comes only from that fold, from a member's verdict on the next entry, or
+    from the writer's own entry; a device keeps its log's bytes and its head's hash, never a `State`.
+  - **A key reaches a seal from a checked place only.** A secret is wrapped to a key the state holds, to a parsed QR
+    code's key, or to the writer's own; a batch is sealed under the keys of a generation whose secret the crate drew or
+    opened and checked against its commitment. A `Qr`, a `Derived`, a `NewDevice` and an `EntrySecrets` are made only by
+    the act that gives their keys their provenance.
+  - **The crate draws every random value itself,** from one RNG argument, afresh for each object, a retry's included,
+    in an order its documentation fixes. No public function takes a seed.
+  - **`Debug` prints no secret.** No type that holds one, or the code, shows it in `{:?}`.
 
 ⚠️ **Everything in this repo is meant to be published.** Once the spec is accepted, it becomes a public repo.
 So every file added here is written to be read by anyone:
@@ -22,8 +33,12 @@ The line between the two halves is a repo boundary, never a filter.
 
 - `SPEC.md`: the protocol, a draft until it is accepted.
 - `CHECK.md`: how anyone can check, with an intercepting proxy, that what their device sends is ciphertext.
-- `Cargo.toml`, `src/`: the crate. Pure functions: no I/O, no clock, no randomness. A caller passes in each random value.
-- `tests/`: the unit tests, the runner for every vector, and the check that the vectors regenerate byte for byte.
+- `Cargo.toml`, `src/`: the crate. No I/O and no clock; the one source of randomness is the RNG a caller passes in. The
+  test tools that break the rules above (unchecked constructors, raw sealers, the unanchored fold) are in `vectors`,
+  behind the `vectors` cargo feature, which the tests and examples turn on and a build that ships does not.
+- `tests/`: the unit tests, the runner for every vector, the check that the vectors regenerate byte for byte, an
+  independent recomputation of them from `SPEC.md` (`independent.rs`), the service's attacks (`attacks.rs`), and a check
+  that a build without the feature has none of the test tools (`surface.rs`).
 - `vectors/`: the test vectors, JSON with every byte in hex, and `vectors/external/`, other people's test data that the
   primitives are held to. See `vectors/README.md`.
 

@@ -4,7 +4,7 @@
 
 mod common;
 
-use aeyo_vault::{aead, derive, ecdsa, eddsa, hpke_seal, keys};
+use aeyo_vault::{aead, ecdsa, eddsa, hpke_seal, keys, vectors};
 use common::*;
 use std::collections::BTreeMap;
 
@@ -39,11 +39,17 @@ fn rfc9180_appendix_a_base_and_psk() {
         let first = &row["encryptions"][0];
         let (aad, pt, ct) = (unhex(s(first, "aad")), unhex(s(first, "pt")), s(first, "ct"));
         let sealed = match mode {
-            0 => hpke_seal::seal_base(&pk_r, &info, &aad, &pt, &ikm_e).unwrap(),
-            1 => {
-                hpke_seal::seal_psk(&pk_r, &info, &aad, &pt, &unhex_n(s(row, "psk")), &unhex(s(row, "psk_id")), &ikm_e)
-                    .unwrap()
-            }
+            0 => vectors::seal_base(&pk_r, &info, &aad, &pt, &mut Script::one(&ikm_e)).unwrap(),
+            1 => vectors::seal_psk(
+                &pk_r,
+                &info,
+                &aad,
+                &pt,
+                &unhex_n(s(row, "psk")),
+                &unhex(s(row, "psk_id")),
+                &mut Script::one(&ikm_e),
+            )
+            .unwrap(),
             m => panic!("mode {m}"),
         };
         assert_eq!(hex(&sealed.enc), s(row, "enc"), "mode {mode} enc");
@@ -200,7 +206,7 @@ fn wycheproof_hkdf_sha256() {
     for g in groups("external/hkdf_sha256_test.json") {
         for t in g["tests"].as_array().unwrap() {
             let size = t["size"].as_u64().unwrap() as usize;
-            let got = derive::hkdf(&unhex(s(t, "salt")), &unhex(s(t, "ikm")), &unhex(s(t, "info")), size);
+            let got = vectors::hkdf(&unhex(s(t, "salt")), &unhex(s(t, "ikm")), &unhex(s(t, "info")), size);
             match s(t, "result") {
                 "valid" => {
                     assert_eq!(hex(&got.unwrap()), s(t, "okm"), "tcId {}", t["tcId"]);

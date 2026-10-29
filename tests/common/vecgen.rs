@@ -1,10 +1,11 @@
 //! The vector generator. Its inputs are fixed, labelled seeds (`seed("…")`); nothing is typed by hand but the
 //! hex of well-known constants (RFC 8032's first test, the P-256 group order, `p`). Every expected value is
 //! computed by an independent route where one exists (a loop for Padmé, p256's own arithmetic for signatures);
-//! the rest is the library under test, and the anchors check its primitives.
+//! the rest is the library under test: the anchors check its primitives, and `tests/independent.rs` recomputes the
+//! compositions from SPEC.md without it.
 
-use super::{hex, load, s as jstr, unhex, unhex_n};
-use aeyo_vault::{aead, derive, ecdsa, eddsa, envelope, hpke_seal, keys, recovery};
+use super::{Script, hex, load, s as jstr, unhex, unhex_n};
+use aeyo_vault::{aead, derive, ecdsa, eddsa, envelope, hpke_seal, keys, recovery, vectors};
 use p256::ecdsa::{Signature, SigningKey, signature::Signer};
 use ring::digest;
 use serde_json::{Map, Value, json};
@@ -58,10 +59,10 @@ fn generation() -> Value {
         ("generation 2^32 - 1", u32::MAX, "secret B", vault_id),
     ] {
         let secret: [u8; 32] = seed(secret_label);
-        let k = derive::GenerationKeys::derive(&vault, g, &secret);
+        let k = derive::GenerationKeys::from_secret(&vault, g, &secret);
         v.push(json!({
             "name": name, "vault_id": hex(&vault), "generation": g, "secret": hex(&secret),
-            "prk": hex(&k.prk), "batch_root": hex(&k.batch_root), "log_root": hex(&k.log_root), "commit": hex(&k.commit),
+            "prk": hex(k.prk()), "batch_root": hex(k.batch_root()), "log_root": hex(k.log_root()), "commit": hex(k.commit()),
         }));
     }
     file(
@@ -78,7 +79,7 @@ fn object() -> Value {
     let r: [u8; 32] = seed("object r");
     let aad = stream("object aad", 78);
     let plaintext = stream("object plaintext", 100);
-    let key = derive::object_key(&batch_root, &r);
+    let key = vectors::object_key(&batch_root, &r);
     let sealed = aead::seal_object(&key, &aad, &plaintext);
     let mut v = vec![json!({
         "name": "a sealed object", "batch_root": hex(&batch_root), "r": hex(&r), "aad": hex(&aad),
@@ -99,8 +100,8 @@ fn object() -> Value {
     let mut bad_aad = aad.clone();
     bad_aad[0] ^= 1;
     flip("the header (associated data) changed", key, &bad_aad, &sealed);
-    flip("another batch_root's key", derive::object_key(&seed("other root"), &r), &aad, &sealed);
-    flip("another r", derive::object_key(&batch_root, &seed("other r")), &aad, &sealed);
+    flip("another batch_root's key", vectors::object_key(&seed("other root"), &r), &aad, &sealed);
+    flip("another r", vectors::object_key(&batch_root, &seed("other r")), &aad, &sealed);
     file(
         "object",
         "§4.3: K_obj = HKDF(salt = r, IKM = batch_root, info = 'aeyo-vault/1 object key'); ChaCha20-Poly1305 with a 12-byte zero nonce, AAD the clear header; the sealed form is the ciphertext then the 16-byte tag.",
@@ -123,7 +124,7 @@ fn hpke() -> Value {
     let ikm_e: [u8; 32] = seed("hpke ephemeral ikm");
 
     let mut v = vec![];
-    let base = hpke_seal::seal_base(&pk_r, &slot_info, &head, &secret, &ikm_e).unwrap();
+    let base = vectors::seal_base(&pk_r, &slot_info, &head, &secret, &mut Script::one(&ikm_e)).unwrap();
     v.push(json!({
         "name": "a slot (base mode)", "mode": "base", "sk_r": hex(&sk_r), "pk_r": hex(&pk_r), "info": hex(&slot_info),
         "aad": hex(&head), "plaintext": hex(&secret), "ikm_e": hex(&ikm_e), "enc": hex(&base.enc),
@@ -135,7 +136,8 @@ fn hpke() -> Value {
     pairing_info.extend_from_slice(&m);
     let psk: [u8; 32] = seed("hpke pairing secret");
     let message = stream("hpke pairing message", 300);
-    let psk_sealed = hpke_seal::seal_psk(&pk_r, &pairing_info, &[], &message, &psk, &pairing_info, &ikm_e).unwrap();
+    let psk_sealed =
+        vectors::seal_psk(&pk_r, &pairing_info, &[], &message, &psk, &pairing_info, &mut Script::one(&ikm_e)).unwrap();
     v.push(json!({
         "name": "a pairing message (PSK mode, info and psk_id the same, aad empty)", "mode": "psk",
         "sk_r": hex(&sk_r), "pk_r": hex(&pk_r), "info": hex(&pairing_info), "psk": hex(&psk), "psk_id": hex(&pairing_info),
@@ -209,7 +211,7 @@ fn hpke() -> Value {
 
     // Encapsulation refusal: a recipient of low order gives an all-zero shared secret.
     let zero_pk = [0u8; 32];
-    let e = hpke_seal::seal_base(&zero_pk, &slot_info, &head, &secret, &ikm_e).unwrap_err();
+    let e = vectors::seal_base(&zero_pk, &slot_info, &head, &secret, &mut Script::one(&ikm_e)).unwrap_err();
     v.push(json!({
         "name": "a recipient key of low order (the u = 0 key): encapsulation fails; §4.4's check refuses such a key first",
         "mode": "base", "pk_r": hex(&zero_pk), "info": hex(&slot_info), "aad": hex(&head), "plaintext": hex(&secret),
@@ -566,6 +568,7 @@ fn size_class() -> Value {
 // ---- envelope.json: §5 ----------------------------------------------------------------------------------------
 
 struct Fixture {
+    keys: derive::GenerationKeys,
     vault_id: [u8; 16],
     d: [u8; 16],
     generation: u32,
@@ -579,10 +582,11 @@ fn fixture() -> Fixture {
     let vault_id: [u8; 16] = seed("envelope vault id");
     let secret: [u8; 32] = seed("envelope generation secret");
     let generation = 2;
-    let batch_root = derive::GenerationKeys::derive(&vault_id, generation, &secret).batch_root;
+    let keys = derive::GenerationKeys::from_secret(&vault_id, generation, &secret);
+    let batch_root = *keys.batch_root();
     let sk = p256_key("envelope author key");
     let pk = public_key(&sk);
-    Fixture { vault_id, d: seed("envelope author id"), generation, secret, batch_root, sk, pk }
+    Fixture { keys, vault_id, d: seed("envelope author id"), generation, secret, batch_root, sk, pk }
 }
 
 fn lookup_json(f: &Fixture) -> Value {
@@ -596,7 +600,7 @@ fn positive(f: &Fixture, name: &str, n: u64, prev: [u8; 32], payload_len: usize,
     let m = batch.signed_message().unwrap();
     let sig: Signature = f.sk.sign(&m);
     let sig_bytes: [u8; 64] = if high_s { flip_s(&sig.normalize_s()) } else { sig.to_bytes().into() };
-    let sealed = envelope::seal_batch(&batch, f.generation, &r, &f.batch_root, &sig_bytes).unwrap();
+    let sealed = envelope::seal_batch(&batch, &f.keys, &sig_bytes, &mut Script::one(&r)).unwrap();
     let hash = batch.hash().unwrap();
     let unpadded = (envelope::HEADER_LEN + 38 + payload_len + 64 + 16) as u64;
     let v = json!({
@@ -613,7 +617,7 @@ fn positive(f: &Fixture, name: &str, n: u64, prev: [u8; 32], payload_len: usize,
 fn raw_envelope(f: &Fixture, n: u64, r: &[u8; 32], inner: &[u8]) -> Vec<u8> {
     let header = envelope::Header { vault_id: f.vault_id, generation: f.generation, d: f.d, n, r: *r }.encode();
     let mut out = header.to_vec();
-    out.extend_from_slice(&aead::seal_object(&derive::object_key(&f.batch_root, r), &header, inner));
+    out.extend_from_slice(&aead::seal_object(&vectors::object_key(&f.batch_root, r), &header, inner));
     out
 }
 
@@ -653,7 +657,7 @@ fn envelope_vectors() -> Value {
         s.to_bytes().into()
     };
     let r: [u8; 32] = seed("envelope negative r");
-    let good = envelope::seal_batch(&batch, f.generation, &r, &f.batch_root, &sig).unwrap();
+    let good = envelope::seal_batch(&batch, &f.keys, &sig, &mut Script::one(&r)).unwrap();
     let inner_prefix = batch.inner_prefix().unwrap();
     let class_inner = |extra: i64| -> usize {
         let unpadded = (78 + inner_prefix.len() + 64 + 16) as u64;
@@ -868,7 +872,7 @@ fn envelope_seal_vectors() -> Value {
     let mut case = |name: &str, n: u64, prev: [u8; 32], payload_zeros: usize| {
         let payload = vec![0u8; payload_zeros];
         let batch = envelope::Batch { vault_id: f.vault_id, d: f.d, n, prev, payload: &payload };
-        let result = match envelope::seal_batch(&batch, f.generation, &r, &f.batch_root, &signature) {
+        let result = match envelope::seal_batch(&batch, &f.keys, &signature, &mut Script::one(&r)) {
             Ok(e) => json!({
                 "envelope_length": e.len(), "envelope_sha256": hex(digest::digest(&digest::SHA256, &e).as_ref()),
             }),
@@ -929,7 +933,7 @@ fn recovery_vectors() -> Value {
         };
         v.push(json!({ "name": name, "op": "parse", "input": input, "expect": expect }));
     }
-    let random = recovery::Code::from_entropy(&seed::<25>("recovery code entropy"));
+    let random = recovery::Code::generate(&mut Script::one(&seed::<25>("recovery code entropy")));
     let codes = [
         ("a code from a fixed seed", random),
         ("the smallest code, c = 0", recovery::Code::parse("00000-00000-00000-00000-00000").unwrap()),
@@ -942,9 +946,9 @@ fn recovery_vectors() -> Value {
     for (name, code) in codes {
         let d = code.derive();
         v.push(json!({
-            "name": name, "op": "derive", "input": code.display(), "stored_form": hex(&code.stored_form()), "c": hex(&d.c),
-            "prk_r": hex(&d.prk), "sign_seed": hex(&d.sign_seed), "r_public": hex(&d.r_public), "hpke_ikm": hex(&d.hpke_ikm),
-            "rh_secret": hex(&d.rh_secret), "rh_public": hex(&d.rh_public),
+            "name": name, "op": "derive", "input": code.display(), "stored_form": hex(&code.stored_form()), "c": hex(d.c()),
+            "prk_r": hex(d.prk()), "sign_seed": hex(d.sign_seed()), "r_public": hex(d.r_public()), "hpke_ikm": hex(d.hpke_ikm()),
+            "rh_secret": hex(d.rh_secret()), "rh_public": hex(d.rh_public()),
         }));
     }
     file(

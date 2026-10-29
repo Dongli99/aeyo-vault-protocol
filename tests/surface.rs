@@ -1,0 +1,175 @@
+//! The crate's public surface with the `vectors` feature off: a crate that depends on `aeyo-vault` as a build that ships
+//! does, and tries each thing the feature is there to keep out. Each case is a snippet that must fail to compile for
+//! the reason named; one more must compile, so a fixture that cannot build at all cannot pass for a closed door.
+
+use std::{path::PathBuf, process::Command};
+
+/// What a caller of the shipped crate can do: everything a device needs, and none of the test tools.
+const CONTROL: &str = r#"
+use aeyo_vault::{
+    derive::GenerationKeys,
+    envelope::{self, Batch},
+    log::{self, Anchor, State},
+    pairing::{self, NewDevice, Offer},
+    recovery::Code,
+    slot::Reader,
+    writer::{self, Added, Plan},
+};
+use rand_core::CryptoRng;
+
+pub fn everything_a_device_does(rng: &mut impl CryptoRng, p256: &[u8; 65], keys: &GenerationKeys) {
+    let code = Code::generate(rng);
+    let derived = code.derive();
+    let me = NewDevice::generate(p256, rng).unwrap();
+    let offer = Offer::draw(rng);
+    let _qr = pairing::encode_qr(&me, &offer, "phone");
+    let state = State::new_vault(rng);
+    let plan = Plan::genesis(&derived, Added::own(&me, b"phone"));
+    let _draft = writer::write(&state, &plan, rng);
+    let _joined = pairing::join(&[], &[], &me);
+    let _fold = State::fold([0; 16], &[], &Anchor::Code(&derived));
+    let _verdict = log::member_verdict(&state, &[], &Reader::device(&me));
+    let batch = Batch { vault_id: [0; 16], d: [0; 16], n: 1, prev: [0; 32], payload: b"" };
+    let _sealed = envelope::seal_batch(&batch, keys, &[0; 64], rng);
+}
+"#;
+
+/// A refusal is the compiler saying a name is private or not there; a snippet that fails for another reason (a type it
+/// could not infer) is no evidence of a closed door.
+const REFUSALS: &[&str] =
+    &["E0603", "E0624", "E0616", "E0451", "E0599", "E0432", "E0433", "E0425", "E0423", "E0446", "E0364", "E0365"];
+
+/// Each: a snippet, and a phrase the compiler's refusal must contain.
+const CLOSED: &[(&str, &str, &str)] = &[
+    ("the vectors module", "pub fn f() { let _ = aeyo_vault::vectors::empty_state([0; 16]); }", "vectors"),
+    ("writer::compose", "pub fn f() { let _ = aeyo_vault::writer::compose; }", "compose"),
+    ("Draft::into_entry", "pub fn f(d: aeyo_vault::writer::Draft<'_>) { let _ = d.into_entry(); }", "into_entry"),
+    (
+        "the unanchored fold",
+        "pub fn f() { let _ = aeyo_vault::log::State::fold_unanchored([0; 16], &[]); }",
+        "fold_unanchored",
+    ),
+    (
+        "State::apply",
+        "pub fn f(s: &aeyo_vault::log::State, e: &aeyo_vault::entry::Entry) { let _ = s.apply(e, &[]); }",
+        "apply",
+    ),
+    ("State::new", "pub fn f() { let _ = aeyo_vault::log::State::new([0; 16]); }", "new"),
+    ("a State's fields", "pub fn f(s: &aeyo_vault::log::State) -> usize { s.members.len() }", "members"),
+    ("the aead module", "pub fn f() { let _ = aeyo_vault::aead::seal_object; }", "aead"),
+    ("the hpke_seal module", "pub fn f() { let _ = aeyo_vault::hpke_seal::derive_keypair; }", "hpke_seal"),
+    ("the eddsa module", "pub fn f() { let _ = aeyo_vault::eddsa::sign; }", "eddsa"),
+    ("the ecdsa module", "pub fn f() { let _ = aeyo_vault::ecdsa::verify_p256; }", "ecdsa"),
+    ("the keys module", "pub fn f() { let _ = aeyo_vault::keys::check_x25519_public; }", "keys"),
+    ("derive::object_key", "pub fn f() { let _ = aeyo_vault::derive::object_key; }", "object_key"),
+    ("derive::expand32", "pub fn f() { let _ = aeyo_vault::derive::expand32; }", "expand32"),
+    ("entry::seal_name", "pub fn f() { let _ = aeyo_vault::entry::seal_name; }", "seal_name"),
+    (
+        "entry::seal_previous_secret",
+        "pub fn f() { let _ = aeyo_vault::entry::seal_previous_secret; }",
+        "seal_previous_secret",
+    ),
+    ("hpke_seal::seal_base", "pub fn f() { let _ = aeyo_vault::hpke_seal::seal_base; }", "hpke_seal"),
+    ("hpke_seal::seal_psk", "pub fn f() { let _ = aeyo_vault::hpke_seal::seal_psk; }", "hpke_seal"),
+    ("slot::open_slot", "pub fn f() { let _ = aeyo_vault::slot::open_slot; }", "open_slot"),
+    ("slot::commits", "pub fn f() { let _ = aeyo_vault::slot::commits; }", "commits"),
+    ("slot::seal_slots", "pub fn f() { let _ = aeyo_vault::slot::seal_slots; }", "seal_slots"),
+    ("slot::Recipient", "pub fn f() { let _: Option<aeyo_vault::slot::Recipient> = None; }", "Recipient"),
+    ("slot::open_entry_secrets", "pub fn f() { let _ = aeyo_vault::slot::open_entry_secrets; }", "open_entry_secrets"),
+    ("GenerationKeys::derive", "pub fn f() { let _ = aeyo_vault::derive::GenerationKeys::derive; }", "derive"),
+    (
+        "GenerationKeys::from_secret",
+        "pub fn f() { let _ = aeyo_vault::derive::GenerationKeys::from_secret; }",
+        "from_secret",
+    ),
+    (
+        "a GenerationKeys's fields",
+        "pub fn f(k: &aeyo_vault::derive::GenerationKeys) -> [u8; 32] { k.batch_root }",
+        "batch_root",
+    ),
+    (
+        "a NewDevice's HPKE secret field",
+        "pub fn f(d: &aeyo_vault::pairing::NewDevice) -> [u8; 32] { d.hpke_secret }",
+        "hpke_secret",
+    ),
+    ("a NewDevice's id field", "pub fn f(d: &aeyo_vault::pairing::NewDevice) -> [u8; 16] { d.id }", "id"),
+    ("a Qr's HPKE key field", "pub fn f(q: &aeyo_vault::pairing::Qr) -> [u8; 32] { q.hpke }", "hpke"),
+    ("a Qr's pairing secret field", "pub fn f(q: &aeyo_vault::pairing::Qr) -> [u8; 32] { q.s }", "`s`"),
+    ("an Offer's pairing secret field", "pub fn f(o: &aeyo_vault::pairing::Offer) -> [u8; 32] { o.s }", "`s`"),
+    (
+        "a Reader's HPKE secret field",
+        "pub fn f(r: &aeyo_vault::slot::Reader) -> [u8; 32] { r.hpke_secret }",
+        "hpke_secret",
+    ),
+    (
+        "an EntrySecrets' keys field",
+        "pub fn f(s: &aeyo_vault::slot::EntrySecrets) { let _ = &s.new_keys; }",
+        "new_keys",
+    ),
+    ("a Code from symbols", "pub fn f() { let _ = aeyo_vault::recovery::Code([0; 25]); }", "Code"),
+    (
+        "a NewDevice from fields",
+        "pub fn f() { let _ = aeyo_vault::pairing::NewDevice { id: [0; 16], p256: [0; 65], hpke_public: [0; 32], hpke_secret: [0; 32] }; }",
+        "private",
+    ),
+    ("NewDevice::from_fields", "pub fn f() { let _ = aeyo_vault::pairing::NewDevice::from_fields; }", "from_fields"),
+    (
+        "a Qr from fields",
+        "pub fn f() { let _ = aeyo_vault::pairing::Qr { device_id: [0; 16], p256: [0; 65], hpke: [0; 32], s: [0; 32], m: [0; 16], name: String::new() }; }",
+        "private",
+    ),
+    (
+        "an Offer from fields",
+        "pub fn f() { let _ = aeyo_vault::pairing::Offer { s: [0; 32], m: [0; 16] }; }",
+        "private",
+    ),
+    ("a Derived from fields", "pub fn f(d: &aeyo_vault::recovery::Derived) -> [u8; 32] { d.sign_seed }", "sign_seed"),
+    ("a Derived's secrets", "pub fn f(d: &aeyo_vault::recovery::Derived) { let _ = d.sign_seed(); }", "sign_seed"),
+    (
+        "a Reader from fields",
+        "pub fn f() { let _ = aeyo_vault::slot::Reader { label: [0; 16], hpke_secret: [0; 32], held: None }; }",
+        "private",
+    ),
+    ("Reader::from_fields", "pub fn f() { let _ = aeyo_vault::slot::Reader::from_fields; }", "from_fields"),
+    ("Added::from_fields", "pub fn f() { let _ = aeyo_vault::writer::Added::from_fields; }", "from_fields"),
+    (
+        "an EntrySecrets from fields",
+        "pub fn f(k: aeyo_vault::derive::GenerationKeys) -> aeyo_vault::slot::EntrySecrets { aeyo_vault::slot::EntrySecrets { new_keys: k, previous_keys: None, name: None } }",
+        "private",
+    ),
+];
+
+fn fixture() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/surface")
+}
+
+/// Compiles `snippet` as the fixture crate's library, offline, against this crate without the feature. Returns whether
+/// it built, and the compiler's output.
+fn compile(snippet: &str) -> (bool, String) {
+    let dir = fixture();
+    std::fs::create_dir_all(dir.join("src")).expect("make the fixture's src");
+    std::fs::write(dir.join("src/lib.rs"), snippet).expect("write the snippet");
+    // The same versions as this crate's lock, so an offline build needs nothing the first build did not fetch.
+    if !dir.join("Cargo.lock").exists() {
+        std::fs::copy(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock"), dir.join("Cargo.lock")).ok();
+    }
+    let out = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["check", "--offline", "--quiet", "--message-format=short", "--manifest-path"])
+        .arg(dir.join("Cargo.toml"))
+        .env("CARGO_TARGET_DIR", PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/surface"))
+        .output()
+        .expect("run cargo");
+    (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+#[test]
+fn what_a_device_does_compiles_and_no_test_tool_is_there() {
+    let (built, output) = compile(&format!("{CONTROL}\n"));
+    assert!(built, "the control must compile, or no refusal below means anything:\n{output}");
+    for (what, snippet, phrase) in CLOSED {
+        let (built, output) = compile(&format!("#[allow(unused)]\n{snippet}\n"));
+        assert!(!built, "{what} compiles without the vectors feature");
+        assert!(output.contains(phrase), "{what} fails, but not at `{phrase}`:\n{output}");
+        assert!(REFUSALS.iter().any(|code| output.contains(code)), "{what} fails, but not as a refusal:\n{output}");
+    }
+}

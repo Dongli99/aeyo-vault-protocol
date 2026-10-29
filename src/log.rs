@@ -4,12 +4,16 @@
 //! member adds the secrets it holds.
 
 use crate::{
-    Error, ecdsa, eddsa,
+    Error,
+    derive::GenerationKeys,
+    ecdsa, eddsa,
     entry::{self, Actor, CODE_ID, Entry, Kind, MAX_MEMBERS, ParseError},
     envelope::hash,
     keys,
+    recovery::Derived,
     slot::{self, Reader, SecretRefusal},
 };
+use rand_core::CryptoRng;
 
 /// A device in the membership.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,29 +31,42 @@ pub struct CodeKeys {
     pub hpke: [u8; 32],
 }
 
-/// What the log says after some entries. `State::new` is the empty log.
+/// What the log says after some entries.
+///
+/// **A device holds a log's bytes and its head's hash, never a `State`:** it persists the entries it has and the hash of
+/// the last it applied, and on a restart folds them again from that anchor (`State::fold`). A `State` is made only by
+/// an anchored fold, a member's verdict (`Outcome::Apply`), the writer's own entry (`writer::Written`), or the empty log
+/// of a vault the crate draws (`State::new_vault`); nothing builds one from fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct State {
-    pub vault_id: [u8; 16],
+    pub(crate) vault_id: [u8; 16],
     /// How many entries: the next entry's index.
-    pub entries: u64,
+    pub(crate) entries: u64,
     /// `H` of the newest entry's bytes; zeros for the empty log.
-    pub head_hash: [u8; 32],
+    pub(crate) head_hash: [u8; 32],
     /// The current generation; `0` before genesis.
-    pub generation: u32,
+    pub(crate) generation: u32,
     /// `commitments[g − 1]` is generation `g`'s.
-    pub commitments: Vec<[u8; 32]>,
+    pub(crate) commitments: Vec<[u8; 32]>,
     /// In ascending id order.
-    pub members: Vec<Member>,
-    pub code: Option<CodeKeys>,
+    pub(crate) members: Vec<Member>,
+    pub(crate) code: Option<CodeKeys>,
     /// Every device id the log has listed, and every P-256 key, in the order listed.
-    pub listed_ids: Vec<[u8; 16]>,
-    pub listed_p256: Vec<[u8; 65]>,
-    pub erased: bool,
+    pub(crate) listed_ids: Vec<[u8; 16]>,
+    pub(crate) listed_p256: Vec<[u8; 65]>,
+    pub(crate) erased: bool,
 }
 
 impl State {
-    pub fn new(vault_id: [u8; 16]) -> State {
+    /// The empty log of a vault whose id the crate draws (§3: random, linked to nothing else): the state a genesis is
+    /// written on.
+    pub fn new_vault(rng: &mut impl CryptoRng) -> State {
+        let mut vault_id = [0u8; 16];
+        rng.fill_bytes(&mut vault_id);
+        State::new(vault_id)
+    }
+
+    pub(crate) fn new(vault_id: [u8; 16]) -> State {
         State {
             vault_id,
             entries: 0,
@@ -61,6 +78,60 @@ impl State {
             listed_ids: vec![],
             listed_p256: vec![],
             erased: false,
+        }
+    }
+
+    pub fn vault_id(&self) -> &[u8; 16] {
+        &self.vault_id
+    }
+
+    /// How many entries the log has: the next entry's index.
+    pub fn entries(&self) -> u64 {
+        self.entries
+    }
+
+    /// `H` of the newest entry's bytes; zeros for the empty log. A device persists this with the log's bytes.
+    pub fn head_hash(&self) -> &[u8; 32] {
+        &self.head_hash
+    }
+
+    /// The current generation; `0` before genesis.
+    pub fn generation(&self) -> u32 {
+        self.generation
+    }
+
+    /// `commitments()[g − 1]` is generation `g`'s.
+    pub fn commitments(&self) -> &[[u8; 32]] {
+        &self.commitments
+    }
+
+    /// In ascending id order.
+    pub fn members(&self) -> &[Member] {
+        &self.members
+    }
+
+    pub fn code(&self) -> Option<&CodeKeys> {
+        self.code.as_ref()
+    }
+
+    pub fn listed_ids(&self) -> &[[u8; 16]] {
+        &self.listed_ids
+    }
+
+    pub fn listed_p256(&self) -> &[[u8; 65]] {
+        &self.listed_p256
+    }
+
+    pub fn erased(&self) -> bool {
+        self.erased
+    }
+
+    /// The keys of `generation`, from a secret the device kept: refused unless it reproduces the log's commitment.
+    pub fn keys_from_secret(&self, generation: u32, secret: &[u8; 32]) -> Result<GenerationKeys, SecretRefusal> {
+        let keys = GenerationKeys::derive(&self.vault_id, generation, secret);
+        match (generation as usize).checked_sub(1).and_then(|i| self.commitments.get(i)) {
+            Some(commitment) if *commitment == keys.commit => Ok(keys),
+            _ => Err(SecretRefusal::SlotCommitmentMismatch),
         }
     }
 
@@ -76,7 +147,7 @@ impl State {
     }
 
     /// The state after an entry that has passed its checks. `bytes` are the entry's full bytes.
-    pub fn apply(&self, entry: &Entry, bytes: &[u8]) -> State {
+    pub(crate) fn apply(&self, entry: &Entry, bytes: &[u8]) -> State {
         let mut next = self.clone();
         next.entries += 1;
         next.head_hash = hash(bytes);
@@ -98,9 +169,29 @@ impl State {
         next
     }
 
-    /// Folds the entries of a log from its first, with the checks of a member that holds no secret. Stops at the
-    /// first entry that fails them, or that this build does not know.
-    pub fn fold(vault_id: [u8; 16], entries: &[&[u8]]) -> Result<State, FoldStop> {
+    /// Folds the entries of a log from its first, with the checks of a member that holds no secret, and **trusts the
+    /// result only from `anchor`**: something the device holds that the log must agree with. Stops at the first entry
+    /// that fails the checks, or that this build does not know, and refuses a log that does not hold the anchor.
+    pub fn fold(vault_id: [u8; 16], entries: &[&[u8]], anchor: &Anchor) -> Result<State, FoldStop> {
+        let state = State::fold_unanchored(vault_id, entries)?;
+        let held = match anchor {
+            Anchor::Entry { index, hash: h } => {
+                usize::try_from(*index).ok().and_then(|i| entries.get(i)).is_some_and(|bytes| hash(bytes) == *h)
+            }
+            Anchor::Code(code) => state.code.is_some_and(|c| c.signing == code.r_public),
+        };
+        if !held {
+            let at = match anchor {
+                Anchor::Entry { index, .. } => usize::try_from(*index).unwrap_or(usize::MAX),
+                Anchor::Code(_) => entries.len(),
+            };
+            return Err(FoldStop { at, reason: StopReason::Unanchored });
+        }
+        Ok(state)
+    }
+
+    /// The fold without an anchor: the checks of every entry, but no ground the log stands on.
+    pub(crate) fn fold_unanchored(vault_id: [u8; 16], entries: &[&[u8]]) -> Result<State, FoldStop> {
         let mut state = State::new(vault_id);
         for (at, bytes) in entries.iter().enumerate() {
             let entry = match member_checks(&state, bytes) {
@@ -112,6 +203,15 @@ impl State {
         }
         Ok(state)
     }
+}
+
+/// What a device that holds no state of its own trusts a log from (§6.5, §7 step 5, §8.3 step 3).
+pub enum Anchor<'a> {
+    /// An entry the device holds, by its index and hash: the pairing entry its message carries, its own last applied
+    /// head, or its own genesis. The folded log must have an entry with that hash at that index.
+    Entry { index: u64, hash: [u8; 32] },
+    /// The code the person typed: the last R the log installs must be the one it derives.
+    Code(&'a Derived),
 }
 
 /// Why a fold stopped, and at which entry.
@@ -126,6 +226,9 @@ pub enum StopReason {
     /// A format version or kind this build does not know (§6.5): not broken.
     Unknown,
     Broken(Reject),
+    /// Every entry passes, and the log does not hold the anchor: no entry with the anchor's hash at its index, or a last
+    /// R that is not the code's.
+    Unanchored,
 }
 
 /// The party that authenticated the request (§13.2).
@@ -482,10 +585,12 @@ pub enum Broken {
 /// §6.5: a member's verdict on the next entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// Every check passes. `secrets` is what the reader could open, if it holds the new generation.
+    /// Every check passes. `state` is the log after the entry; `secrets` is what the reader could open, if it holds
+    /// the new generation.
     Apply {
         entry: Box<Entry>,
-        secrets: Option<slot::EntrySecrets>,
+        state: Box<State>,
+        secrets: Option<Box<slot::EntrySecrets>>,
     },
     Broken(Broken),
     /// A format version or kind this build does not know: apply nothing past the last entry understood.
@@ -504,7 +609,11 @@ pub fn member_verdict(state: &State, bytes: &[u8], reader: &Reader) -> Outcome {
         .then(|| (entry.head.generation as usize).checked_sub(1).and_then(|i| state.commitments.get(i)))
         .flatten();
     match slot::open_entry_secrets(&entry, reader, previous_commitment) {
-        Ok(secrets) => Outcome::Apply { entry: Box::new(entry), secrets },
+        Ok(secrets) => Outcome::Apply {
+            state: Box::new(state.apply(&entry, bytes)),
+            entry: Box::new(entry),
+            secrets: secrets.map(Box::new),
+        },
         Err(e) => Outcome::Broken(Broken::Secret(e)),
     }
 }

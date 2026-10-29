@@ -16,9 +16,11 @@ dependencies = [
 name = "aeyo-vault"
 version = "0.1.0"
 dependencies = [
+ "aeyo-vault",
  "curve25519-dalek",
  "hpke",
  "p256",
+ "rand_core",
  "ring",
  "serde_json",
  "x25519-dalek",

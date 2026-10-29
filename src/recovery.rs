@@ -1,18 +1,27 @@
 //! §8.1 and §8.2: the recovery code, as typed, and what it derives.
 
 use crate::{Error, derive, eddsa, hpke_seal};
+use rand_core::CryptoRng;
 
 /// Crockford's Base32 (§8.1): I, L, O and U are left out.
 pub const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 pub const SYMBOLS: usize = 25;
 
-/// The code: 25 symbols, each its index in the alphabet, 0 to 31.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The code: 25 symbols, each its index in the alphabet, 0 to 31. Made only by `generate` or `parse`.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Code([u8; SYMBOLS]);
 
+impl core::fmt::Debug for Code {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Code(<25 symbols>)")
+    }
+}
+
 impl Code {
-    /// 25 symbols from 25 random bytes: the low 5 bits of each, which are uniform (§8.1: 125 bits from the CSPRNG).
-    pub fn from_entropy(random: &[u8; SYMBOLS]) -> Code {
+    /// A new code: 25 random bytes, the low 5 bits of each, which are uniform (§8.1: 125 bits from the CSPRNG).
+    pub fn generate(rng: &mut impl CryptoRng) -> Code {
+        let mut random = [0u8; SYMBOLS];
+        rng.fill_bytes(&mut random);
         Code(random.map(|b| b & 31))
     }
 
@@ -66,14 +75,36 @@ impl Code {
     }
 }
 
-/// §8.2: the Ed25519 key pair R from `sign_seed`, and the X25519 key pair RH from `hpke_ikm`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// §8.2: the Ed25519 key pair R from `sign_seed`, and the X25519 key pair RH from `hpke_ikm`. Made only by a code's
+/// derivation.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Derived {
-    pub c: [u8; 16],
-    pub prk: [u8; 32],
-    pub sign_seed: [u8; 32],
-    pub r_public: [u8; 32],
-    pub hpke_ikm: [u8; 32],
-    pub rh_secret: [u8; 32],
-    pub rh_public: [u8; 32],
+    pub(crate) c: [u8; 16],
+    pub(crate) prk: [u8; 32],
+    pub(crate) sign_seed: [u8; 32],
+    pub(crate) r_public: [u8; 32],
+    pub(crate) hpke_ikm: [u8; 32],
+    pub(crate) rh_secret: [u8; 32],
+    pub(crate) rh_public: [u8; 32],
+}
+
+impl Derived {
+    /// R, the code's signing key.
+    pub fn r_public(&self) -> &[u8; 32] {
+        &self.r_public
+    }
+
+    /// RH, the code's HPKE key.
+    pub fn rh_public(&self) -> &[u8; 32] {
+        &self.rh_public
+    }
+}
+
+impl core::fmt::Debug for Derived {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Derived")
+            .field("r_public", &self.r_public)
+            .field("rh_public", &self.rh_public)
+            .finish_non_exhaustive()
+    }
 }

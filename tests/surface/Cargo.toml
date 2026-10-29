@@ -1,0 +1,13 @@
+[package]
+name = "surface"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# This crate depends on `aeyo-vault` as a build that ships does: no `vectors` feature. `tests/surface.rs` compiles
+# one snippet at a time against it.
+[dependencies]
+aeyo-vault = { path = "../.." }
+rand_core = { version = "=0.10.1", default-features = false }
+
+[workspace]

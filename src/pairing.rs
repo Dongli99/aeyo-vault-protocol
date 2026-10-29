@@ -1,14 +1,16 @@
 //! §7: pairing by QR code. The QR payload the new device shows, the pairing message a member deposits, and what the
-//! new device checks when it opens that message. Fetching the log and checking the entries before this one is the
-//! app's I/O and `log::State::fold`; the one comparison with the fetched log is `entry_in_log`.
+//! new device checks when it opens that message and joins: `join` folds the fetched log from the message's entry, which
+//! is the anchor the device holds, and opens the entry's slot and sealed parts.
 
 use crate::{
     Error,
     entry::{self, AddedDevice, Entry, Kind, ParseError},
     envelope::hash,
     hpke_seal, keys,
+    log::{Anchor, FoldStop, State},
     slot::{self, EntrySecrets, Reader, SecretRefusal},
 };
+use rand_core::CryptoRng;
 
 pub const QR_VERSION: u8 = 1;
 /// A device name in the QR code: 1 to 24 bytes.
@@ -28,38 +30,90 @@ pub fn cut_name(name: &str, max: usize) -> &str {
     &name[..end]
 }
 
-/// §7 step 2: the QR payload. A name longer than 24 bytes is cut on a character boundary; what remains must be 1 to 24
-/// bytes with no zero byte.
-pub fn encode_qr(
-    device_id: &[u8; 16],
-    p256_compressed: &[u8; 33],
-    hpke_public: &[u8; 32],
-    s: &[u8; 32],
-    m: &[u8; 16],
-    name: &str,
-) -> Result<Vec<u8>, Error> {
+/// What the new device keeps while its QR code is shown: the pairing secret `s` and the mailbox id `m`, which the crate
+/// draws (§7 step 2).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub(crate) s: [u8; 32],
+    pub(crate) m: [u8; 16],
+}
+
+impl core::fmt::Debug for Offer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Offer").field("m", &self.m).finish_non_exhaustive()
+    }
+}
+
+impl Offer {
+    /// Draws `s`, then `m`.
+    pub fn draw(rng: &mut impl CryptoRng) -> Offer {
+        let (mut s, mut m) = ([0u8; 32], [0u8; 16]);
+        rng.fill_bytes(&mut s);
+        rng.fill_bytes(&mut m);
+        Offer { s, m }
+    }
+
+    /// The mailbox id the QR code shows, which the new device polls (§10).
+    pub fn mailbox(&self) -> &[u8; 16] {
+        &self.m
+    }
+}
+
+/// §7 step 2: the QR payload for `me` and `offer`. A name longer than 24 bytes is cut on a character boundary; what
+/// remains must be 1 to 24 bytes with no zero byte.
+pub fn encode_qr(me: &NewDevice, offer: &Offer, name: &str) -> Result<Vec<u8>, Error> {
     let name = cut_name(name, QR_NAME_MAX).as_bytes();
     entry::check_name_bytes(name, QR_NAME_MAX)?;
     let mut out = vec![QR_VERSION];
-    out.extend_from_slice(device_id);
-    out.extend_from_slice(p256_compressed);
-    out.extend_from_slice(hpke_public);
-    out.extend_from_slice(s);
-    out.extend_from_slice(m);
+    out.extend_from_slice(&me.id);
+    out.extend_from_slice(&keys::compress_p256(&me.p256)?);
+    out.extend_from_slice(&me.hpke_public);
+    out.extend_from_slice(&offer.s);
+    out.extend_from_slice(&offer.m);
     out.extend_from_slice(name);
     Ok(out)
 }
 
-/// What a member reads from a QR code it accepts.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a member reads from a QR code it accepts. Made only by `parse_qr`, so its keys are the ones the screen showed.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Qr {
-    pub device_id: [u8; 16],
+    pub(crate) device_id: [u8; 16],
     /// The key as the entry carries it, decompressed (§4.6).
-    pub p256: [u8; 65],
-    pub hpke: [u8; 32],
-    pub s: [u8; 32],
-    pub m: [u8; 16],
-    pub name: String,
+    pub(crate) p256: [u8; 65],
+    pub(crate) hpke: [u8; 32],
+    pub(crate) s: [u8; 32],
+    pub(crate) m: [u8; 16],
+    pub(crate) name: String,
+}
+
+impl core::fmt::Debug for Qr {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Qr").field("device_id", &self.device_id).field("name", &self.name).finish_non_exhaustive()
+    }
+}
+
+impl Qr {
+    pub fn device_id(&self) -> &[u8; 16] {
+        &self.device_id
+    }
+
+    pub fn p256(&self) -> &[u8; 65] {
+        &self.p256
+    }
+
+    pub fn hpke(&self) -> &[u8; 32] {
+        &self.hpke
+    }
+
+    /// The device name the screen showed, for the person to confirm.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The mailbox id the pairing message is deposited under (§10).
+    pub fn mailbox(&self) -> &[u8; 16] {
+        &self.m
+    }
 }
 
 /// §7 step 3: refuses a payload of another version or too short, an HPKE key that is not a valid X25519 key, a P-256
@@ -104,8 +158,14 @@ pub struct Message {
 /// §7: the sealed pairing message, the 32-byte encapsulated key then the ciphertext: HPKE PSK mode, `info` and
 /// `psk_id` both `pairing_info(m)`, an empty `aad`, `psk` = `s`. `qr` is the code the member scanned, which gives the
 /// new device's HPKE key, `m` and `s`: the message goes to the screen's device and no other. Refuses a member name
-/// outside 1 to 64 bytes of UTF-8 with no zero byte, and a sealed message over 4096 bytes.
-pub fn seal_pairing(qr: &Qr, entry_bytes: &[u8], member_name: &[u8], ikm_e: &[u8; 32]) -> Result<Vec<u8>, Error> {
+/// outside 1 to 64 bytes of UTF-8 with no zero byte, and a sealed message over 4096 bytes. Draws the 32-byte ephemeral
+/// seed.
+pub fn seal_pairing(
+    qr: &Qr,
+    entry_bytes: &[u8],
+    member_name: &[u8],
+    rng: &mut impl CryptoRng,
+) -> Result<Vec<u8>, Error> {
     let name = entry::name_plaintext(member_name)?;
     let sealed_len = 32 + 1 + 2 + entry_bytes.len() + 65 + crate::aead::TAG_LEN;
     let entry_len = u16::try_from(entry_bytes.len()).ok().filter(|_| sealed_len <= MESSAGE_MAX);
@@ -115,21 +175,21 @@ pub fn seal_pairing(qr: &Qr, entry_bytes: &[u8], member_name: &[u8], ikm_e: &[u8
     plain.extend_from_slice(entry_bytes);
     plain.extend_from_slice(&name);
     let info = pairing_info(&qr.m);
-    let sealed = hpke_seal::seal_psk(&qr.hpke, &info, &[], &plain, &qr.s, &info, ikm_e)?;
+    let sealed = hpke_seal::seal_psk(&qr.hpke, &info, &[], &plain, &qr.s, &info, rng)?;
     Ok([sealed.enc.as_slice(), &sealed.ciphertext].concat())
 }
 
-/// §7 step 5: opens the pairing message with the device's HPKE secret key and `s`, and reads its plaintext.
-pub fn open_pairing(sk_r: &[u8; 32], m: &[u8; 16], s: &[u8; 32], message: &[u8]) -> Result<Message, Error> {
+/// §7 step 5: opens the pairing message with the device's HPKE secret key and the offer's `s`, and reads its plaintext.
+pub fn open_pairing(me: &NewDevice, offer: &Offer, message: &[u8]) -> Result<Message, Error> {
     if message.len() > MESSAGE_MAX {
         return Err(Error::PairingMessageTooLong);
     }
     if message.len() < 32 + crate::aead::TAG_LEN {
         return Err(Error::PairingMessageTooShort);
     }
-    let info = pairing_info(m);
+    let info = pairing_info(&offer.m);
     let enc: [u8; 32] = message[..32].try_into().expect("32 bytes");
-    let plain = hpke_seal::open_psk(sk_r, &enc, &info, &[], &message[32..], s, &info)?;
+    let plain = hpke_seal::open_psk(&me.hpke_secret, &enc, &info, &[], &message[32..], &offer.s, &info)?;
     // version, entry length, then (after the entry) the member name's length and 64 bytes.
     if plain.len() < 1 + 2 + 65 {
         return Err(Error::PairingMessageTooShort);
@@ -150,14 +210,61 @@ pub fn open_pairing(sk_r: &[u8; 32], m: &[u8; 16], s: &[u8; 32], message: &[u8])
     Ok(Message { entry: plain[3..name_at].to_vec(), member_name })
 }
 
-/// The new device: its id, both public keys, and the secret key of the HPKE one.
-#[derive(Clone, Copy, Debug)]
+/// The new device: its id, both public keys, and the secret key of the HPKE one. Made only by `generate`, or restored
+/// from the values the device stored.
+#[derive(Clone)]
 pub struct NewDevice {
-    pub id: [u8; 16],
+    pub(crate) id: [u8; 16],
     /// SEC1 uncompressed.
-    pub p256: [u8; 65],
-    pub hpke_public: [u8; 32],
-    pub hpke_secret: [u8; 32],
+    pub(crate) p256: [u8; 65],
+    pub(crate) hpke_public: [u8; 32],
+    pub(crate) hpke_secret: [u8; 32],
+}
+
+impl core::fmt::Debug for NewDevice {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("NewDevice")
+            .field("id", &self.id)
+            .field("hpke_public", &self.hpke_public)
+            .finish_non_exhaustive()
+    }
+}
+
+impl NewDevice {
+    /// A new device around the platform's P-256 public key (SEC1 uncompressed): draws its id (16 bytes), then the
+    /// 32 bytes its HPKE key derives from (§4.4). Refuses a key that is not a point of the curve.
+    pub fn generate(p256: &[u8; 65], rng: &mut impl CryptoRng) -> Result<NewDevice, Error> {
+        keys::validate_p256_uncompressed(p256)?;
+        let (mut id, mut ikm) = ([0u8; 16], [0u8; 32]);
+        rng.fill_bytes(&mut id);
+        rng.fill_bytes(&mut ikm);
+        let (hpke_secret, hpke_public) = hpke_seal::derive_keypair(&ikm);
+        Ok(NewDevice { id, p256: *p256, hpke_public, hpke_secret })
+    }
+
+    /// The device as it stored itself: its id, its P-256 public key and its HPKE secret key.
+    pub fn restore(id: [u8; 16], p256: &[u8; 65], hpke_secret: &[u8; 32]) -> Result<NewDevice, Error> {
+        keys::validate_p256_uncompressed(p256)?;
+        let hpke_public = hpke_seal::public_from_secret(hpke_secret)?;
+        Ok(NewDevice { id, p256: *p256, hpke_public, hpke_secret: *hpke_secret })
+    }
+
+    pub fn id(&self) -> &[u8; 16] {
+        &self.id
+    }
+
+    pub fn p256(&self) -> &[u8; 65] {
+        &self.p256
+    }
+
+    pub fn hpke_public(&self) -> &[u8; 32] {
+        &self.hpke_public
+    }
+
+    /// What the device stores, with its id and P-256 key, to `restore` itself.
+    pub fn hpke_secret(&self) -> &[u8; 32] {
+        &self.hpke_secret
+    }
 }
 
 /// Why the new device does not join on the entry the message carries (§7 step 5).
@@ -171,13 +278,9 @@ pub enum JoinRefusal {
     AddedIdMismatch,
     AddedP256Mismatch,
     AddedHpkeMismatch,
-    /// The entry has no slot with this device's label.
-    SlotMissing,
+    /// The fetched log does not fold up to the entry, or does not hold it at its index (§6.5).
+    Log(FoldStop),
     Secret(SecretRefusal),
-    /// The entry's index is not the index the fetched log has the entry at.
-    LogIndexMismatch,
-    /// The entry's hash is not the hash of the log's entry at that index.
-    LogHashMismatch,
 }
 
 impl JoinRefusal {
@@ -186,15 +289,26 @@ impl JoinRefusal {
         match self {
             JoinRefusal::Secret(s) => format!("{s:?}"),
             JoinRefusal::EntryMalformed(p) => format!("{p:?}"),
+            JoinRefusal::Log(stop) => format!("Log({:?})", stop.reason),
             other => format!("{other:?}"),
         }
     }
 }
 
-/// §7 step 5: the entry adds this device, with its own id and both public keys; the slot opens and reproduces the
-/// commitment; the previous secret and the name open. (The previous secret's own commitment is checked when the log
-/// is fetched and walked back.)
-pub fn check_join_entry(entry_bytes: &[u8], me: &NewDevice) -> Result<EntrySecrets, JoinRefusal> {
+/// What a device that joined has: the log up to and including the entry that added it, and what the entry gave it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Joined {
+    pub state: State,
+    pub secrets: EntrySecrets,
+}
+
+/// §7 step 5: the device joins on the entry its pairing message carried. `log` is the fetched log from its first entry;
+/// the entry is the anchor the device holds, so the log is trusted only if it folds through the entry at its index,
+/// which checks that the entry's `prev` is the head before it and that a member signed it. Then the entry adds this
+/// device, with its own id and both public keys, and its slot opens and reproduces the commitment, and the previous
+/// secret and the name open, by the code a member's verdict uses. Entries of `log` after the entry are the caller's to
+/// take through `log::member_verdict`.
+pub fn join(log: &[&[u8]], entry_bytes: &[u8], me: &NewDevice) -> Result<Joined, JoinRefusal> {
     let entry = Entry::parse(entry_bytes).map_err(JoinRefusal::EntryMalformed)?;
     if entry.head.kind != Kind::Change {
         return Err(JoinRefusal::NotAChange);
@@ -209,23 +323,15 @@ pub fn check_join_entry(entry_bytes: &[u8], me: &NewDevice) -> Result<EntrySecre
     if hpke != me.hpke_public {
         return Err(JoinRefusal::AddedHpkeMismatch);
     }
-    let reader = Reader { label: me.id, hpke_secret: me.hpke_secret, held: None };
-    match slot::open_entry_secrets(&entry, &reader, None) {
-        Ok(Some(secrets)) => Ok(secrets),
-        Ok(None) => Err(JoinRefusal::SlotMissing),
+    let index = entry.head.index;
+    let upto = usize::try_from(index).ok().and_then(|i| i.checked_add(1)).map_or(log.len(), |end| end.min(log.len()));
+    let anchor = Anchor::Entry { index, hash: hash(entry_bytes) };
+    let state = State::fold(entry.head.vault_id, &log[..upto], &anchor).map_err(JoinRefusal::Log)?;
+    let previous_commitment = (entry.head.generation as usize).checked_sub(1).and_then(|i| state.commitments.get(i));
+    match slot::open_entry_secrets(&entry, &Reader::device(me), previous_commitment) {
+        Ok(Some(secrets)) => Ok(Joined { state, secrets }),
+        // The fold has checked that the entry has a slot for every member it leaves, this device included.
+        Ok(None) => Err(JoinRefusal::Secret(SecretRefusal::SlotDoesNotOpen)),
         Err(e) => Err(JoinRefusal::Secret(e)),
     }
-}
-
-/// §7 step 5: the entry is in the fetched log, at the index and hash its own bytes give. `log_hash` is `H` of the
-/// bytes of the log's entry at `log_index`.
-pub fn entry_in_log(entry_bytes: &[u8], log_index: u64, log_hash: &[u8; 32]) -> Result<(), JoinRefusal> {
-    let entry = Entry::parse(entry_bytes).map_err(JoinRefusal::EntryMalformed)?;
-    if entry.head.index != log_index {
-        return Err(JoinRefusal::LogIndexMismatch);
-    }
-    if hash(entry_bytes) != *log_hash {
-        return Err(JoinRefusal::LogHashMismatch);
-    }
-    Ok(())
 }

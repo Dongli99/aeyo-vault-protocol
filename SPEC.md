@@ -157,7 +157,7 @@ entry signed by a member or the code, or, for a new device, from its own screen,
 | **HPKE key** | X25519 (DHKEM(X25519, HKDF-SHA256), RFC 9180) | Software, in the platform keychain or keystore, `ThisDeviceOnly` and outside backups. | Receives each new generation's secret through its slot (§6.3). |
 
 **Why P-256:** it is the one curve the Secure Enclave (Apple, *Protecting keys with the Secure Enclave*) and StrongBox
-both bind to hardware. **The HPKE key is software** because it guards a secret the device holds in memory anyway.
+both bind to hardware. **The HPKE key is software:** the secret it guards is in memory anyway.
 
 **The device's state:** its id `d`, never zero, and next batch number; every batch signed and not yet sealed, and
 every write not yet answered or found (§5.3, §13.3); a record `(d, n, batch hash, prev)` of every batch it has opened
@@ -242,8 +242,8 @@ it:
    `R`'s 32 bytes.
 
 **Why one rule.** RFC 8032 §5.1.7 allows two equations, which a small-order part can split, so two RFC-following
-implementations can disagree on one entry. It is libsodium's released rule (1.0.18 to 1.0.22), named here by its
-checks, since libsodium's unreleased `master` has moved to the cofactored one. The vectors carry each edge case.
+implementations can disagree on one entry. It is libsodium's released rule (1.0.18 to 1.0.22); its unreleased `master`
+has moved to the cofactored one. The vectors carry each edge case.
 
 ### 4.6 The Rust libraries
 
@@ -254,12 +254,12 @@ checks, since libsodium's unreleased `master` has moved to the cofactored one. T
 | P-256 point decompression and validation (SEC 1 §2.3.4) | RustCrypto `p256` 0.14, `PublicKey::from_sec1_bytes` | Not established by this draft. |
 | HPKE (RFC 9180) | `rust-hpke` (`hpke` 0.15.1) | **No published audit.** Its README: *"To the authors' knowledge, nobody has performed a paid audit of this crate."* |
 
-The crate takes HPKE from `rust-hpke`, which seals with an ephemeral key derived from the 32 random bytes it is given,
-so a vector can fix the seal, and which passes RFC 9180 Appendix A's rows for this suite. `hpke-rs` (0.8.0) is MPL-2.0,
-and describes only its libcrux backend as formally verified. HPKE is in the pre-launch audit's scope; composing it from
-`ring`'s primitives would be bespoke code where a library exists. `ring`'s Ed25519 verifier accepts five of Chalkias et
-al.'s twelve edge cases, among them points of small order and a non-canonical `A`, so the crate checks §4.5's rule whole
-on `curve25519-dalek`, and `ring` only signs. It also makes the low-S check, and normalizes a platform's P-256 signature
+The crate takes HPKE from `rust-hpke`, which passes RFC 9180 Appendix A's rows for this suite. The sealing code draws
+every random value itself from the CSPRNG, afresh for each object, a retry's included (§4.2, §6.4); a test passes an RNG
+that replays its inputs, so a vector can fix a seal. HPKE is in the pre-launch audit's scope; `hpke-rs` (0.8.0) is
+MPL-2.0, and only its libcrux backend is formally verified. `ring`'s Ed25519 verifier accepts five of Chalkias et al.'s
+twelve edge cases, among them points of small order and a non-canonical `A`, so the crate checks §4.5's rule whole on
+`curve25519-dalek`, and `ring` only signs. It also makes the low-S check, and normalizes a platform's P-256 signature
 before an entry carries it. `ring` takes a P-256 key only *"in uncompressed form"*, and decompresses none, so `p256`
 turns the QR code's 33-byte key into the entry's 65-byte one, refusing a point off the curve or the identity.
 
@@ -452,15 +452,15 @@ keeps that head from the moment it asks for confirmation: the person confirmed t
 removal takes it past that. An entry that removes nothing, such as an add or §6.7's rotation, is not bound by it.
 
 **If the append gets `409`,** and the entry is not in the log (§13.3), the writer applies the new entries and signs a
-fresh entry on top, leaving out a device a new entry already removed. A member writer that a new entry removes stops;
-**an entry the code writes does not,** since its authority is the code's. A retry costs one round trip and no human
-step, while each member entry needs its owner's authentication, so a passcode holder on a stolen phone cannot hold off
-the code's entry.
+fresh one on top, leaving out a device they removed. A member writer that a new entry removes stops; **an entry the code
+writes does not,** since its authority is the code's. A retry costs a round trip and no human step, while a member's
+entry needs its owner's authentication, so a stolen phone's passcode holder cannot hold off the code's entry.
 
 ### 6.5 What members check
 
-A device checks every entry before it applies it, from genesis on, or from the entry a pairing or recovery gives it,
-whose `prev` pins every entry before it (§7, §8.3):
+A device checks every entry before it applies it, from genesis on. **A device with no state of its own trusts a log only
+from an anchor it holds** (§7, §8.3): the entry its pairing message carries, which the log must hold at that index and
+hash, or the code's R, which must be the last R the log installs. An entry's `prev` pins every entry before it:
 
 | Check | What must hold |
 |---|---|
@@ -537,9 +537,9 @@ wrote it.
    removes the device it just added, with the same confirmation as any removal (§6.7).
 5. **The new device collects the message from `m`, and opens it with `s`.** It opens its slot in the entry the message
    carries, checks the commitment, then opens the previous secret and the name, and checks that the entry adds it,
-   with its own id and both its public keys. It fetches the log, checks that the entry is there at the index and hash
-   the entry's own bytes give, and checks every entry before it (§6.5). It joins as §6.6 says, and shows "Joined
-   <member's name>'s vault".
+   with its own id and both its public keys. It fetches the log and checks every entry through that one (§6.5): the log
+   must hold the entry at its index and hash, and the last entry before it must hash to its `prev`. It joins as §6.6
+   says, and shows "Joined <member's name>'s vault".
 
 **The pairing message** is one single-shot HPKE seal in **PSK mode** (§4.4), written as the 32-byte encapsulated key
 followed by the ciphertext, with `pkR` the new device's HPKE public key from the QR code, `info` and `psk_id` both
@@ -561,9 +561,9 @@ the service deletes the message, and keeps `m` burned for 24 hours, with the mes
 identical `PUT` `201` (§13.3), and any other `PUT` `404`. The new device keeps `s`, persisted, until it opens the
 message or a `GET` answers `410`, and shows the QR code until then: a stored message leaves it a minute of `GET`s.
 
-**Why the service cannot sit in the middle:** the member took the new device's keys from the screen, a channel the
-service never sees, and the pairing message opens only for a holder of `s`, which only the QR code carried. So the
-service can neither slip in keys of its own, nor read or forge the message.
+**Why the service cannot sit in the middle:** the member took the new device's keys from the screen, which the service
+never sees, and the message opens only with `s`, which only the QR code carried. So it can neither slip in keys of its
+own, nor read or forge the message.
 
 **What remains:**
 
@@ -587,8 +587,8 @@ service can neither slip in keys of its own, nor read or forge the message.
 | **Value** | Each symbol is its index in the alphabet, 0 to 31. The 25 symbols are read as one 125-bit number, the first symbol most significant. |
 | **Stored form** | Where a device or an escrow stores the code, it is the 25 symbols as upper-case ASCII, with no hyphens: 25 bytes. |
 
-**Why no stretching.** The code is fully random, not a password. An attacker who tests a guess against a million
-vaults' public keys at once still faces about 2¹⁰⁵ guesses of work.
+**Why no stretching.** The code is fully random, not a password: a guess tested against a million vaults' public keys at
+once still costs about 2¹⁰⁵ work.
 
 ### 8.2 What the code derives
 

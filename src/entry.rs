@@ -307,21 +307,21 @@ impl Entry {
 }
 
 /// §6.2: the key of the sealed previous secret, from `log_root` of the generation the entry starts.
-pub fn previous_secret_key(log_root: &[u8; 32]) -> [u8; 32] {
+pub(crate) fn previous_secret_key(log_root: &[u8; 32]) -> [u8; 32] {
     derive::expand32(log_root, b"aeyo-vault/1 log previous secret")
 }
 
 /// §6.2: the key of the sealed name.
-pub fn name_key(log_root: &[u8; 32]) -> [u8; 32] {
+pub(crate) fn name_key(log_root: &[u8; 32]) -> [u8; 32] {
     derive::expand32(log_root, b"aeyo-vault/1 log name")
 }
 
 /// Seals `G_g`: ChaCha20-Poly1305, the zero nonce, `aad` every byte before it (`Entry::through_slots`).
-pub fn seal_previous_secret(log_root: &[u8; 32], aad: &[u8], secret: &[u8; 32]) -> [u8; SEALED_SECRET_LEN] {
+pub(crate) fn seal_previous_secret(log_root: &[u8; 32], aad: &[u8], secret: &[u8; 32]) -> [u8; SEALED_SECRET_LEN] {
     aead::seal(&previous_secret_key(log_root), &aead::ZERO_NONCE, aad, secret).try_into().expect("32 + 16 bytes")
 }
 
-pub fn open_previous_secret(
+pub(crate) fn open_previous_secret(
     log_root: &[u8; 32],
     aad: &[u8],
     sealed: &[u8; SEALED_SECRET_LEN],
@@ -367,12 +367,12 @@ pub fn read_name(plain: &[u8; NAME_PLAIN_LEN]) -> Result<&[u8], Error> {
     Ok(name)
 }
 
-pub fn seal_name(log_root: &[u8; 32], aad: &[u8], name: &[u8]) -> Result<[u8; SEALED_NAME_LEN], Error> {
+pub(crate) fn seal_name(log_root: &[u8; 32], aad: &[u8], name: &[u8]) -> Result<[u8; SEALED_NAME_LEN], Error> {
     let plain = name_plaintext(name)?;
     Ok(aead::seal(&name_key(log_root), &aead::ZERO_NONCE, aad, &plain).try_into().expect("65 + 16 bytes"))
 }
 
-pub fn open_name(
+pub(crate) fn open_name(
     log_root: &[u8; 32],
     aad: &[u8],
     sealed: &[u8; SEALED_NAME_LEN],

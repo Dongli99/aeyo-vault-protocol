@@ -36,15 +36,15 @@ pub mod vecgen_log;
 pub fn state_json(st: &aeyo_vault::log::State) -> Value {
     let list = |items: Vec<String>| Value::Array(items.into_iter().map(Value::String).collect());
     serde_json::json!({
-        "entries": st.entries,
-        "head_hash": hex(&st.head_hash),
-        "generation": st.generation,
-        "commitments": list(st.commitments.iter().map(|c| hex(c)).collect()),
-        "members": st.members.iter().map(|m| serde_json::json!({ "id": hex(&m.id), "p256": hex(&m.p256), "hpke": hex(&m.hpke) })).collect::<Vec<_>>(),
-        "code": st.code.map(|c| serde_json::json!({ "signing": hex(&c.signing), "hpke": hex(&c.hpke) })),
-        "listed_ids": list(st.listed_ids.iter().map(|i| hex(i)).collect()),
-        "listed_p256": list(st.listed_p256.iter().map(|k| hex(k)).collect()),
-        "erased": st.erased,
+        "entries": st.entries(),
+        "head_hash": hex(st.head_hash()),
+        "generation": st.generation(),
+        "commitments": list(st.commitments().iter().map(|c| hex(c)).collect()),
+        "members": st.members().iter().map(|m| serde_json::json!({ "id": hex(&m.id), "p256": hex(&m.p256), "hpke": hex(&m.hpke) })).collect::<Vec<_>>(),
+        "code": st.code().map(|c| serde_json::json!({ "signing": hex(&c.signing), "hpke": hex(&c.hpke) })),
+        "listed_ids": list(st.listed_ids().iter().map(|i| hex(i)).collect()),
+        "listed_p256": list(st.listed_p256().iter().map(|k| hex(k)).collect()),
+        "erased": st.erased(),
     })
 }
 
@@ -52,3 +52,46 @@ pub fn state_json(st: &aeyo_vault::log::State) -> Value {
 pub fn reject_json(r: &aeyo_vault::log::Reject) -> Value {
     serde_json::json!({ "status": r.status(), "reason": r.reason() })
 }
+
+/// An RNG that replays a script: each `fill_bytes` call takes the next chunk, which must be exactly as long as the
+/// call asks, so a change of the crate's draw order or of a draw's length fails here rather than shifting a byte.
+pub struct Script {
+    chunks: std::collections::VecDeque<Vec<u8>>,
+}
+
+impl Script {
+    pub fn new<I: IntoIterator<Item = Vec<u8>>>(chunks: I) -> Script {
+        Script { chunks: chunks.into_iter().collect() }
+    }
+
+    /// One draw.
+    pub fn one(chunk: &[u8]) -> Script {
+        Script::new([chunk.to_vec()])
+    }
+
+    /// Every chunk has been drawn.
+    pub fn assert_drained(&self) {
+        assert!(self.chunks.is_empty(), "{} chunk(s) of the script were never drawn", self.chunks.len());
+    }
+}
+
+impl rand_core::TryRng for Script {
+    type Error = std::convert::Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        panic!("the crate draws bytes with fill_bytes only")
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        panic!("the crate draws bytes with fill_bytes only")
+    }
+
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+        let chunk = self.chunks.pop_front().expect("the crate drew more than the script holds");
+        assert_eq!(chunk.len(), dst.len(), "the crate drew {} bytes where the script holds {}", dst.len(), chunk.len());
+        dst.copy_from_slice(&chunk);
+        Ok(())
+    }
+}
+
+impl rand_core::TryCryptoRng for Script {}

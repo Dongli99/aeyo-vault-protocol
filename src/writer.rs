@@ -4,7 +4,8 @@
 //! **A secret is wrapped to a key from checked state or from a device's own screen, and to no other** (§6.3). The keys
 //! a slot is sealed to come from three places only: `State` (the members `members_after` gives, and the code's RH),
 //! the new RH of an entry that replaces the code, and an `Added` device, which is made from a parsed QR code or, in
-//! genesis, from the writer's own keys. No function here takes a recipient's HPKE key as bytes.
+//! genesis, from the writer's own keys. No function here takes a recipient's HPKE key as bytes, and none takes a
+//! random value: `write` draws `G_new` and every slot's seed itself, again on every call, a retry's included.
 //!
 //! What the service would refuse is refused here, by the same code: `write` runs `log::unsigned_verdict` before the
 //! person is asked to authenticate, and `Draft::finish_*` runs `log::service_verdict` on the signed bytes.
@@ -19,13 +20,14 @@ use crate::{
     recovery::Derived,
     slot::{self, Recipient},
 };
+use rand_core::CryptoRng;
 
 /// A device an entry adds (§6.2): its id, both public keys and its name. Made from a QR code the member parsed
 /// (§7 step 3), or, for genesis, from the writer's own keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Added {
-    device: AddedDevice,
-    name: Vec<u8>,
+    pub(crate) device: AddedDevice,
+    pub(crate) name: Vec<u8>,
 }
 
 impl Added {
@@ -54,8 +56,8 @@ pub struct Plan<'a> {
     pub removed: Vec<[u8; 16]>,
     /// The code the entry installs: genesis's, or a change by the code that replaces itself.
     pub new_code: Option<&'a Derived>,
-    /// `G_g`, in a change: the secret of the generation the entry closes.
-    pub previous: Option<[u8; 32]>,
+    /// `G_g`, in a change: the keys of the generation the entry closes.
+    pub previous: Option<&'a GenerationKeys>,
 }
 
 impl<'a> Plan<'a> {
@@ -71,8 +73,8 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// §6.1: a change by a device or the code. `previous` is the secret of the generation it closes.
-    pub fn change(by: Party, previous: [u8; 32]) -> Plan<'a> {
+    /// §6.1: a change by a device or the code. `previous` is the keys of the generation it closes.
+    pub fn change(by: Party, previous: &'a GenerationKeys) -> Plan<'a> {
         Plan { kind: Kind::Change, by, added: None, removed: vec![], new_code: None, previous: Some(previous) }
     }
 
@@ -98,14 +100,6 @@ impl<'a> Plan<'a> {
     }
 }
 
-/// The randomness of one entry, drawn afresh for every entry the writer signs, a retry's included (§4.2, §6.4).
-pub struct Fresh<'a> {
-    /// `G_new`: 32 bytes from the CSPRNG.
-    pub secret: [u8; 32],
-    /// The 32 bytes from which a slot's ephemeral key is derived (§4.4), by the slot's label.
-    pub slot_seed: &'a dyn Fn(&[u8; 16]) -> [u8; 32],
-}
-
 /// Why the writer does not write an entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -124,8 +118,10 @@ pub enum Refusal {
 /// An entry that awaits its actor's signature.
 #[derive(Clone, Debug)]
 pub struct Draft<'s> {
-    state: &'s State,
-    entry: Entry,
+    pub(crate) state: &'s State,
+    pub(crate) entry: Entry,
+    /// The keys of the generation the entry starts: `G_new`, drawn here. None in an erase.
+    keys: Option<GenerationKeys>,
 }
 
 /// A signed entry that the service's checks pass against the state it was written on.
@@ -133,6 +129,10 @@ pub struct Draft<'s> {
 pub struct Written {
     pub entry: Entry,
     pub bytes: Vec<u8>,
+    /// The log after this entry: the writer's own next state, which it holds without folding the log again.
+    pub state: State,
+    /// The keys of the generation the entry starts (`G_new`, which the writer drew). None in an erase.
+    pub keys: Option<GenerationKeys>,
 }
 
 fn party_of(actor: &Actor) -> Party {
@@ -145,10 +145,6 @@ fn party_of(actor: &Actor) -> Party {
 impl Draft<'_> {
     pub fn entry(&self) -> &Entry {
         &self.entry
-    }
-
-    pub fn into_entry(self) -> Entry {
-        self.entry
     }
 
     /// §6.2: the bytes the actor signs. A device signs them with its platform key, ECDSA P-256 with SHA-256.
@@ -172,13 +168,15 @@ impl Draft<'_> {
         let bytes = self.entry.encode();
         let party = party_of(&self.entry.head.actor);
         let entry = log::service_verdict(self.state, &bytes, &party, &|_| false).map_err(Refusal::Service)?;
-        Ok(Written { entry, bytes })
+        let state = self.state.apply(&entry, &bytes);
+        Ok(Written { entry, bytes, state, keys: self.keys })
     }
 }
 
 /// Composes the entry for `plan` on `state`, unsigned, with none of §6.4's rules applied: for tests of a service's
-/// refusals, which need an entry the service refuses. `write` is the way to write one.
-pub fn compose<'s>(state: &'s State, plan: &Plan, fresh: &Fresh) -> Result<Draft<'s>, Refusal> {
+/// refusals, which need an entry the service refuses. `write` is the way to write one. Draws `G_new`, then each slot's
+/// seed in label order (§6.3); an erase draws nothing.
+pub(crate) fn compose<'s>(state: &'s State, plan: &Plan, rng: &mut impl CryptoRng) -> Result<Draft<'s>, Refusal> {
     let vault_id = state.vault_id;
     let generation = if plan.kind == Kind::Genesis { 1 } else { state.generation };
     let (new_code_sign, new_code_hpke) = plan.new_code.map_or(([0; 32], [0; 32]), |c| (c.r_public, c.rh_public));
@@ -200,26 +198,25 @@ pub fn compose<'s>(state: &'s State, plan: &Plan, fresh: &Fresh) -> Result<Draft
     };
     let mut e = Entry { head, slots: vec![], previous_secret: None, name: None, code_proof: None, signature: [0; 64] };
     if plan.kind == Kind::Erase {
-        return Ok(Draft { state, entry: e });
+        return Ok(Draft { state, entry: e, keys: None });
     }
 
+    let code_pk = plan.new_code.map(|c| c.rh_public).or(state.code.map(|c| c.hpke)).ok_or(Refusal::NoCodeKey)?;
     let new_generation = e.head.new_generation();
-    let keys = GenerationKeys::derive(&vault_id, new_generation, &fresh.secret);
+    let mut secret = [0u8; 32];
+    rng.fill_bytes(&mut secret);
+    let keys = GenerationKeys::derive(&vault_id, new_generation, &secret);
     e.head.commitment = keys.commit;
 
-    let code_pk = plan.new_code.map(|c| c.rh_public).or(state.code.map(|c| c.hpke)).ok_or(Refusal::NoCodeKey)?;
-    let mut recipients: Vec<Recipient> = state
-        .members_after(&e)
-        .iter()
-        .map(|m| Recipient { label: m.id, pk: m.hpke, ikm_e: (fresh.slot_seed)(&m.id) })
-        .collect();
-    recipients.push(Recipient { label: CODE_ID, pk: code_pk, ikm_e: (fresh.slot_seed)(&CODE_ID) });
-    e.slots = slot::seal_slots(&vault_id, e.head.index, new_generation, &e.head.encode(), &fresh.secret, &recipients)
+    let mut recipients: Vec<Recipient> =
+        state.members_after(&e).iter().map(|m| Recipient { label: m.id, pk: m.hpke }).collect();
+    recipients.push(Recipient { label: CODE_ID, pk: code_pk });
+    e.slots = slot::seal_slots(&vault_id, e.head.index, new_generation, &e.head.encode(), &secret, &recipients, rng)
         .map_err(Refusal::Seal)?;
 
     if plan.kind == Kind::Change {
         let previous = plan.previous.ok_or(Refusal::PreviousSecretMissing)?;
-        e.previous_secret = Some(entry::seal_previous_secret(&keys.log_root, &e.through_slots(), &previous));
+        e.previous_secret = Some(entry::seal_previous_secret(&keys.log_root, &e.through_slots(), &previous.secret));
     }
     if let Some(a) = &plan.added {
         e.name = Some(entry::seal_name(&keys.log_root, &e.through_previous_secret(), &a.name).map_err(Refusal::Seal)?);
@@ -228,20 +225,22 @@ pub fn compose<'s>(state: &'s State, plan: &Plan, fresh: &Fresh) -> Result<Draft
         let code = plan.new_code.expect("the head sets code keys only from the plan's new code");
         e.code_proof = Some(eddsa::sign(&code.sign_seed, &e.proof_message()));
     }
-    Ok(Draft { state, entry: e })
+    Ok(Draft { state, entry: e, keys: Some(keys) })
 }
 
 /// Writes the entry for `plan` on `state`, unsigned. It refuses a previous secret that does not reproduce its
 /// generation's commitment, and anything §6.4 would refuse but the signature: so a person is asked to authenticate
-/// only for an entry the service can append. A new R held by another vault is the service's alone to know.
-pub fn write<'s>(state: &'s State, plan: &Plan, fresh: &Fresh) -> Result<Draft<'s>, Refusal> {
-    if let (Kind::Change, Some(previous)) = (plan.kind, &plan.previous)
+/// only for an entry the service can append. A new R held by another vault is the service's alone to know. Every call
+/// draws `G_new` and the slots' seeds afresh from `rng`, so a retry after a `409` shares nothing with the attempt
+/// before it.
+pub fn write<'s>(state: &'s State, plan: &Plan, rng: &mut impl CryptoRng) -> Result<Draft<'s>, Refusal> {
+    if let (Kind::Change, Some(previous)) = (plan.kind, plan.previous)
         && let Some(commitment) = (state.generation as usize).checked_sub(1).and_then(|i| state.commitments.get(i))
-        && !slot::commits(&state.vault_id, state.generation, previous, commitment)
+        && *commitment != previous.commit
     {
         return Err(Refusal::PreviousSecretWrong);
     }
-    let draft = compose(state, plan, fresh)?;
+    let draft = compose(state, plan, rng)?;
     log::unsigned_verdict(state, &draft.entry, &plan.by, &|_| false).map_err(Refusal::Service)?;
     Ok(draft)
 }

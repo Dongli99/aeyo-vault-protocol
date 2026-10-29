@@ -5,12 +5,15 @@
 mod common;
 
 use aeyo_vault::{
-    Error, b64, eddsa,
-    entry::{self, Actor, AddedDevice, Entry, Head, Kind},
+    Error, b64,
+    derive::GenerationKeys,
+    eddsa,
+    entry::{Actor, AddedDevice, Entry, Head, Kind},
     envelope::hash,
-    log::{self, Party, State},
+    log::{self, Anchor, Party, State},
     pairing, request, rules,
-    slot::{self, Reader, Recipient},
+    slot::{self, Reader},
+    vectors::{self as tools, Recipient},
 };
 use common::*;
 use serde_json::{Value, json};
@@ -32,6 +35,29 @@ fn opt_bytes(v: &Value, key: &str) -> Option<Vec<u8>> {
     v[key].as_str().map(unhex)
 }
 
+/// The P-256 generator, SEC1 uncompressed: a valid key where a vector gives none.
+const GENERATOR: [u8; 65] = {
+    let mut k = [0u8; 65];
+    k[0] = 4;
+    // x = 6b17d1f2 e12c4247 f8bce6e5 63a440f2 77037d81 2deb33a0 f4a13945 d898c296
+    // y = 4fe342e2 fe1a7f9b 8ee7eb4a 7c0f9e16 2bce3357 6b315ece cbb64068 37bf51f5
+    let x = [
+        0x6b, 0x17, 0xd1, 0xf2, 0xe1, 0x2c, 0x42, 0x47, 0xf8, 0xbc, 0xe6, 0xe5, 0x63, 0xa4, 0x40, 0xf2, 0x77, 0x03,
+        0x7d, 0x81, 0x2d, 0xeb, 0x33, 0xa0, 0xf4, 0xa1, 0x39, 0x45, 0xd8, 0x98, 0xc2, 0x96,
+    ];
+    let y = [
+        0x4f, 0xe3, 0x42, 0xe2, 0xfe, 0x1a, 0x7f, 0x9b, 0x8e, 0xe7, 0xeb, 0x4a, 0x7c, 0x0f, 0x9e, 0x16, 0x2b, 0xce,
+        0x33, 0x57, 0x6b, 0x31, 0x5e, 0xce, 0xcb, 0xb6, 0x40, 0x68, 0x37, 0xbf, 0x51, 0xf5,
+    ];
+    let mut i = 0;
+    while i < 32 {
+        k[1 + i] = x[i];
+        k[33 + i] = y[i];
+        i += 1;
+    }
+    k
+};
+
 fn party_of(v: &Value) -> Party {
     match &v["device"] {
         Value::String(id) => Party::Device(unhex_n(id)),
@@ -46,11 +72,11 @@ fn party_of(v: &Value) -> Party {
 fn state_at(log_name: &str, applied: usize) -> State {
     let logs = vectors("log.json", "log");
     let l = logs.iter().find(|l| s(l, "name").starts_with(log_name)).expect("a log of that name");
-    let mut st = State::new(unhex_n(s(l, "vault_id")));
+    let mut st = tools::empty_state(unhex_n(s(l, "vault_id")));
     for bytes in l["entries"].as_array().unwrap().iter().take(applied) {
         let bytes = unhex(bytes.as_str().unwrap());
         let entry = log::service_verdict(&st, &bytes, &actor_party(&bytes), &|_| false).expect("the log's own entries");
-        st = st.apply(&entry, &bytes);
+        st = tools::apply(&st, &entry, &bytes);
     }
     st
 }
@@ -85,7 +111,7 @@ fn entry() {
         });
         let secret: [u8; 32] = unhex_n(s(&v, "new_secret"));
         let new_generation = v["new_generation"].as_u64().unwrap() as u32;
-        let keys = aeyo_vault::derive::GenerationKeys::derive(&vault_id, new_generation, &secret);
+        let keys = aeyo_vault::derive::GenerationKeys::from_secret(&vault_id, new_generation, &secret);
         let head = Head {
             kind,
             vault_id,
@@ -105,19 +131,18 @@ fn entry() {
         assert_eq!(head.new_generation(), new_generation, "{name}");
         assert_eq!(hex(&head.encode()), s(&v, "head"), "{name}");
         if kind != Kind::Erase {
-            assert_eq!(hex(&keys.commit), s(&v, "commitment"), "{name}: the commitment");
+            assert_eq!(hex(keys.commit()), s(&v, "commitment"), "{name}: the commitment");
         }
 
-        let recipients: Vec<Recipient> = v["recipients"]
+        let mut given: Vec<(Recipient, Vec<u8>)> = v["recipients"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|r| Recipient {
-                label: unhex_n(s(r, "label")),
-                pk: unhex_n(s(r, "pk")),
-                ikm_e: unhex_n(s(r, "ikm_e")),
-            })
+            .map(|r| (Recipient { label: unhex_n(s(r, "label")), pk: unhex_n(s(r, "pk")) }, unhex(s(r, "ikm_e"))))
             .collect();
+        let recipients: Vec<Recipient> = given.iter().map(|(r, _)| *r).collect();
+        given.sort_by_key(|(r, _)| r.label);
+        let mut rng = Script::new(given.into_iter().map(|(_, ikm)| ikm));
         let mut e = Entry {
             head,
             slots: vec![],
@@ -127,8 +152,17 @@ fn entry() {
             signature: unhex_n(s(&v, "signature")),
         };
         if kind != Kind::Erase {
-            e.slots = slot::seal_slots(&vault_id, e.head.index, new_generation, &e.head.encode(), &secret, &recipients)
-                .unwrap();
+            e.slots = tools::seal_slots(
+                &vault_id,
+                e.head.index,
+                new_generation,
+                &e.head.encode(),
+                &secret,
+                &recipients,
+                &mut rng,
+            )
+            .unwrap();
+            rng.assert_drained();
         }
         let slots_json: Vec<Value> = e
             .slots
@@ -138,12 +172,12 @@ fn entry() {
         assert_eq!(Value::Array(slots_json), v["slots"], "{name}: slots");
         assert_eq!(hex(&e.through_slots()), s(&v, "previous_secret_aad"), "{name}");
         if let Some(prev) = opt_hex::<32>(&v, "previous_secret") {
-            e.previous_secret = Some(entry::seal_previous_secret(&keys.log_root, &e.through_slots(), &prev));
+            e.previous_secret = Some(tools::seal_previous_secret(keys.log_root(), &e.through_slots(), &prev));
         }
         assert_eq!(e.previous_secret.map(|p| hex(&p)).as_deref(), v["previous_secret_sealed"].as_str(), "{name}");
         assert_eq!(hex(&e.through_previous_secret()), s(&v, "name_aad"), "{name}");
         if let Some(device_name) = opt_bytes(&v, "device_name") {
-            e.name = Some(entry::seal_name(&keys.log_root, &e.through_previous_secret(), &device_name).unwrap());
+            e.name = Some(tools::seal_name(keys.log_root(), &e.through_previous_secret(), &device_name).unwrap());
         }
         assert_eq!(e.name.map(|p| hex(&p)).as_deref(), v["name_sealed"].as_str(), "{name}");
         if let Some(seed) = opt_hex::<32>(&v, "code_proof_seed") {
@@ -179,7 +213,11 @@ fn log() {
         let entries: Vec<Vec<u8>> =
             v["entries"].as_array().unwrap().iter().map(|e| unhex(e.as_str().unwrap())).collect();
         let slices: Vec<&[u8]> = entries.iter().map(Vec::as_slice).collect();
-        let folded = State::fold(vault_id, &slices);
+        let anchor = slices.last().map(|last| Anchor::Entry { index: slices.len() as u64 - 1, hash: hash(last) });
+        let folded = match &anchor {
+            Some(anchor) => State::fold(vault_id, &slices, anchor),
+            None => tools::fold_unanchored(vault_id, &slices),
+        };
         if v["stop"].is_object() {
             let stop = folded.unwrap_err();
             assert_eq!(v["stop"]["at"].as_u64().unwrap() as usize, stop.at, "{name}");
@@ -188,10 +226,10 @@ fn log() {
         }
         let folded = folded.unwrap();
         if let Some(states) = v["states"].as_array() {
-            let mut st = State::new(vault_id);
+            let mut st = tools::empty_state(vault_id);
             for (i, bytes) in entries.iter().enumerate() {
                 let entry = log::service_verdict(&st, bytes, &actor_party(bytes), &|_| false).unwrap();
-                st = st.apply(&entry, bytes);
+                st = tools::apply(&st, &entry, bytes);
                 assert_eq!(state_json(&st), states[i], "{name}: state after entry {i}");
             }
             assert_eq!(st, folded, "{name}: the fold is the steps");
@@ -224,8 +262,8 @@ fn log_service() {
 fn outcome_of(o: &log::Outcome) -> Value {
     match o {
         log::Outcome::Apply { secrets: Some(sec), .. } => json!({ "apply": {
-            "new_secret": hex(&sec.new_secret), "previous_secret": sec.previous_secret.map(|p| hex(&p)),
-            "name": sec.name.as_ref().map(|n| hex(n)),
+            "new_secret": hex(sec.new_keys().secret()), "previous_secret": sec.previous_keys().map(|p| hex(p.secret())),
+            "name": sec.name().map(hex),
         } }),
         log::Outcome::Apply { secrets: None, .. } => json!({ "apply": null }),
         log::Outcome::Broken(log::Broken::Rejected(r)) => json!({ "broken": { "rejected": reject_of(r) } }),
@@ -243,11 +281,8 @@ fn log_member() {
         match s(&v, "op") {
             "member" => {
                 let r = &v["reader"];
-                let reader = Reader {
-                    label: unhex_n(s(r, "label")),
-                    hpke_secret: unhex_n(s(r, "hpke_secret")),
-                    held: opt_hex(r, "held"),
-                };
+                let held = opt_hex::<32>(r, "held").map(|h| GenerationKeys::from_secret(&[0; 16], 0, &h));
+                let reader = Reader::from_fields(unhex_n(s(r, "label")), unhex_n(s(r, "hpke_secret")), held);
                 assert_eq!(outcome_of(&log::member_verdict(&st, &bytes, &reader)), v["outcome"], "{name}");
             }
             "removal" => {
@@ -272,23 +307,24 @@ fn slot() {
         let name = s(&v, "name");
         match s(&v, "op") {
             "seal_slots" => {
-                let recipients: Vec<Recipient> = v["recipients"]
+                let mut given: Vec<(Recipient, Vec<u8>)> = v["recipients"]
                     .as_array()
                     .unwrap()
                     .iter()
-                    .map(|r| Recipient {
-                        label: unhex_n(s(r, "label")),
-                        pk: unhex_n(s(r, "pk")),
-                        ikm_e: unhex_n(s(r, "ikm_e")),
+                    .map(|r| {
+                        (Recipient { label: unhex_n(s(r, "label")), pk: unhex_n(s(r, "pk")) }, unhex(s(r, "ikm_e")))
                     })
                     .collect();
-                let got = slot::seal_slots(
+                let recipients: Vec<Recipient> = given.iter().map(|(r, _)| *r).collect();
+                given.sort_by_key(|(r, _)| r.label);
+                let got = tools::seal_slots(
                     &unhex_n(s(&v, "vault_id")),
                     v["index"].as_u64().unwrap(),
                     v["new_generation"].as_u64().unwrap() as u32,
                     &unhex(s(&v, "head")),
                     &unhex_n(s(&v, "secret")),
                     &recipients,
+                    &mut Script::new(given.into_iter().map(|(_, ikm)| ikm)),
                 );
                 match got {
                     Ok(slots) => {
@@ -302,7 +338,7 @@ fn slot() {
                 }
             }
             "commits" => {
-                let got = slot::commits(
+                let got = tools::commits(
                     &unhex_n(s(&v, "vault_id")),
                     v["generation"].as_u64().unwrap() as u32,
                     &unhex_n(s(&v, "secret")),
@@ -319,17 +355,17 @@ fn slot() {
                     .collect();
                 let commitments: Vec<[u8; 32]> =
                     v["commitments"].as_array().unwrap().iter().map(|c| unhex_n(c.as_str().unwrap())).collect();
-                let got = slot::walk_back(
+                let from = GenerationKeys::from_secret(
                     &unhex_n(s(&v, "vault_id")),
                     v["from_generation"].as_u64().unwrap() as u32,
                     &unhex_n(s(&v, "from_secret")),
-                    &changes,
-                    &commitments,
                 );
-                match got {
+                match slot::walk_back(&from, &changes, &commitments) {
                     Ok(list) => {
-                        let list: Vec<Value> =
-                            list.iter().map(|(g, sec)| json!({ "generation": g, "secret": hex(sec) })).collect();
+                        let list: Vec<Value> = list
+                            .iter()
+                            .map(|k| json!({ "generation": k.generation(), "secret": hex(k.secret()) }))
+                            .collect();
                         assert_eq!(v["result"]["secrets"], Value::Array(list), "{name}");
                     }
                     Err(e) => assert_eq!(v["result"]["error"], format!("{e:?}"), "{name}"),
@@ -351,14 +387,11 @@ fn pairing() {
         match s(&v, "op") {
             "qr_encode" => {
                 let device_name = String::from_utf8(unhex(s(&v, "device_name"))).unwrap();
-                match pairing::encode_qr(
-                    &unhex_n(s(&v, "device_id")),
-                    &unhex_n(s(&v, "p256_compressed")),
-                    &unhex_n(s(&v, "hpke")),
-                    &unhex_n(s(&v, "s")),
-                    &unhex_n(s(&v, "m")),
-                    &device_name,
-                ) {
+                let p256 = aeyo_vault::keys::decompress_p256(&unhex_n(s(&v, "p256_compressed"))).unwrap();
+                let me =
+                    pairing::NewDevice::from_fields(unhex_n(s(&v, "device_id")), p256, unhex_n(s(&v, "hpke")), [0; 32]);
+                let offer = pairing::Offer::draw(&mut Script::new([unhex(s(&v, "s")), unhex(s(&v, "m"))]));
+                match pairing::encode_qr(&me, &offer, &device_name) {
                     Ok(b) => assert_eq!(hex(&b), s(result, "payload"), "{name}"),
                     Err(e) => error_is(e),
                 }
@@ -367,7 +400,14 @@ fn pairing() {
                 Ok(q) => {
                     let p = &result["parsed"];
                     assert_eq!(
-                        (hex(&q.device_id), hex(&q.p256), hex(&q.hpke), hex(&q.s), hex(&q.m), hex(q.name.as_bytes())),
+                        (
+                            hex(q.device_id()),
+                            hex(q.p256()),
+                            hex(q.hpke()),
+                            hex(q.s()),
+                            hex(q.mailbox()),
+                            hex(q.name().as_bytes())
+                        ),
                         (
                             s(p, "device_id").into(),
                             s(p, "p256").into(),
@@ -383,19 +423,14 @@ fn pairing() {
             },
             "seal_pairing" => {
                 // The vector gives the three things the scanned code decides; the rest of the code is no input.
-                let qr = pairing::Qr {
-                    device_id: [0; 16],
-                    p256: [4; 65],
-                    hpke: unhex_n(s(&v, "pk_r")),
-                    s: unhex_n(s(&v, "s")),
-                    m: unhex_n(s(&v, "m")),
-                    name: "x".into(),
-                };
+                let me = pairing::NewDevice::from_fields([0; 16], GENERATOR, unhex_n(s(&v, "pk_r")), [0; 32]);
+                let offer = pairing::Offer::draw(&mut Script::new([unhex(s(&v, "s")), unhex(s(&v, "m"))]));
+                let qr = pairing::parse_qr(&pairing::encode_qr(&me, &offer, "x").unwrap()).unwrap();
                 match pairing::seal_pairing(
                     &qr,
                     &unhex(s(&v, "entry")),
                     &unhex(s(&v, "member_name")),
-                    &unhex_n(s(&v, "ikm_e")),
+                    &mut Script::one(&unhex_n::<32>(s(&v, "ikm_e"))),
                 ) {
                     Ok(msg) if result["message"].is_string() => {
                         assert_eq!(hex(&msg), s(result, "message"), "{name}");
@@ -409,12 +444,9 @@ fn pairing() {
                 }
             }
             "open_pairing" => {
-                match pairing::open_pairing(
-                    &unhex_n(s(&v, "sk_r")),
-                    &unhex_n(s(&v, "m")),
-                    &unhex_n(s(&v, "s")),
-                    &unhex(s(&v, "message")),
-                ) {
+                let me = pairing::NewDevice::from_fields([0; 16], GENERATOR, [0; 32], unhex_n(s(&v, "sk_r")));
+                let offer = pairing::Offer::draw(&mut Script::new([unhex(s(&v, "s")), unhex(s(&v, "m"))]));
+                match pairing::open_pairing(&me, &offer, &unhex(s(&v, "message"))) {
                     Ok(o) => {
                         assert_eq!(hex(&o.entry), s(result, "entry"), "{name}");
                         assert_eq!(hex(&o.member_name), s(result, "member_name"), "{name}");
@@ -422,38 +454,83 @@ fn pairing() {
                     Err(e) => error_is(e),
                 }
             }
-            "join" => {
-                let me = &v["me"];
-                let me = pairing::NewDevice {
-                    id: unhex_n(s(me, "id")),
-                    p256: unhex_n(s(me, "p256")),
-                    hpke_public: unhex_n(s(me, "hpke_public")),
-                    hpke_secret: unhex_n(s(me, "hpke_secret")),
-                };
-                match pairing::check_join_entry(&unhex(s(&v, "entry")), &me) {
-                    Ok(sec) => assert_eq!(
-                        json!({
-                            "new_secret": hex(&sec.new_secret), "previous_secret": sec.previous_secret.map(|p| hex(&p)),
-                            "name": sec.name.as_ref().map(|n| hex(n)),
-                        }),
-                        result["secrets"],
-                        "{name}"
+            other => panic!("{name}: op {other}"),
+        }
+    }
+}
+
+// ---- anchor.json --------------------------------------------------------------------------------------------------
+
+fn stop_json(stop: &log::FoldStop) -> Value {
+    json!({ "stop": { "at": stop.at, "reason": format!("{:?}", stop.reason) } })
+}
+
+#[test]
+fn anchor() {
+    for v in vectors("anchor.json", "anchor") {
+        let name = s(&v, "name");
+        let entries: Vec<Vec<u8>> =
+            v["entries"].as_array().into_iter().flatten().map(|e| unhex(e.as_str().unwrap())).collect();
+        match s(&v, "op") {
+            "fold" => {
+                let slices: Vec<&[u8]> = entries.iter().map(Vec::as_slice).collect();
+                let vault_id: [u8; 16] = unhex_n(s(&v, "vault_id"));
+                let got = match (&v["anchor"]["entry"], &v["anchor"]["code"]) {
+                    (a, _) if a.is_object() => State::fold(
+                        vault_id,
+                        &slices,
+                        &Anchor::Entry { index: a["index"].as_u64().unwrap(), hash: unhex_n(s(a, "hash")) },
                     ),
-                    Err(e) => assert_eq!(result["refuse"], e.name(), "{name}"),
+                    (_, Value::String(code)) => {
+                        let derived = aeyo_vault::recovery::Code::parse(code).unwrap().derive();
+                        State::fold(vault_id, &slices, &Anchor::Code(&derived))
+                    }
+                    _ => panic!("{name}: no anchor"),
+                };
+                match got {
+                    Ok(state) => assert_eq!(v["result"]["state"], state_json(&state), "{name}"),
+                    Err(stop) => assert_eq!(v["result"], stop_json(&stop), "{name}"),
                 }
             }
-            "in_log" => {
-                let got = pairing::entry_in_log(
-                    &unhex(s(&v, "entry")),
-                    v["log_index"].as_u64().unwrap(),
-                    &unhex_n(s(&v, "log_hash")),
-                );
-                match got {
-                    Ok(()) => assert_eq!(*result, "ok", "{name}"),
-                    Err(e) => assert_eq!(result["refuse"], e.name(), "{name}"),
+            "join" => {
+                let m = &v["me"];
+                let p256: [u8; 65] = unhex_n(s(m, "p256"));
+                let me =
+                    pairing::NewDevice::restore(unhex_n(s(m, "id")), &p256, &unhex_n(s(m, "hpke_secret"))).unwrap();
+                let log: Vec<Vec<u8>> =
+                    v["log"].as_array().unwrap().iter().map(|e| unhex(e.as_str().unwrap())).collect();
+                let slices: Vec<&[u8]> = log.iter().map(Vec::as_slice).collect();
+                match pairing::join(&slices, &unhex(s(&v, "entry")), &me) {
+                    Ok(j) => {
+                        let got = &v["result"]["joined"];
+                        assert_eq!(got["state"], state_json(&j.state), "{name}");
+                        assert_eq!(s(got, "new_secret"), hex(j.secrets.new_keys().secret()), "{name}");
+                        assert_eq!(
+                            got["previous_secret"].as_str().map(str::to_string),
+                            j.secrets.previous_keys().map(|k| hex(k.secret())),
+                            "{name}"
+                        );
+                        assert_eq!(got["name"].as_str().map(str::to_string), j.secrets.name().map(hex), "{name}");
+                    }
+                    Err(e) => assert_eq!(v["result"]["refuse"], e.name(), "{name}"),
                 }
             }
             other => panic!("{name}: op {other}"),
+        }
+    }
+}
+
+// ---- sealed-parts.json --------------------------------------------------------------------------------------------
+
+#[test]
+fn sealed_parts() {
+    for v in vectors("sealed-parts.json", "sealed-parts") {
+        let name = s(&v, "name");
+        let key = tools::expand32(&unhex_n(s(&v, "log_root")), s(&v, "key_label").as_bytes());
+        match aeyo_vault::aead::open(&key, &aeyo_vault::aead::ZERO_NONCE, &unhex(s(&v, "aad")), &unhex(s(&v, "sealed")))
+        {
+            Ok(plain) => assert_eq!(hex(&plain), s(&v["result"], "plaintext"), "{name}"),
+            Err(e) => assert_eq!(v["result"]["error"], format!("{e:?}"), "{name}"),
         }
     }
 }
@@ -581,8 +658,7 @@ fn rules_vectors() {
 fn a_change_at_the_last_generation_has_no_next_one() {
     use common::vecgen_log::{Who, build, resign, secret, spec, world};
     let w = world();
-    let mut st = w.chain.states[3].clone();
-    st.generation = u32::MAX;
+    let st = tools::with_generation(w.chain.states[3].clone(), u32::MAX);
     let mut s = spec(Kind::Change, Who::Device(&w.a), "4x");
     s.previous = Some(secret("3"));
     // Built one generation earlier, then edited: a writer could not build it.

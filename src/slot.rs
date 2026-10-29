@@ -7,15 +7,17 @@ use crate::{
     derive::GenerationKeys,
     entry::{self, Entry, Kind, MAX_MEMBERS, Slot},
     hpke_seal,
+    pairing::NewDevice,
+    recovery::Derived,
 };
+use rand_core::CryptoRng;
 
-/// One recipient of a new generation's secret: a member's device id, or the code's zeros; its HPKE public key; and
-/// the 32 random bytes the writer draws for this slot's ephemeral key.
-#[derive(Clone, Copy, Debug)]
-pub struct Recipient {
-    pub label: [u8; 16],
-    pub pk: [u8; 32],
-    pub ikm_e: [u8; 32],
+/// One recipient of a new generation's secret: a member's device id, or the code's zeros, and its HPKE public key.
+/// Crate-private: a key reaches here only from checked state, a scanned QR code, or the writer's own keys.
+#[derive(Clone, Copy)]
+pub(crate) struct Recipient {
+    pub(crate) label: [u8; 16],
+    pub(crate) pk: [u8; 32],
 }
 
 /// §6.3: `"aeyo-vault/1 slot" ‖ vault_id ‖ u64(index) ‖ u32(new generation) ‖ label`.
@@ -29,14 +31,16 @@ pub fn slot_info(vault_id: &[u8; 16], index: u64, new_generation: u32, label: &[
 }
 
 /// §6.3: one slot per recipient, in strictly ascending label order, each an HPKE base-mode seal of `secret` with the
-/// entry's `head` as associated data. Refuses more than 15 members and the code, and a label twice.
-pub fn seal_slots(
+/// entry's `head` as associated data. Refuses more than 15 members and the code, and a label twice. Draws one 32-byte
+/// ephemeral seed per slot, in label order.
+pub(crate) fn seal_slots(
     vault_id: &[u8; 16],
     index: u64,
     new_generation: u32,
     head: &[u8],
     secret: &[u8; 32],
     recipients: &[Recipient],
+    rng: &mut impl CryptoRng,
 ) -> Result<Vec<Slot>, Error> {
     if recipients.len() > MAX_MEMBERS + 1 {
         return Err(Error::SlotsTooMany);
@@ -50,7 +54,7 @@ pub fn seal_slots(
         .iter()
         .map(|r| {
             let info = slot_info(vault_id, index, new_generation, &r.label);
-            let sealed = hpke_seal::seal_base(&r.pk, &info, head, secret, &r.ikm_e)?;
+            let sealed = hpke_seal::seal_base(&r.pk, &info, head, secret, rng)?;
             Ok(Slot {
                 label: r.label,
                 enc: sealed.enc,
@@ -61,7 +65,7 @@ pub fn seal_slots(
 }
 
 /// Opens a slot with its recipient's HPKE secret key. The caller checks the commitment.
-pub fn open_slot(
+pub(crate) fn open_slot(
     slot: &Slot,
     sk: &[u8; 32],
     vault_id: &[u8; 16],
@@ -72,11 +76,6 @@ pub fn open_slot(
     let info = slot_info(vault_id, index, new_generation, &slot.label);
     let plain = hpke_seal::open_base(sk, &slot.enc, &info, head, &slot.ciphertext)?;
     Ok(plain.try_into().expect("48 − 16 bytes"))
-}
-
-/// §4.2: whether `secret` is the generation's, by its commitment.
-pub fn commits(vault_id: &[u8; 16], generation: u32, secret: &[u8; 32], commitment: &[u8; 32]) -> bool {
-    GenerationKeys::derive(vault_id, generation, secret).commit == *commitment
 }
 
 /// Why a secret, a previous secret or a name in an entry fails the checks of §6.5 and §7 step 5.
@@ -98,24 +97,73 @@ pub enum SecretRefusal {
 }
 
 /// What opens an entry's secrets: the label of the slot to try, and its HPKE secret key. The label is a device's id,
-/// or zeros for the code (whose key is RH). `held` is the secret of the generation the entry starts, where the
-/// reader already holds it, such as the device that wrote the entry.
-#[derive(Clone, Copy, Debug)]
+/// or zeros for the code (whose key is RH). `held` is the keys of the generation the entry starts, where the reader
+/// already holds them, such as the device that wrote the entry: only its secret is used, and it is checked against the
+/// entry's commitment like a slot's.
+#[derive(Clone)]
 pub struct Reader {
-    pub label: [u8; 16],
-    pub hpke_secret: [u8; 32],
-    pub held: Option<[u8; 32]>,
+    pub(crate) label: [u8; 16],
+    pub(crate) hpke_secret: [u8; 32],
+    pub(crate) held: Option<GenerationKeys>,
 }
 
-/// What opening an entry gave.
-#[derive(Clone, Debug, PartialEq, Eq)]
+impl Reader {
+    /// A device reading with its own HPKE key.
+    pub fn device(me: &NewDevice) -> Reader {
+        Reader { label: me.id, hpke_secret: me.hpke_secret, held: None }
+    }
+
+    /// The code reading with RH.
+    pub fn code(code: &Derived) -> Reader {
+        Reader { label: entry::CODE_ID, hpke_secret: code.rh_secret, held: None }
+    }
+
+    /// The same reader, holding the keys of the generation an entry starts.
+    pub fn holding(mut self, keys: &GenerationKeys) -> Reader {
+        self.held = Some(keys.clone());
+        self
+    }
+}
+
+impl core::fmt::Debug for Reader {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Reader").field("label", &self.label).field("held", &self.held).finish_non_exhaustive()
+    }
+}
+
+/// What opening an entry gave. Made only by the crate's opening code, so each key set has passed its commitment.
+#[derive(Clone, PartialEq, Eq)]
 pub struct EntrySecrets {
-    /// The secret of the generation the entry starts.
-    pub new_secret: [u8; 32],
-    /// `G_g`, in a change.
-    pub previous_secret: Option<[u8; 32]>,
+    pub(crate) new_keys: GenerationKeys,
+    pub(crate) previous_keys: Option<GenerationKeys>,
+    pub(crate) name: Option<Vec<u8>>,
+}
+
+impl EntrySecrets {
+    /// The keys of the generation the entry starts, whose secret reproduced the entry's commitment.
+    pub fn new_keys(&self) -> &GenerationKeys {
+        &self.new_keys
+    }
+
+    /// `G_g`, in a change: the keys of the generation the entry closes, checked against the log's commitment for it.
+    pub fn previous_keys(&self) -> Option<&GenerationKeys> {
+        self.previous_keys.as_ref()
+    }
+
     /// The added device's name, in the clear.
-    pub name: Option<Vec<u8>>,
+    pub fn name(&self) -> Option<&[u8]> {
+        self.name.as_deref()
+    }
+}
+
+impl core::fmt::Debug for EntrySecrets {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("EntrySecrets")
+            .field("new_keys", &self.new_keys)
+            .field("previous_keys", &self.previous_keys)
+            .field("name", &self.name.as_ref().map(|n| format!("<{} bytes>", n.len())))
+            .finish()
+    }
 }
 
 fn name_refusal(e: Error) -> SecretRefusal {
@@ -128,10 +176,10 @@ fn name_refusal(e: Error) -> SecretRefusal {
 }
 
 /// §6.5, §7 step 5: opens the reader's slot and checks it against the entry's commitment; opens the previous secret
-/// and, where the generation it closes has a commitment (`previous_commitment`), checks it; opens the name and checks
-/// it. Returns `None` when the reader holds no secret of the generation the entry starts, such as a device the entry
-/// removes. An erase has nothing to open.
-pub fn open_entry_secrets(
+/// and checks it against the commitment of the generation it closes (`previous_commitment`, which a change must
+/// have); opens the name and checks it. Returns `None` when the reader holds no secret of the generation the entry
+/// starts, such as a device the entry removes. An erase has nothing to open.
+pub(crate) fn open_entry_secrets(
     entry: &Entry,
     reader: &Reader,
     previous_commitment: Option<&[u8; 32]>,
@@ -147,73 +195,68 @@ pub fn open_entry_secrets(
             open_slot(slot, &reader.hpke_secret, &head.vault_id, head.index, new_generation, &aad)
                 .map_err(|_| SecretRefusal::SlotDoesNotOpen)?
         }
-        None => match reader.held {
-            Some(held) => held,
+        None => match &reader.held {
+            Some(held) => held.secret,
             None => return Ok(None),
         },
     };
-    if !commits(&head.vault_id, new_generation, &secret, &head.commitment) {
+    let new_keys = GenerationKeys::derive(&head.vault_id, new_generation, &secret);
+    if new_keys.commit != head.commitment {
         return Err(SecretRefusal::SlotCommitmentMismatch);
     }
-    let log_root = GenerationKeys::derive(&head.vault_id, new_generation, &secret).log_root;
 
-    let previous_secret = match &entry.previous_secret {
+    let previous_keys = match &entry.previous_secret {
         Some(sealed) => {
-            let g = entry::open_previous_secret(&log_root, &entry.through_slots(), sealed)
+            let g = entry::open_previous_secret(&new_keys.log_root, &entry.through_slots(), sealed)
                 .map_err(|_| SecretRefusal::PreviousSecretDoesNotOpen)?;
-            if let Some(commitment) = previous_commitment
-                && !commits(&head.vault_id, head.generation, &g, commitment)
-            {
+            let keys = GenerationKeys::derive(&head.vault_id, head.generation, &g);
+            if previous_commitment != Some(&keys.commit) {
                 return Err(SecretRefusal::PreviousSecretCommitmentMismatch);
             }
-            Some(g)
+            Some(keys)
         }
         None => None,
     };
     let name = match &entry.name {
         Some(sealed) => {
-            let plain = entry::open_name(&log_root, &entry.through_previous_secret(), sealed)
+            let plain = entry::open_name(&new_keys.log_root, &entry.through_previous_secret(), sealed)
                 .map_err(|_| SecretRefusal::NameDoesNotOpen)?;
             Some(entry::read_name(&plain).map_err(name_refusal)?.to_vec())
         }
         None => None,
     };
-    Ok(Some(EntrySecrets { new_secret: secret, previous_secret, name }))
+    Ok(Some(EntrySecrets { new_keys, previous_keys, name }))
 }
 
-/// §4.2: walks back from a secret the device holds. `changes` are the log's change entries, in any order;
-/// `commitments[g − 1]` is generation `g`'s. Returns `(g, G_g)` for every generation below `from_generation`,
-/// newest first, each checked against its commitment.
+/// §4.2: walks back from keys the device holds. `changes` are the log's change entries, in any order;
+/// `commitments[g − 1]` is generation `g`'s. Returns the keys of every generation below `from`'s, newest first, each
+/// checked against its commitment.
 pub fn walk_back(
-    vault_id: &[u8; 16],
-    from_generation: u32,
-    from_secret: &[u8; 32],
+    from: &GenerationKeys,
     changes: &[Entry],
     commitments: &[[u8; 32]],
-) -> Result<Vec<(u32, [u8; 32])>, SecretRefusal> {
+) -> Result<Vec<GenerationKeys>, SecretRefusal> {
+    let vault_id = from.vault_id;
     let commitment_of = |g: u32| (g as usize).checked_sub(1).and_then(|i| commitments.get(i));
-    match commitment_of(from_generation) {
-        Some(c) if commits(vault_id, from_generation, from_secret, c) => {}
-        _ => return Err(SecretRefusal::SlotCommitmentMismatch),
+    if commitment_of(from.generation) != Some(&from.commit) {
+        return Err(SecretRefusal::SlotCommitmentMismatch);
     }
-    let mut out = vec![];
-    let (mut generation, mut secret) = (from_generation, *from_secret);
-    while generation > 1 {
+    let mut out: Vec<GenerationKeys> = vec![];
+    let mut current = from.clone();
+    while current.generation > 1 {
         let entry = changes
             .iter()
-            .find(|e| e.head.kind == Kind::Change && e.head.generation == generation - 1)
+            .find(|e| e.head.kind == Kind::Change && e.head.generation == current.generation - 1)
             .ok_or(SecretRefusal::WalkBackEntryMissing)?;
         let sealed = entry.previous_secret.as_ref().ok_or(SecretRefusal::PreviousSecretDoesNotOpen)?;
-        let log_root = GenerationKeys::derive(vault_id, generation, &secret).log_root;
-        let previous = entry::open_previous_secret(&log_root, &entry.through_slots(), sealed)
+        let previous = entry::open_previous_secret(&current.log_root, &entry.through_slots(), sealed)
             .map_err(|_| SecretRefusal::PreviousSecretDoesNotOpen)?;
-        generation -= 1;
-        match commitment_of(generation) {
-            Some(c) if commits(vault_id, generation, &previous, c) => {}
-            _ => return Err(SecretRefusal::PreviousSecretCommitmentMismatch),
+        let keys = GenerationKeys::derive(&vault_id, current.generation - 1, &previous);
+        if commitment_of(keys.generation) != Some(&keys.commit) {
+            return Err(SecretRefusal::PreviousSecretCommitmentMismatch);
         }
-        out.push((generation, previous));
-        secret = previous;
+        out.push(keys.clone());
+        current = keys;
     }
     Ok(out)
 }

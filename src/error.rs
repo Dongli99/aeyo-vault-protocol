@@ -54,6 +54,8 @@ pub enum Error {
     BatchNumberZero,
     /// §5.1: the author's first batch has `prev` of 32 zero bytes.
     FirstBatchPrevNotZero,
+    /// §5.1: the keys given to seal belong to another vault than the batch's.
+    KeysOfAnotherVault,
     /// §13.3: the padded envelope is longer than 16 MiB, which no device writes.
     EnvelopeTooLarge,
 
