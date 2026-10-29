@@ -1,6 +1,6 @@
 {
   "kind": "log-service",
-  "about": "§6.4: the service's verdict on an entry. 'log' and 'applied' name the state: the entries of the log in log.json, the first 'applied' of them applied. 'party' is who authenticated the request, 'held' the code public keys R that some vault holds, 'entry' the bytes posted. The verdict is 'append', or a status (409, 403, 400) with the reason (a variant name). Each negative breaks one rule, except those named 'order', which break two and pin §6.4's order.",
+  "about": "§6.4: the service's verdict on an entry. 'log' and 'applied' name the state: the entries of the log in log.json, the first 'applied' of them applied. 'party' is who authenticated the request, 'held' the code public keys R that some vault holds, 'entry' the bytes posted. The verdict is 'append', or a status (410, 409, 403, 400) with the reason (a variant name). Each negative breaks one rule, except those named 'order', which break two and pin §6.4's order.",
   "vectors": [
     {
       "name": "appended: entry 0 of the main log, at its own state",
@@ -511,7 +511,7 @@
       }
     },
     {
-      "name": "400: an entry after an erase",
+      "name": "410: an entry after an erase",
       "log": "main",
       "applied": 6,
       "party": {
@@ -520,8 +520,36 @@
       "held": [],
       "entry": "0102d3ab75ff9597f440047b16e8f2f0aadb0000000000000006e7f5277109f42aef8ac20151c05c3908066bb2e1fe7652bcdcd93ec86058d9c9000000050192dea9277d90233d0a5a1e1eba08f3ce00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000045935f81602572d5c8de02f11e9f321379cc19eed2a2ae04f17d011af36788a00000300000000000000000000000000000000ed83ece737d7eb3c77899e1fdb3728b3bd785007ef73c4119f5ae61a8d1bfd37324c10d1afaf70d862d10b515580fdcdba117c01d18a709d8e280403ba79516cd38634f33b5f3d96e51dde7bca4c793292dea9277d90233d0a5a1e1eba08f3cef2e5e34cbe0ac789ad40742d6bb83b9ebdaca3dd622f79e79924b37cfbd9380c401e862f9b8c5d7d3324c19f81a9d93c62ddf0f60d9c81b97870f0f56ff833e1915d40b9212c112401fec38ac9177014c66f41cfd8f17f2c8ef1c759ffdf6aeb8b2641da2b6635d484fb60776a3640b3bc143ffc1cfff4f83b605c82c9f0e96dfbf58ecd96160e78b7ba6ca41f7a538ae4e5d615777b5fec84e535318a32a0394400d75368b99a27cd4317f90418f4871432cce9b40cd351dfdf0954f507a4399dea9c65258951aab1cf7aedc00894d05f0c0adb898f6a3778ff0c06c1638b6faaa3df704585ba5a1215adc209c1481e4f7dba98bcb1e829977b6cc75c1528ad0a14459d0c4fe406250a8b504e3bcfc10b13b22b0733ac4def283f36e1dacc0e",
       "verdict": {
-        "status": 400,
-        "reason": "AfterErase"
+        "status": 410,
+        "reason": "Erased"
+      }
+    },
+    {
+      "name": "410: an entry that does not parse, after an erase",
+      "log": "main",
+      "applied": 6,
+      "party": {
+        "device": "92dea9277d90233d0a5a1e1eba08f3ce"
+      },
+      "held": [],
+      "entry": "010203",
+      "verdict": {
+        "status": 410,
+        "reason": "Erased"
+      }
+    },
+    {
+      "name": "410: an entry that does not continue the head, after an erase: 410 comes before 409",
+      "log": "main",
+      "applied": 6,
+      "party": {
+        "device": "92dea9277d90233d0a5a1e1eba08f3ce"
+      },
+      "held": [],
+      "entry": "0102d3ab75ff9597f440047b16e8f2f0aadb000000000000000316c83866ade7825a0f8073dc3cccdb6058f8adada0aa8af2bf487475b621660f00000003015d703c2c33c7083fd6b0dd66a893940b000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008c558d2f29b121c3aeff105bd13057185b88dc86cdf373739a01f8cb897c05750109bd016504304e2cdb7f53bfc56ad870040ecfd858e689a1f4c40fc6516f001c44cec76e2930cd631ce4224ef3fbed7f20e77b8333d96c97d2dadb6ba5c833ee241d46b76fe5d6043f0639e06b3ca5bb7e63ec5a30ca1b605177c396474a46cb56ddce7c0e214c0bb3aa24e32c5e814166000500000000000000000000000000000000d16952085b99b668e0b4ef400e0eb4d1febf03e898a548c4ec7ab1b0986cb855aa4eb364ab5ba154861da70bc30a8504a32d023f5ab8fbf2828c77c0aa8120043f36221afc557b67dbe31bcd39c2b29109bd016504304e2cdb7f53bfc56ad870b694d93b2e122d707e572372a407a113cb945c17b36234185a249105d878b6318a44ec039c99431dbd6e3f6929b9965e03056128b593f1916e2f297e5ce0b153da28808993067291d4d74c80325576ad5d703c2c33c7083fd6b0dd66a893940b0021d2aeacb6eb794547ac21deeae0980bb537524f4271abb78ccf4da62e6a454892f7913f3227d077570434a30d446dd90533b635305a0a877adc0de7261269f794e85b9c9618d5a8998430c6e90f8c92dea9277d90233d0a5a1e1eba08f3ceff7bf4a892d9e594d07a5947ad41a207aa48249916649d8ebe5beec6beaee27b37a58b8c8c0c0fb6ab95533fccd18dd1d30632e5b1a34961646ad55159fabde2d8ddc9eefc5bac0d89bcaa298928f74f9af03e081e0b924a0efc370778219474eac237cc2b130ed6f11d95c3e6062958e5e0115217e78a8e7824e97b51118678f1c99c05e3c7973771d462e0242da1258bac82e1b5b3be8f66f2cd615d3d47368e477d594657473a92a5ac62f3c1f9213446f3eb2855ab401ba8b2bd24d27c8076829b3cf4a422bab6eac2243ce55a738b024f39245ad66f86af3e049e88ab835405d9ca8b744b7e99b3435e8988433c9ad8cb24fca9bdfe0aad639768966744af6084775ff6d527f580af4ea5f976bd10cb56fff05c67f5e71d73e5e81b5b68dd69e5762881b6e51704c6dca6f7617f55bc08a07ccd2c2e0a60ac7a7597a12e3f03c092970598fa7fdb30fe094d3b55db43ca81cdf511bb78229ed52b53f8cc2db272b4f68810b8535d2eeeb0a0146536",
+      "verdict": {
+        "status": 410,
+        "reason": "Erased"
       }
     },
     {

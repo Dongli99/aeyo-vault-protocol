@@ -102,16 +102,10 @@ pub struct Message {
 }
 
 /// §7: the sealed pairing message, the 32-byte encapsulated key then the ciphertext: HPKE PSK mode, `info` and
-/// `psk_id` both `pairing_info(m)`, an empty `aad`, `psk` = `s`. Refuses a member name outside 1 to 64 bytes of UTF-8
-/// with no zero byte, and a sealed message over 4096 bytes.
-pub fn seal_pairing(
-    pk_r: &[u8; 32],
-    m: &[u8; 16],
-    s: &[u8; 32],
-    entry_bytes: &[u8],
-    member_name: &[u8],
-    ikm_e: &[u8; 32],
-) -> Result<Vec<u8>, Error> {
+/// `psk_id` both `pairing_info(m)`, an empty `aad`, `psk` = `s`. `qr` is the code the member scanned, which gives the
+/// new device's HPKE key, `m` and `s`: the message goes to the screen's device and no other. Refuses a member name
+/// outside 1 to 64 bytes of UTF-8 with no zero byte, and a sealed message over 4096 bytes.
+pub fn seal_pairing(qr: &Qr, entry_bytes: &[u8], member_name: &[u8], ikm_e: &[u8; 32]) -> Result<Vec<u8>, Error> {
     let name = entry::name_plaintext(member_name)?;
     let sealed_len = 32 + 1 + 2 + entry_bytes.len() + 65 + crate::aead::TAG_LEN;
     let entry_len = u16::try_from(entry_bytes.len()).ok().filter(|_| sealed_len <= MESSAGE_MAX);
@@ -120,8 +114,8 @@ pub fn seal_pairing(
     plain.extend_from_slice(&entry_len.to_be_bytes());
     plain.extend_from_slice(entry_bytes);
     plain.extend_from_slice(&name);
-    let info = pairing_info(m);
-    let sealed = hpke_seal::seal_psk(pk_r, &info, &[], &plain, s, &info, ikm_e)?;
+    let info = pairing_info(&qr.m);
+    let sealed = hpke_seal::seal_psk(&qr.hpke, &info, &[], &plain, &qr.s, &info, ikm_e)?;
     Ok([sealed.enc.as_slice(), &sealed.ciphertext].concat())
 }
 

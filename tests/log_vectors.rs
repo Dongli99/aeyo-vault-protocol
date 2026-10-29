@@ -9,7 +9,7 @@ use aeyo_vault::{
     entry::{self, Actor, AddedDevice, Entry, Head, Kind},
     envelope::hash,
     log::{self, Party, State},
-    pairing, request,
+    pairing, request, rules,
     slot::{self, Reader, Recipient},
 };
 use common::*;
@@ -382,10 +382,17 @@ fn pairing() {
                 Err(e) => error_is(e),
             },
             "seal_pairing" => {
+                // The vector gives the three things the scanned code decides; the rest of the code is no input.
+                let qr = pairing::Qr {
+                    device_id: [0; 16],
+                    p256: [4; 65],
+                    hpke: unhex_n(s(&v, "pk_r")),
+                    s: unhex_n(s(&v, "s")),
+                    m: unhex_n(s(&v, "m")),
+                    name: "x".into(),
+                };
                 match pairing::seal_pairing(
-                    &unhex_n(s(&v, "pk_r")),
-                    &unhex_n(s(&v, "m")),
-                    &unhex_n(s(&v, "s")),
+                    &qr,
                     &unhex(s(&v, "entry")),
                     &unhex(s(&v, "member_name")),
                     &unhex_n(s(&v, "ikm_e")),
@@ -534,6 +541,35 @@ fn encoding() {
                 Ok(n) => assert_eq!(s(&v["result"], "value"), n.to_string(), "{name}"),
                 Err(e) => assert_eq!(v["result"]["error"], format!("{e:?}"), "{name}"),
             },
+            other => panic!("{name}: op {other}"),
+        }
+    }
+}
+
+// ---- rules.json ---------------------------------------------------------------------------------------------------
+
+#[test]
+fn rules_vectors() {
+    for v in vectors("rules.json", "rules") {
+        let name = s(&v, "name");
+        let ids = |key: &str| -> Vec<[u8; 16]> {
+            v[key].as_array().unwrap().iter().map(|i| unhex_n(i.as_str().unwrap())).collect()
+        };
+        match s(&v, "op") {
+            "removal_set" => {
+                let state = |key: &str| state_at(s(&v, "log"), v[key].as_u64().unwrap() as usize);
+                let got = rules::removal_set(&state("shown"), &state("current"), &ids("chosen"));
+                assert_eq!(got, ids("result"), "{name}");
+            }
+            "writer_stops" => {
+                let state = state_at(s(&v, "log"), v["current"].as_u64().unwrap() as usize);
+                let got = rules::writer_stops(&state, &party_of(&v["writer"]));
+                assert_eq!(got, v["result"].as_bool().unwrap(), "{name}");
+            }
+            "rotation_due" => {
+                let got = rules::rotation_due(&Entry::parse(&unhex(s(&v, "entry"))).unwrap());
+                assert_eq!(got, v["result"].as_bool().unwrap(), "{name}");
+            }
             other => panic!("{name}: op {other}"),
         }
     }

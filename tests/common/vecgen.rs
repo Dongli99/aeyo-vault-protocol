@@ -358,6 +358,12 @@ pub fn flip_s(sig: &Signature) -> [u8; 64] {
     out
 }
 
+/// A deterministic (RFC 6979) signature as a platform gives it: `s` in either half.
+pub fn sign_raw(sk: &SigningKey, message: &[u8]) -> [u8; 64] {
+    let sig: Signature = sk.sign(message);
+    sig.to_bytes().into()
+}
+
 /// A deterministic (RFC 6979) signature with `s` in the low half, the form an entry carries.
 pub fn sign_low_s(sk: &SigningKey, message: &[u8]) -> [u8; 64] {
     let sig: Signature = sk.sign(message);

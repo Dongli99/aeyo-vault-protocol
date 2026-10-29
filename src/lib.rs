@@ -20,6 +20,8 @@ pub mod log;
 pub mod pairing;
 pub mod recovery;
 pub mod request;
+pub mod rules;
 pub mod slot;
+pub mod writer;
 
 pub use error::Error;

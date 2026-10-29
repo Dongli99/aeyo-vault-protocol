@@ -135,9 +135,11 @@ pub enum Party {
     Code,
 }
 
-/// §6.4: why an entry is not appended, as the service answers it, in this order: `409`, `403`, `400`.
+/// §6.4: why an entry is not appended, as the service answers it, in this order: `410`, `409`, `403`, `400`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reject {
+    /// `410`: the log ends in an erase, and nothing follows it.
+    Erased,
     Moved(Moved),
     Forbidden(Forbidden),
     Invalid(Invalid),
@@ -146,6 +148,7 @@ pub enum Reject {
 impl Reject {
     pub fn status(&self) -> u16 {
         match self {
+            Reject::Erased => 410,
             Reject::Moved(_) => 409,
             Reject::Forbidden(_) => 403,
             Reject::Invalid(_) => 400,
@@ -154,6 +157,7 @@ impl Reject {
 
     pub fn reason(&self) -> String {
         match self {
+            Reject::Erased => "Erased".into(),
             Reject::Moved(r) => format!("{r:?}"),
             Reject::Forbidden(r) => format!("{r:?}"),
             Reject::Invalid(r) => format!("{r:?}"),
@@ -199,8 +203,6 @@ pub enum Forbidden {
 pub enum Invalid {
     Malformed(ParseError),
     VaultMismatch,
-    /// Nothing follows an erase.
-    AfterErase,
     /// Genesis at an index other than the first, or a change or erase as the first entry.
     KindNotExpected,
     /// The entry's generation is not the current one (`1` for genesis).
@@ -230,6 +232,11 @@ fn invalid(i: Invalid) -> Reject {
     Reject::Invalid(i)
 }
 
+/// 410: nothing follows an erase.
+fn gone(state: &State) -> Option<Reject> {
+    state.erased.then_some(Reject::Erased)
+}
+
 /// 409: the head has moved.
 fn moved(state: &State, index: u64, prev: &[u8]) -> Option<Reject> {
     if index != state.entries {
@@ -246,6 +253,9 @@ pub fn service_verdict(
     party: &Party,
     code_key_held: &dyn Fn(&[u8; 32]) -> bool,
 ) -> Result<Entry, Reject> {
+    if let Some(r) = gone(state) {
+        return Err(r);
+    }
     // The index and `prev` sit at fixed offsets of a format-1 entry, so `409` can come before the rest is read.
     if bytes.first() == Some(&entry::FORMAT_VERSION) && bytes.len() >= 58 {
         let index = u64::from_be_bytes(bytes[18..26].try_into().expect("8 bytes"));
@@ -254,16 +264,37 @@ pub fn service_verdict(
         }
     }
     let entry = Entry::parse(bytes).map_err(|e| invalid(Invalid::Malformed(e)))?;
-    check(state, &entry, party, code_key_held)?;
+    check(state, &entry, party, code_key_held, true)?;
     Ok(entry)
 }
 
-/// Every check of §6.4 on a parsed entry, in its order: `409`, `403`, `400`.
-fn check(state: &State, entry: &Entry, party: &Party, code_key_held: &dyn Fn(&[u8; 32]) -> bool) -> Result<(), Reject> {
+/// §6.4 on an entry its actor has not signed yet: every check but the signature, so that a writer learns of a
+/// refusal before it asks the person to authenticate (§4.1). The code proof, which the writer makes, is checked.
+pub fn unsigned_verdict(
+    state: &State,
+    entry: &Entry,
+    party: &Party,
+    code_key_held: &dyn Fn(&[u8; 32]) -> bool,
+) -> Result<(), Reject> {
+    check(state, entry, party, code_key_held, false)
+}
+
+/// Every check of §6.4 on a parsed entry, in its order: `410`, `409`, `403`, `400`. `signed` is whether the actor's
+/// signature is checked.
+fn check(
+    state: &State,
+    entry: &Entry,
+    party: &Party,
+    code_key_held: &dyn Fn(&[u8; 32]) -> bool,
+    signed: bool,
+) -> Result<(), Reject> {
+    if let Some(r) = gone(state) {
+        return Err(r);
+    }
     if let Some(r) = moved(state, entry.head.index, &entry.head.prev) {
         return Err(r);
     }
-    if let Some(f) = forbidden(state, entry, party) {
+    if let Some(f) = forbidden(state, entry, party, signed) {
         return Err(Reject::Forbidden(f));
     }
     if let Some(i) = invalid_entry(state, entry, code_key_held) {
@@ -290,12 +321,12 @@ fn member_checks(state: &State, bytes: &[u8]) -> Result<Entry, Stop> {
         Actor::Device(id) => Party::Device(id),
         Actor::Code => Party::Code,
     };
-    check(state, &entry, &party, &|_| false).map_err(Stop::Rejected)?;
+    check(state, &entry, &party, &|_| false, true).map_err(Stop::Rejected)?;
     Ok(entry)
 }
 
 /// 403: the actor and its authority.
-fn forbidden(state: &State, entry: &Entry, party: &Party) -> Option<Forbidden> {
+fn forbidden(state: &State, entry: &Entry, party: &Party, signed: bool) -> Option<Forbidden> {
     let head = &entry.head;
     let message = entry.signed_message();
     let actor_matches = match (&head.actor, party) {
@@ -311,17 +342,19 @@ fn forbidden(state: &State, entry: &Entry, party: &Party) -> Option<Forbidden> {
             let Some(member) = state.members.iter().find(|m| m.id == *id) else {
                 return Some(Forbidden::ActorNotCurrent);
             };
-            match ecdsa::verify_p256_low_s(&member.p256, &message, &entry.signature) {
-                Ok(()) => {}
-                Err(Error::EcdsaHighS) => return Some(Forbidden::SignatureHighS),
-                Err(_) => return Some(Forbidden::SignatureInvalid),
+            if signed {
+                match ecdsa::verify_p256_low_s(&member.p256, &message, &entry.signature) {
+                    Ok(()) => {}
+                    Err(Error::EcdsaHighS) => return Some(Forbidden::SignatureHighS),
+                    Err(_) => return Some(Forbidden::SignatureInvalid),
+                }
             }
         }
         Actor::Code => {
             // Genesis is signed under the R it sets; every other entry under the R the log holds.
             let r = if head.kind == Kind::Genesis { Some(head.new_code_sign) } else { state.code.map(|c| c.signing) };
             let Some(r) = r else { return Some(Forbidden::ActorNotCurrent) };
-            if eddsa::verify(&r, &message, &entry.signature).is_err() {
+            if signed && eddsa::verify(&r, &message, &entry.signature).is_err() {
                 return Some(Forbidden::SignatureInvalid);
             }
         }
@@ -366,9 +399,6 @@ fn invalid_entry(state: &State, entry: &Entry, code_key_held: &dyn Fn(&[u8; 32])
     let head = &entry.head;
     if head.vault_id != state.vault_id {
         return Some(Invalid::VaultMismatch);
-    }
-    if state.erased {
-        return Some(Invalid::AfterErase);
     }
     if (head.kind == Kind::Genesis) != (state.entries == 0) {
         return Some(Invalid::KindNotExpected);
