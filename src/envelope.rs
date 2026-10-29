@@ -12,6 +12,8 @@ const INNER_PREFIX_LEN: usize = 1 + 1 + 32 + 4;
 const SIGNATURE_LEN: usize = 64;
 /// §5.4: below this, every envelope is this long.
 pub const FLOOR: u64 = 4096;
+/// §13.3: the service accepts every envelope up to 16 MiB, and a device writes none longer.
+pub const MAX_ENVELOPE: u64 = 16 << 20;
 
 /// §5.4: the length an envelope of unpadded length `l` is padded to. `l` is below `2^62`: a payload is a `u32`.
 pub fn size_class(l: u64) -> u64 {
@@ -116,6 +118,7 @@ pub fn hash(bytes: &[u8]) -> [u8; 32] {
 
 /// §5.1, §5.3: pads a signed batch to its size class and seals it under `generation`'s `batch_root`, with the
 /// fresh 32 random bytes `r`. `signature` is the author's ECDSA P-256 `r ‖ s` over `Batch::signed_message`.
+/// Refuses `n = 0`, a first batch whose `prev` is not zeros, and an envelope past 16 MiB once padded.
 pub fn seal_batch(
     batch: &Batch,
     generation: u32,
@@ -123,11 +126,21 @@ pub fn seal_batch(
     batch_root: &[u8; 32],
     signature: &[u8; 64],
 ) -> Result<Vec<u8>, Error> {
+    if batch.n == 0 {
+        return Err(Error::BatchNumberZero);
+    }
+    if batch.n == 1 && batch.prev != [0u8; 32] {
+        return Err(Error::FirstBatchPrevNotZero);
+    }
     let header = Header { vault_id: batch.vault_id, generation, d: batch.d, n: batch.n, r: *r }.encode();
     let mut inner = batch.inner_prefix()?;
     inner.extend_from_slice(signature);
     let unpadded = (HEADER_LEN + inner.len() + aead::TAG_LEN) as u64;
-    let padded_inner = size_class(unpadded) as usize - HEADER_LEN - aead::TAG_LEN;
+    let class = size_class(unpadded);
+    if class > MAX_ENVELOPE {
+        return Err(Error::EnvelopeTooLarge);
+    }
+    let padded_inner = class as usize - HEADER_LEN - aead::TAG_LEN;
     inner.resize(padded_inner, 0);
 
     let sealed = aead::seal_object(&derive::object_key(batch_root, r), &header, &inner);
@@ -166,6 +179,8 @@ pub struct Opened {
 pub enum Refusal {
     /// The vault id is not this vault's.
     VaultMismatch,
+    /// `n` is 0: batch numbers start at 1 (§5.1).
+    BatchNumberZero,
     /// The envelope, or a field in it, is longer than the bytes it has.
     FieldsOverrun,
     /// The seal does not open under the generation's key, or a byte was changed (§4.3).
@@ -200,7 +215,7 @@ pub enum Verdict {
 /// §5.1: the verdict on an envelope that arrived. `lookup` is called once, with the clear header, to select the
 /// keys. A hold is decided from the bytes alone, wherever they are first known: a version or kind this build does
 /// not know is held before anything else is read of it. Where an envelope breaks more than one rule, the first
-/// in this order is its reason: vault id, seal, overrun, size class, padding, signature.
+/// in this order is its reason: vault id, `n`, seal, overrun, size class, padding, signature.
 pub fn open_batch(envelope: &[u8], vault_id: &[u8; 16], lookup: impl FnOnce(&Header) -> Lookup) -> Verdict {
     if envelope.first().is_some_and(|&v| v != FORMAT_VERSION) {
         return Verdict::Hold(Hold::UnknownFormatVersion);
@@ -214,6 +229,9 @@ pub fn open_batch(envelope: &[u8], vault_id: &[u8; 16], lookup: impl FnOnce(&Hea
     let header = Header::decode(envelope);
     if header.vault_id != *vault_id {
         return Verdict::Refuse(Refusal::VaultMismatch);
+    }
+    if header.n == 0 {
+        return Verdict::Refuse(Refusal::BatchNumberZero);
     }
     let (batch_root, author_key) = match lookup(&header) {
         Lookup::Keys { batch_root, author_key } => (batch_root, author_key),

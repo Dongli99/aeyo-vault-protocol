@@ -252,7 +252,7 @@ checks, since libsodium's unreleased `master` has moved to the cofactored one. T
 |---|---|---|
 | SHA-256, HKDF, ChaCha20-Poly1305, Ed25519 signing (from a 32-byte seed), ECDSA P-256 verification | `ring` 0.17 | Not established by this draft. To be confirmed for the pre-launch audit. |
 | Ed25519 verification (§4.5): point decoding, the small-order test, the equation | `curve25519-dalek` 5 | Not established by this draft. |
-| P-256 point decompression and validation (SEC 1 §2.3.4) | RustCrypto `p256` 0.13, `PublicKey::from_sec1_bytes` | Not established by this draft. |
+| P-256 point decompression and validation (SEC 1 §2.3.4) | RustCrypto `p256` 0.14, `PublicKey::from_sec1_bytes` | Not established by this draft. |
 | HPKE (RFC 9180) | `rust-hpke` (`hpke` 0.15.1) | **No published audit.** Its README: *"To the authors' knowledge, nobody has performed a paid audit of this crate."* |
 
 The crate takes HPKE from `rust-hpke`, which seals with an ephemeral key derived from the 32 random bytes it is given,
@@ -300,9 +300,9 @@ the author from the request anyway (§3).
 **An envelope whose format version, object kind, inner version or inner kind this build does not know is held, not
 refused:** the device keeps it unapplied, in arrival order, reports nothing, and records no `(d, n)` for it, so a build
 that knows the format opens it later. Only a malformed value at a version the build knows is a fault. **A member MUST
-refuse an envelope** whose vault id is not this vault's; whose fields overrun its length; whose padding is not all zero
-bytes; or **whose length is not the size class of its unpadded length** (§5.4), which is 78, plus the inner plaintext
-through the signature, plus 16. So each signed batch has exactly one valid length.
+refuse an envelope** whose vault id is not this vault's; whose `n` is 0; whose fields overrun its length; whose padding
+is not all zero bytes; or **whose length is not the size class of its unpadded length** (§5.4), which is 78, plus the
+inner plaintext through the signature, plus 16. So each signed batch has exactly one valid length.
 
 ### 5.2 What is signed
 
@@ -896,5 +896,5 @@ O2: only the code's entry sets code keys, each new key proves itself, and no rem
 - RFC 2119 and RFC 8174 (key words); RFC 4648 §5 (base64url); RFC 5869 (HKDF); RFC 7748 §5 (X25519); RFC 8032 §5.1.3,
   §5.1.5, §5.1.7 (EdDSA); RFC 8439 (ChaCha20-Poly1305); RFC 9180 §5.1, §5.1.2, §7, §7.1.3, §9.2.3, Appendix A (HPKE);
   RFC 9458 §2.1 (Oblivious HTTP).
-- OkHttp, `BridgeInterceptor`. `ring` 0.17 documentation (docs.rs); RustCrypto `p256` 0.13 and `elliptic-curve`
+- OkHttp, `BridgeInterceptor`. `ring` 0.17 documentation (docs.rs); RustCrypto `p256` 0.14 and `elliptic-curve`
   documentation; `rust-hpke` (`hpke` 0.15.1) and `hpke-rs` (0.8.0) documentation and READMEs.

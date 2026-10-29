@@ -9,10 +9,10 @@ publish = false
 [dependencies]
 curve25519-dalek = { version = "5.0.0", default-features = false }
 hpke = { version = "0.15.1", default-features = false, features = ["alloc", "x25519", "chacha"] }
-p256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
+p256 = { version = "0.14", default-features = false, features = ["arithmetic"] }
 ring = "0.17.14"
 
 [dev-dependencies]
-p256 = { version = "0.13", default-features = false, features = ["arithmetic", "ecdsa"] }
+p256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 x25519-dalek = { version = "3.0.0", default-features = false, features = ["static_secrets"] }

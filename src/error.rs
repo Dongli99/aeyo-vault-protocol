@@ -49,6 +49,12 @@ pub enum Error {
 
     /// §5.1: a payload longer than the envelope's `u32` length can hold.
     PayloadTooLong,
+    /// §5.1: `n` is 0; batch numbers start at 1.
+    BatchNumberZero,
+    /// §5.1: the author's first batch has `prev` of 32 zero bytes.
+    FirstBatchPrevNotZero,
+    /// §13.3: the padded envelope is longer than 16 MiB, which no device writes.
+    EnvelopeTooLarge,
 
     /// §8.1 Typing: a character that is not in the alphabet after folding.
     CodeInvalidCharacter,

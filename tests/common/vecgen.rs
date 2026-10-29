@@ -279,7 +279,7 @@ fn p256_key(label: &str) -> SigningKey {
 }
 
 fn public_key(sk: &SigningKey) -> [u8; 65] {
-    sk.verifying_key().to_encoded_point(false).as_bytes().try_into().unwrap()
+    sk.verifying_key().to_sec1_point(false).as_bytes().try_into().unwrap()
 }
 
 fn sec1() -> Value {
@@ -361,7 +361,7 @@ fn flip_s(sig: &Signature) -> [u8; 64] {
 /// A deterministic (RFC 6979) signature with `s` in the low half, the form an entry carries.
 pub fn sign_low_s(sk: &SigningKey, message: &[u8]) -> [u8; 64] {
     let sig: Signature = sk.sign(message);
-    let sig = sig.normalize_s().unwrap_or(sig);
+    let sig = sig.normalize_s();
     sig.to_bytes().into()
 }
 
@@ -370,7 +370,7 @@ fn ecdsa_vectors() -> Value {
     let pk = public_key(&sk);
     let message = stream("ecdsa message", 64);
     let sig: Signature = sk.sign(&message);
-    let low = sig.normalize_s().unwrap_or(sig);
+    let low = sig.normalize_s();
     let low_bytes: [u8; 64] = low.to_bytes().into();
     let high_bytes = flip_s(&low);
 
@@ -589,7 +589,7 @@ fn positive(f: &Fixture, name: &str, n: u64, prev: [u8; 32], payload_len: usize,
     let batch = envelope::Batch { vault_id: f.vault_id, d: f.d, n, prev, payload: &payload };
     let m = batch.signed_message().unwrap();
     let sig: Signature = f.sk.sign(&m);
-    let sig_bytes: [u8; 64] = if high_s { flip_s(&sig.normalize_s().unwrap_or(sig)) } else { sig.to_bytes().into() };
+    let sig_bytes: [u8; 64] = if high_s { flip_s(&sig.normalize_s()) } else { sig.to_bytes().into() };
     let sealed = envelope::seal_batch(&batch, f.generation, &r, &f.batch_root, &sig_bytes).unwrap();
     let hash = batch.hash().unwrap();
     let unpadded = (envelope::HEADER_LEN + 38 + payload_len + 64 + 16) as u64;
@@ -832,10 +832,59 @@ fn envelope_vectors() -> Value {
         &f.vault_id,
         refuse("SignatureInvalid"),
     );
+    let zero_batch = envelope::Batch { vault_id: f.vault_id, d: f.d, n: 0, prev, payload: &payload };
+    let zero_sig: [u8; 64] = {
+        let s: Signature = f.sk.sign(&zero_batch.signed_message().unwrap());
+        s.to_bytes().into()
+    };
+    neg(
+        "refuse: n is 0, signed and sealed as if it were a batch number",
+        raw_envelope(&f, 0, &r, &inner_with(&zero_sig, class_inner(0), 0)),
+        ok_lookup.clone(),
+        &f.vault_id,
+        refuse("BatchNumberZero"),
+    );
 
     file(
         "envelope",
         "§5: 'accept' vectors give every input and every derived byte; the others give an envelope, the vault it arrives at, the keys its header selects ('lookup': keys, 'unreachable' or 'not-member'), and the verdict: a refusal with its reason, or a hold. Each negative breaks one rule.",
+        v,
+    )
+}
+
+// ---- envelope-seal.json: §5.1, §13.3 ---------------------------------------------------------------------------
+
+fn envelope_seal_vectors() -> Value {
+    let f = fixture();
+    let signature: [u8; 64] = seed("envelope-seal signature, not verified");
+    let r: [u8; 32] = seed("envelope-seal r");
+    let mut v = vec![];
+    let mut case = |name: &str, n: u64, prev: [u8; 32], payload_zeros: usize| {
+        let payload = vec![0u8; payload_zeros];
+        let batch = envelope::Batch { vault_id: f.vault_id, d: f.d, n, prev, payload: &payload };
+        let result = match envelope::seal_batch(&batch, f.generation, &r, &f.batch_root, &signature) {
+            Ok(e) => json!({
+                "envelope_length": e.len(), "envelope_sha256": hex(digest::digest(&digest::SHA256, &e).as_ref()),
+            }),
+            Err(e) => json!({ "error": err_name(e) }),
+        };
+        v.push(json!({
+            "name": name, "vault_id": hex(&f.vault_id), "d": hex(&f.d), "n": n, "prev": hex(&prev),
+            "payload_zeros": payload_zeros, "generation": f.generation, "batch_root": hex(&f.batch_root), "r": hex(&r),
+            "signature": hex(&signature), "seal": result,
+        }));
+    };
+    // The envelope is 196 bytes longer than its payload, before padding.
+    const OVERHEAD: usize = 78 + 38 + 64 + 16;
+    case("n = 0 is refused", 0, [0; 32], 10);
+    case("n = 1 with a prev that is not zeros is refused", 1, [1; 32], 10);
+    case("n = 2 with a prev of zeros is sealed: only the first batch is held to it", 2, [0; 32], 10);
+    case("unpadded length 2^24 - 1 pads to 16 MiB exactly: sealed", 3, [7; 32], (1 << 24) - 1 - OVERHEAD);
+    case("unpadded length 2^24 is already a class, 16 MiB: sealed", 3, [7; 32], (1 << 24) - OVERHEAD);
+    case("unpadded length 2^24 + 1 pads to 16 MiB + 512 KiB: refused", 3, [7; 32], (1 << 24) + 1 - OVERHEAD);
+    file(
+        "envelope-seal",
+        "§5.1, §13.3: the writer's refusals at seal. A payload is given as a count of zero bytes; the sealed result is given as its length and SHA-256, since an envelope at the 16 MiB boundary is too long for a vector. The signature is not verified here.",
         v,
     )
 }
@@ -911,6 +960,7 @@ pub fn all() -> Vec<(&'static str, Value)> {
         ("ed25519.json", ed25519()),
         ("size-class.json", size_class()),
         ("envelope.json", envelope_vectors()),
+        ("envelope-seal.json", envelope_seal_vectors()),
         ("recovery.json", recovery_vectors()),
     ]
 }

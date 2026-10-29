@@ -221,7 +221,7 @@ struct Rig {
 impl Rig {
     fn new() -> Rig {
         let sk = SigningKey::from_bytes(&[0x42u8; 32].into()).unwrap();
-        let pk = sk.verifying_key().to_encoded_point(false).as_bytes().try_into().unwrap();
+        let pk = sk.verifying_key().to_sec1_point(false).as_bytes().try_into().unwrap();
         Rig { vault_id: [1; 16], batch_root: [2; 32], sk, pk }
     }
 

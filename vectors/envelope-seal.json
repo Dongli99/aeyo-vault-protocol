@@ -1,0 +1,99 @@
+{
+  "kind": "envelope-seal",
+  "about": "§5.1, §13.3: the writer's refusals at seal. A payload is given as a count of zero bytes; the sealed result is given as its length and SHA-256, since an envelope at the 16 MiB boundary is too long for a vector. The signature is not verified here.",
+  "vectors": [
+    {
+      "name": "n = 0 is refused",
+      "vault_id": "bb8f4c79de88d458dc84c0e95610eabf",
+      "d": "31ff9d350816b6655cdb2733fa168c80",
+      "n": 0,
+      "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+      "payload_zeros": 10,
+      "generation": 2,
+      "batch_root": "4a11dac70b00dcbd317d17dde5cec142def2e5b86f0ae1ad0972a84c5ce41c70",
+      "r": "4b5ee41c21e33e474444746ee5464fed9191162b4fac8765393cc6d6fb109edc",
+      "signature": "9d0b1d39885a48b9a4eed2cd0bf1e20426de47a75e2bb12144a56e4d624bc8830195999b520bb9eb7061ef231671de6eb821a8461546bc8c0890919e48875805",
+      "seal": {
+        "error": "BatchNumberZero"
+      }
+    },
+    {
+      "name": "n = 1 with a prev that is not zeros is refused",
+      "vault_id": "bb8f4c79de88d458dc84c0e95610eabf",
+      "d": "31ff9d350816b6655cdb2733fa168c80",
+      "n": 1,
+      "prev": "0101010101010101010101010101010101010101010101010101010101010101",
+      "payload_zeros": 10,
+      "generation": 2,
+      "batch_root": "4a11dac70b00dcbd317d17dde5cec142def2e5b86f0ae1ad0972a84c5ce41c70",
+      "r": "4b5ee41c21e33e474444746ee5464fed9191162b4fac8765393cc6d6fb109edc",
+      "signature": "9d0b1d39885a48b9a4eed2cd0bf1e20426de47a75e2bb12144a56e4d624bc8830195999b520bb9eb7061ef231671de6eb821a8461546bc8c0890919e48875805",
+      "seal": {
+        "error": "FirstBatchPrevNotZero"
+      }
+    },
+    {
+      "name": "n = 2 with a prev of zeros is sealed: only the first batch is held to it",
+      "vault_id": "bb8f4c79de88d458dc84c0e95610eabf",
+      "d": "31ff9d350816b6655cdb2733fa168c80",
+      "n": 2,
+      "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+      "payload_zeros": 10,
+      "generation": 2,
+      "batch_root": "4a11dac70b00dcbd317d17dde5cec142def2e5b86f0ae1ad0972a84c5ce41c70",
+      "r": "4b5ee41c21e33e474444746ee5464fed9191162b4fac8765393cc6d6fb109edc",
+      "signature": "9d0b1d39885a48b9a4eed2cd0bf1e20426de47a75e2bb12144a56e4d624bc8830195999b520bb9eb7061ef231671de6eb821a8461546bc8c0890919e48875805",
+      "seal": {
+        "envelope_length": 4096,
+        "envelope_sha256": "b7cd79792dc4c4899a5158634fe483a699b5fcd90fc43c9ffab9ca761756aac2"
+      }
+    },
+    {
+      "name": "unpadded length 2^24 - 1 pads to 16 MiB exactly: sealed",
+      "vault_id": "bb8f4c79de88d458dc84c0e95610eabf",
+      "d": "31ff9d350816b6655cdb2733fa168c80",
+      "n": 3,
+      "prev": "0707070707070707070707070707070707070707070707070707070707070707",
+      "payload_zeros": 16777019,
+      "generation": 2,
+      "batch_root": "4a11dac70b00dcbd317d17dde5cec142def2e5b86f0ae1ad0972a84c5ce41c70",
+      "r": "4b5ee41c21e33e474444746ee5464fed9191162b4fac8765393cc6d6fb109edc",
+      "signature": "9d0b1d39885a48b9a4eed2cd0bf1e20426de47a75e2bb12144a56e4d624bc8830195999b520bb9eb7061ef231671de6eb821a8461546bc8c0890919e48875805",
+      "seal": {
+        "envelope_length": 16777216,
+        "envelope_sha256": "41cced03751bd3edc328fae69cdf5522414e3d970beda42f2a6d7ae9ccbc776c"
+      }
+    },
+    {
+      "name": "unpadded length 2^24 is already a class, 16 MiB: sealed",
+      "vault_id": "bb8f4c79de88d458dc84c0e95610eabf",
+      "d": "31ff9d350816b6655cdb2733fa168c80",
+      "n": 3,
+      "prev": "0707070707070707070707070707070707070707070707070707070707070707",
+      "payload_zeros": 16777020,
+      "generation": 2,
+      "batch_root": "4a11dac70b00dcbd317d17dde5cec142def2e5b86f0ae1ad0972a84c5ce41c70",
+      "r": "4b5ee41c21e33e474444746ee5464fed9191162b4fac8765393cc6d6fb109edc",
+      "signature": "9d0b1d39885a48b9a4eed2cd0bf1e20426de47a75e2bb12144a56e4d624bc8830195999b520bb9eb7061ef231671de6eb821a8461546bc8c0890919e48875805",
+      "seal": {
+        "envelope_length": 16777216,
+        "envelope_sha256": "29bb7510a4e325b1989ea3f7879f8f7d9c3bf508dd32b8733ed547ed5a2a6236"
+      }
+    },
+    {
+      "name": "unpadded length 2^24 + 1 pads to 16 MiB + 512 KiB: refused",
+      "vault_id": "bb8f4c79de88d458dc84c0e95610eabf",
+      "d": "31ff9d350816b6655cdb2733fa168c80",
+      "n": 3,
+      "prev": "0707070707070707070707070707070707070707070707070707070707070707",
+      "payload_zeros": 16777021,
+      "generation": 2,
+      "batch_root": "4a11dac70b00dcbd317d17dde5cec142def2e5b86f0ae1ad0972a84c5ce41c70",
+      "r": "4b5ee41c21e33e474444746ee5464fed9191162b4fac8765393cc6d6fb109edc",
+      "signature": "9d0b1d39885a48b9a4eed2cd0bf1e20426de47a75e2bb12144a56e4d624bc8830195999b520bb9eb7061ef231671de6eb821a8461546bc8c0890919e48875805",
+      "seal": {
+        "error": "EnvelopeTooLarge"
+      }
+    }
+  ]
+}

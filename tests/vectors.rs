@@ -172,6 +172,37 @@ fn size_class() {
     }
 }
 
+#[test]
+fn envelope_seal() {
+    for v in vectors("envelope-seal.json", "envelope-seal") {
+        let name = s(&v, "name");
+        let payload = vec![0u8; v["payload_zeros"].as_u64().unwrap() as usize];
+        let batch = Batch {
+            vault_id: unhex_n(s(&v, "vault_id")),
+            d: unhex_n(s(&v, "d")),
+            n: v["n"].as_u64().unwrap(),
+            prev: unhex_n(s(&v, "prev")),
+            payload: &payload,
+        };
+        let got = envelope::seal_batch(
+            &batch,
+            v["generation"].as_u64().unwrap() as u32,
+            &unhex_n(s(&v, "r")),
+            &unhex_n(s(&v, "batch_root")),
+            &unhex_n(s(&v, "signature")),
+        );
+        let want = &v["seal"];
+        match got {
+            Ok(e) => {
+                assert_eq!(e.len() as u64, want["envelope_length"].as_u64().unwrap(), "{name}");
+                let sha = ring::digest::digest(&ring::digest::SHA256, &e);
+                assert_eq!(hex(sha.as_ref()), s(want, "envelope_sha256"), "{name}");
+            }
+            Err(e) => assert_eq!(want["error"], format!("{e:?}"), "{name}"),
+        }
+    }
+}
+
 fn lookup_of(v: &Value) -> Lookup {
     match &v["lookup"] {
         Value::String(x) if x == "unreachable" => Lookup::Unreachable,

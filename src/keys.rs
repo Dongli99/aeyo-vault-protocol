@@ -1,7 +1,7 @@
 //! §4.4: X25519 key validity. §4.6: SEC1 decompression and validation of a P-256 key.
 
 use crate::Error;
-use p256::{PublicKey, elliptic_curve::sec1::ToEncodedPoint};
+use p256::{PublicKey, elliptic_curve::sec1::ToSec1Point};
 
 /// The two points of order 8 that libsodium's `has_small_order` lists (1.0.18), as little-endian `u`.
 const ORDER_8: [[u8; 32]; 2] = [
@@ -73,6 +73,6 @@ pub fn validate_p256_uncompressed(key: &[u8; 65]) -> Result<(), Error> {
 fn uncompressed(sec1: &[u8]) -> Result<[u8; 65], Error> {
     let key = PublicKey::from_sec1_bytes(sec1).map_err(|_| Error::P256PointInvalid)?;
     let mut out = [0u8; 65];
-    out.copy_from_slice(key.to_encoded_point(false).as_bytes());
+    out.copy_from_slice(key.to_sec1_point(false).as_bytes());
     Ok(out)
 }

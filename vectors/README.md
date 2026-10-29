@@ -22,6 +22,7 @@ second implementation, such as the vault service, can be held to the same ones. 
 | `ed25519.json` | `ed25519` | §4.5: the one verification rule, each of its four checks, and Chalkias et al.'s twelve cases |
 | `size-class.json` | `size-class` | §5.4: the padded length of an unpadded one |
 | `envelope.json` | `envelope` | §5: envelopes end to end, and each refusal and hold |
+| `envelope-seal.json` | `envelope-seal` | §5.1, §13.3: the writer's refusals at seal (`n = 0`, a first batch's `prev`), and the 16 MiB boundary |
 | `recovery.json` | `recovery` | §8.1, §8.2: typed input to the stored form, and the keys a code derives |
 
 **Two conventions.** An X25519 secret is given as RFC 7748 §5 clamps it; RFC 9180 Appendix A lists the same scalar
