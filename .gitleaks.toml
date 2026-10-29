@@ -1,0 +1,14 @@
+# The two vendored files below hold other people's published test keys, labelled `key`: RFC 9180 Appendix A and
+# Wycheproof's ChaCha20-Poly1305 vectors (see vectors/external/SOURCE.md). The generic-api-key rule reads them as
+# credentials. Nothing else is exempt, and no other rule.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "published test vectors from RFC 9180 and Wycheproof"
+targetRules = ["generic-api-key"]
+paths = [
+  '''^vectors/external/rfc9180-appendix-a\.json$''',
+  '''^vectors/external/chacha20_poly1305_test\.json$''',
+]

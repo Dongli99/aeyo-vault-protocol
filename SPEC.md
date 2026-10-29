@@ -222,9 +222,8 @@ Every member holds the same secret for a generation (§4.2), so every member rea
   `u` of RFC 7748 §5, have the top bit 0, `u < p = 2^255 − 19`, and `u` is not of low order: not 0, 1, `p − 1`, or
   either point of order 8 that libsodium lists (`has_small_order`, 1.0.18). The vectors carry each of these encodings.
 - **One deviation, recorded.** A new device's HPKE key serves PSK mode for its one pairing message, then base mode for
-  its slots. RFC 9180 §9.2.3 allows that, noting *"no formal proof of security"* for modes used in parallel and relying
-  on *"domain separation using the suite_id variable"*. A separate key would cost 32 bytes in the QR code, so this spec
-  accepts the deviation, and puts it in the pre-launch audit's scope.
+  its slots. RFC 9180 §9.2.3 allows that, noting *"no formal proof of security"* for modes used in parallel. A separate
+  key would cost 32 bytes in the QR code, so this spec accepts the deviation, and puts it in the pre-launch audit's scope.
 
 ### 4.5 Signatures
 
@@ -251,17 +250,19 @@ checks, since libsodium's unreleased `master` has moved to the cofactored one. T
 
 | Primitive | Library | Audit status as found |
 |---|---|---|
-| SHA-256, HKDF, ChaCha20-Poly1305, Ed25519 (from a 32-byte seed), ECDSA P-256 verification | `ring` 0.17 | Not established by this draft. To be confirmed for the pre-launch audit. |
+| SHA-256, HKDF, ChaCha20-Poly1305, Ed25519 signing (from a 32-byte seed), ECDSA P-256 verification | `ring` 0.17 | Not established by this draft. To be confirmed for the pre-launch audit. |
+| Ed25519 verification (§4.5): point decoding, the small-order test, the equation | `curve25519-dalek` 5 | Not established by this draft. |
 | P-256 point decompression and validation (SEC 1 §2.3.4) | RustCrypto `p256` 0.13, `PublicKey::from_sec1_bytes` | Not established by this draft. |
-| HPKE (RFC 9180) | `rust-hpke` (`hpke` 0.15.1) or `hpke-rs` (0.8.0) | **Neither has a published audit.** `rust-hpke`'s README: *"To the authors' knowledge, nobody has performed a paid audit of this crate."* `hpke-rs` describes only its libcrux backend as formally verified. |
+| HPKE (RFC 9180) | `rust-hpke` (`hpke` 0.15.1) | **No published audit.** Its README: *"To the authors' knowledge, nobody has performed a paid audit of this crate."* |
 
-The crate takes HPKE from one of these, holds it to RFC 9180 Appendix A's vectors, and puts it in the pre-launch
-audit's scope; composing HPKE from `ring`'s primitives would be bespoke code where a library exists. `ring`'s Ed25519
-verifier checks `S < L` and a canonical `R` by the cofactorless equation, and makes no small-order check, so the crate
-makes §4.5's canonical and small-order checks on `A` and `R` itself. It also makes the low-S check, and normalizes a
-platform's P-256 signature before an entry carries it. `ring` takes a P-256 key only *"in uncompressed form"*, and
-decompresses none, so `p256` turns the QR code's 33-byte key into the entry's 65-byte one, refusing a point off the
-curve or the identity.
+The crate takes HPKE from `rust-hpke`, which seals with an ephemeral key derived from the 32 random bytes it is given,
+so a vector can fix the seal, and which passes RFC 9180 Appendix A's rows for this suite. `hpke-rs` (0.8.0) is MPL-2.0,
+and describes only its libcrux backend as formally verified. HPKE is in the pre-launch audit's scope; composing it from
+`ring`'s primitives would be bespoke code where a library exists. `ring`'s Ed25519 verifier accepts five of Chalkias et
+al.'s twelve edge cases, among them points of small order and a non-canonical `A`, so the crate checks §4.5's rule whole
+on `curve25519-dalek`, and `ring` only signs. It also makes the low-S check, and normalizes a platform's P-256 signature
+before an entry carries it. `ring` takes a P-256 key only *"in uncompressed form"*, and decompresses none, so `p256`
+turns the QR code's 33-byte key into the entry's 65-byte one, refusing a point off the curve or the identity.
 
 ## 5. The sealed batch envelope
 
@@ -607,8 +608,7 @@ later version.
 
 **One deviation, recorded.** RFC 9180 §7.1.3 says the input to `DeriveKeyPair` *"SHOULD have at least Nsk bytes of
 entropy"*, 32 for X25519, and `hpke_ikm` carries the code's 125 bits. This spec accepts that: R comes from the same
-bits and holds the vault's whole authority, so RH is exactly as strong as the code, and a longer code would cost the
-person more symbols for nothing while R stays at 125 bits.
+bits and holds the vault's whole authority, so RH is exactly as strong as the code.
 
 ### 8.3 Recovering
 

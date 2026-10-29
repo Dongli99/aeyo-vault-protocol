@@ -1,0 +1,18 @@
+[package]
+name = "aeyo-vault"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+description = "The sealing code of the Aeyo vault protocol (SPEC.md): keys, the batch envelope and the recovery code"
+publish = false
+
+[dependencies]
+curve25519-dalek = { version = "5.0.0", default-features = false }
+hpke = { version = "0.15.1", default-features = false, features = ["alloc", "x25519", "chacha"] }
+p256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
+ring = "0.17.14"
+
+[dev-dependencies]
+p256 = { version = "0.13", default-features = false, features = ["arithmetic", "ecdsa"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+x25519-dalek = { version = "3.0.0", default-features = false, features = ["static_secrets"] }
