@@ -1,7 +1,7 @@
 # Aeyo vault protocol
 
-**Version 1, draft 2.** A design, implemented in part by the crate `aeyo-vault` beside it, whose test vectors pin its
-bytes; the README says which sections. Decisions that belong to the project's owner are in §15.
+**Version 1, accepted 2026-10-29.** A design, implemented in part by the crate `aeyo-vault` beside it, whose test
+vectors pin its bytes; the README says which sections. Decisions that belong to the project's owner are in §15.
 
 - **What version 1 trusts:** the vault service, for availability, for the order of what it stores, and for the time.
 - **What it promises:** confidentiality against that service, breached or compelled. The service never reads a batch,

@@ -23,7 +23,7 @@ repo holds the part a privacy claim cannot be checked without:
     in an order its documentation fixes. No public function takes a seed.
   - **`Debug` prints no secret.** No type that holds one, or the code, shows it in `{:?}`.
 
-⚠️ **Everything in this repo is meant to be published.** Once the spec is accepted, it becomes a public repo.
+⚠️ **Everything in this repo is meant to be published.** The spec was accepted on 2026-10-29, and the repo becomes public when it is released.
 So every file added here is written to be read by anyone:
 - no merge rules, which are the closed kernel's;
 - no service internals beyond the API;
@@ -31,7 +31,7 @@ So every file added here is written to be read by anyone:
 
 The line between the two halves is a repo boundary, never a filter.
 
-- `SPEC.md`: the protocol, a draft until it is accepted.
+- `SPEC.md`: the protocol, version 1.
 - `CHECK.md`: how anyone can check, with an intercepting proxy, that what their device sends is ciphertext.
 - `Cargo.toml`, `src/`: the crate. No I/O and no clock; the one source of randomness is the RNG a caller passes in. The
   test tools that break the rules above (unchecked constructors, raw sealers, the unanchored fold) are in `vectors`,
