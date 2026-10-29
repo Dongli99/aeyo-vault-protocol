@@ -134,7 +134,7 @@ activity: which device, when, and how much. They never see what."*
 | Each batch's author, number and generation | The author is the device that made the request. The number lets it refuse a second, different batch at one place in an author's sequence, so a cloned install surfaces at once (§10.3), and serve a gap fill. The generation lets it refuse a batch sealed under a key a removed device holds. | Until erased |
 | How much each batch holds, as a padded size class | It stores the ciphertext. Padding to coarse classes keeps the size from telling what changed (§5.4). | Until erased |
 | Random values that carry nothing: each envelope's `r`, each entry's commitment, every encapsulated key, every signature and code proof | A device draws or computes each afresh, as a salt, a commitment, a key or a signature. The service stores them, and checks the signatures. By construction they look random, and tell nothing about content. | As long as what holds them |
-| That a pairing is under way, at a mailbox | The two devices share no other channel. It holds the sealed message for 10 minutes, then keeps the mailbox id, burned, for 24 hours, so that it cannot open again (§7). | The message, 10 minutes; the id, 24 hours |
+| That a pairing is under way, at a mailbox | The two devices share no other channel. It holds the sealed message for 10 minutes, then keeps the mailbox id and the message's hash, burned, for 24 hours, so that it cannot open again, and a resent message is answered as the first was (§7). | The message, 10 minutes; the id and the hash, 24 hours |
 | Recovery lookups by the code's public key | To find the vault for a code entered on a new install. A lookup that finds nothing shows a mistyped code. | Each request |
 | That a vault was erased | It drops every batch at once, and keeps the log as the tombstone, so that every device can verify the erase (§6.8). | The tombstone |
 | Each request's network address, time and headers | No request reaches it without an address. The headers are fixed, and the same for every install (§13.1). Under O5's remedy (b), it would see the relay's address instead (§11). | **Open:** set by the operator's published log policy |
@@ -159,13 +159,13 @@ entry signed by a member or the code, or, for a new device, from its own screen,
 **Why P-256:** it is the one curve the Secure Enclave (Apple, *Protecting keys with the Secure Enclave*) and StrongBox
 both bind to hardware. **The HPKE key is software** because it guards a secret the device holds in memory anyway.
 
-**The device's state:** its id `d`, never zero, and next batch number; every write not yet answered or found
-(§13.3); a record `(d, n, batch hash, prev)` of every batch it has opened (§10.2); the envelopes it holds unapplied
-(§5.1); every generation's secret it holds; and its last attestation, with its monotonic instant and boot marker (§9).
-This state lives in storage excluded from
-every backup. **A device that finds its keys without its state, or its state without its keys, discards both and pairs
-as a new device.** A `ThisDeviceOnly` item can come back when a device is restored from its own backup, so this rule,
-not the keychain, stops a restored install from reusing an old batch number under its old id (M2).
+**The device's state:** its id `d`, never zero, and next batch number; every batch signed and not yet sealed, and
+every write not yet answered or found (§5.3, §13.3); a record `(d, n, batch hash, prev)` of every batch it has opened
+(§10.2); the envelopes it holds unapplied (§5.1); every generation's secret it holds; and its last attestation, with
+its monotonic instant and boot marker (§9). This state lives in storage excluded from every backup. **A device that
+finds its keys without its state, or its state without its keys, discards both and pairs as a new device.** A
+`ThisDeviceOnly` item can come back when a device is restored from its own backup, so this rule, not the keychain,
+stops a restored install from reusing an old batch number under its old id (M2).
 
 **The owner's authentication for authority acts** (adding, removing, erasing, and using the code, §6.1) is the app's
 gate at the moment of the act, before the signing key signs, and the signing key carries no user-authentication
@@ -556,9 +556,9 @@ followed by the ciphertext, with `pkR` the new device's HPKE public key from the
 by a `PUT` in its first 9 minutes. While it is open, a `PUT` identical to it gets `201` again, and a different one
 `409`; a first `PUT` after 9 minutes, or to a mailbox that is not open, gets `404`. Every `GET` returns the message
 until the 10 minutes end, and never deletes it; one that finds none waits up to 30 seconds, then answers `204`. Then
-the service deletes the message, and keeps `m` burned for 24 hours: a `GET` gets `410`, and a `PUT` `404`. The new
-device keeps `s`, persisted, until it opens the message or a `GET` answers `410`, and shows the QR code only until
-then. So a `PUT` that got `201` leaves at least a minute of `GET`s to a device that still holds `s`.
+the service deletes the message, and keeps `m` burned for 24 hours, with the message's hash: a `GET` gets `410`, an
+identical `PUT` `201` (§13.3), and any other `PUT` `404`. The new device keeps `s`, persisted, until it opens the
+message or a `GET` answers `410`, and shows the QR code until then: a stored message leaves it a minute of `GET`s.
 
 **Why the service cannot sit in the middle:** the member took the new device's keys from the screen, a channel the
 service never sees, and the pairing message opens only for a holder of `s`, which only the QR code carried. So the
@@ -638,11 +638,11 @@ pairs a second device (O4, §15).
 
 **Showing or using the escrowed code,** for any act the code signs, needs biometry wherever the device has usable
 biometry set up, and the passcode only on a device with none: Stolen Device Protection's rule for saved passwords, for
-the same reason. **On iOS** the gate is `LAPolicy.deviceOwnerAuthenticationWithBiometrics`, with no passcode
-fallback; it is the app's, because a synchronizable keychain item cannot carry an access-control requirement. **On
-Android** it is `BiometricPrompt` allowing only `BIOMETRIC_STRONG`, where a Class 3 biometric is enrolled, and
-otherwise the device credential. **What it protects is the platform's own protection, where and when the platform
-applies it** (narrowed by the owner, 2026-10-28):
+the same reason. **On iOS** the gate is `LAPolicy.deviceOwnerAuthenticationWithBiometrics`, with no passcode fallback;
+it is the app's, because a synchronizable keychain item cannot carry an access-control requirement. **On Android** it
+is `BiometricPrompt` allowing only `BIOMETRIC_STRONG`, where a Class 3 biometric is enrolled, and otherwise the device
+credential, asked for on API levels 28 and 29 as §4.1 says. **What it protects is the platform's own protection, where
+and when the platform applies it** (narrowed by the owner, 2026-10-28):
 
 | | |
 |---|---|
