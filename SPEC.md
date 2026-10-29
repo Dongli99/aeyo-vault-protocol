@@ -582,13 +582,13 @@ service can neither slip in keys of its own, nor read or forge the message.
 | **Alphabet** | Crockford's Base32: `0123456789ABCDEFGHJKMNPQRSTVWXYZ`. I, L, O and U are left out, so no symbol is confused with 1, 0 or another. |
 | **Length** | 25 symbols, shown as five groups of five: `XXXXX-XXXXX-XXXXX-XXXXX-XXXXX` |
 | **Entropy** | 125 bits, every symbol drawn from the CSPRNG |
-| **Typing** | ASCII hyphen-minus and ASCII whitespace are ignored. ASCII letters fold to upper case, and nothing else folds. O reads as 0, and I and L as 1. Exactly 25 symbols of the alphabet must then remain: any other character, U included, or any other count, makes the input invalid, and the app says so. |
+| **Typing** | ASCII hyphen-minus and ASCII whitespace (space, tab, line feed, form feed, carriage return) are ignored. ASCII letters fold to upper case, and nothing else folds. O reads as 0, and I and L as 1. Exactly 25 symbols of the alphabet must then remain: any other character, U included, or any other count, makes the input invalid, and the app says so. |
 | **Check symbol** | None. A mistyped code finds no vault (§8.3), and the person is asked to check it. |
 | **Value** | Each symbol is its index in the alphabet, 0 to 31. The 25 symbols are read as one 125-bit number, the first symbol most significant. |
 | **Stored form** | Where a device or an escrow stores the code, it is the 25 symbols as upper-case ASCII, with no hyphens: 25 bytes. |
 
-**Why 125 bits, and no stretching.** The code is fully random, not a password, so no slow hash is needed. An attacker
-who tests a guess against a million vaults' public keys at once still faces about 2¹⁰⁵ guesses of work.
+**Why no stretching.** The code is fully random, not a password. An attacker who tests a guess against a million
+vaults' public keys at once still faces about 2¹⁰⁵ guesses of work.
 
 ### 8.2 What the code derives
 

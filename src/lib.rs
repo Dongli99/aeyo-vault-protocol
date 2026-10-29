@@ -10,8 +10,10 @@ pub mod aead;
 pub mod derive;
 pub mod ecdsa;
 pub mod eddsa;
+pub mod envelope;
 pub mod error;
 pub mod hpke_seal;
 pub mod keys;
+pub mod recovery;
 
 pub use error::Error;
