@@ -9,7 +9,7 @@ second implementation, such as the vault service, can be held to the same ones. 
 - **How a vector is read.** A positive vector gives its inputs and the bytes they must produce. A negative vector gives
   an input and the reason it is refused or held: `{"error": "<name>"}`, `{"refuse": "<name>"}`, `{"hold": "<name>"}`,
   where the names are the variants of `Error`, `Refusal` and `Hold` in `src/`. The log's vectors name a state by a log in
-  `log.json` and the number of its entries applied; a verdict is `append`, or a status (`409`, `403`, `400`) with a
+  `log.json` and the number of its entries applied; a verdict is `append`, or a status (`410`, `409`, `403`, `400`) with a
   reason, or a member's `apply`, `broken` or `unknown`. Each negative breaks one rule, so its
   reason does not depend on the order in which an implementation checks.
 
@@ -28,10 +28,11 @@ second implementation, such as the vault service, can be held to the same ones. 
 | `recovery.json` | `recovery` | §8.1, §8.2: typed input to the stored form, and the keys a code derives |
 | `entry.json` | `entry` | §6.2: an entry of each kind, end to end: slots, sealed parts, code proof, signature, hash |
 | `log.json` | `log` | §6: a log as state after each entry, a full vault of 15, and folds that stop |
-| `log-service.json` | `log-service` | §6.4: the service's verdict on an entry, `409` then `403` then `400`, each rule broken alone |
+| `log-service.json` | `log-service` | §6.4: the service's verdict on an entry, `410` then `409` then `403` then `400`, each rule broken alone |
 | `log-member.json` | `log-member` | §6.5, §6.7: a member's verdict, and a removed device's check of its own removal |
 | `slot.json` | `slot` | §6.3, §4.2: slots in label order and the cap of 15, the commitment, and the walk back |
 | `pairing.json` | `pairing` | §7: the QR payload, the pairing message, and what the new device checks |
+| `rules.json` | `rules` | §6.4, §6.7: which devices a removal removes, whether the writer stops, whether a rotation is due |
 | `request.json` | `request` | §13.2: signed bytes, `Aeyo-Auth`, verification and its special cases |
 | `encoding.json` | `encoding` | §13.1: base64url path parameters and decimal query parameters, strict |
 
