@@ -20,8 +20,8 @@ where vault requests go through Oblivious HTTP, it offers a setting that sends t
 5. **Run this repo's inspector** over the vault requests. It is a standard-library Python script, published with the
    reference implementation. It parses each request by `SPEC.md` §5, §6, §7 and §13, and checks that:
    - the clear fields are exactly those `SPEC.md` §3 lists;
-   - each request carries exactly the headers `SPEC.md` §13.1 fixes, with the constant `User-Agent`, and no
-     `Accept-Language` or cookie;
+   - each request carries exactly the headers `SPEC.md` §13.1 fixes, each with the same value on every install, an
+     empty `Accept-Language`, and no cookie;
    - every encapsulated key, in a slot or a pairing message, is a valid X25519 public key (`SPEC.md` §4.4);
    - each ciphertext's bytes are statistically indistinguishable from random;
    - each envelope's length is a size class (`SPEC.md` §5.4).

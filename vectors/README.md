@@ -37,6 +37,8 @@ second implementation, such as the vault service, can be held to the same ones. 
 | `rules.json` | `rules` | §6.4, §6.7: which devices a removal removes, whether the writer stops, whether a rotation is due |
 | `request.json` | `request` | §13.2: signed bytes, `Aeyo-Auth`, verification and its special cases |
 | `encoding.json` | `encoding` | §13.1: base64url path parameters and decimal query parameters, strict |
+| `wire.json` | `wire` | §13.3: the bodies the endpoints name, written and read both ways, and each body a parser refuses |
+| `qr-text.json` | `qr-text` | §7: the QR payload as the text a scanner returns, at its longest, and each text refused |
 
 **Two conventions.** An X25519 secret is given as RFC 7748 §5 clamps it; RFC 9180 Appendix A lists the same scalar
 before clamping, and the two behave the same in X25519. A signature is the 64 bytes `r ‖ s`.
