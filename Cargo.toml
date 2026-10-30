@@ -2,7 +2,7 @@
 name = "aeyo-vault"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.87"
+rust-version = "1.88"
 description = "The sealing code of the Aeyo vault protocol (SPEC.md): keys, the batch envelope, the membership log, pairing, the recovery code and request signing"
 license = "Apache-2.0"
 publish = false
