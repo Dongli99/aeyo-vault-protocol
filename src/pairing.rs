@@ -3,7 +3,7 @@
 //! is the anchor the device holds, and opens the entry's slot and sealed parts.
 
 use crate::{
-    Error,
+    Error, b64,
     entry::{self, AddedDevice, Entry, Kind, ParseError},
     envelope::hash,
     hpke_seal, keys,
@@ -17,6 +17,8 @@ pub const QR_VERSION: u8 = 1;
 pub const QR_NAME_MAX: usize = 24;
 /// The fixed fields of the QR payload: version, id, P-256 key, HPKE key, `s`, `m`.
 const QR_FIXED: usize = 1 + 16 + 33 + 32 + 32 + 16;
+/// The longest QR payload: the fixed fields and a 24-byte name, 154 bytes.
+const QR_MAX: usize = QR_FIXED + QR_NAME_MAX;
 /// §7: a pairing message is at most this many bytes sealed.
 pub const MESSAGE_MAX: usize = 4096;
 const MESSAGE_VERSION: u8 = 1;
@@ -53,6 +55,17 @@ impl Offer {
         Offer { s, m }
     }
 
+    /// The device as it stored its offer: `s` and the mailbox id, to `restore` itself with. §7: the new device keeps `s`,
+    /// persisted, until it opens the message or a `GET` answers `410`.
+    pub fn restore(s: &[u8; 32], m: &[u8; 16]) -> Offer {
+        Offer { s: *s, m: *m }
+    }
+
+    /// The pairing secret `s`, which the device stores with `mailbox()` to `restore` its offer.
+    pub fn secret(&self) -> &[u8; 32] {
+        &self.s
+    }
+
     /// The mailbox id the QR code shows, which the new device polls (§10).
     pub fn mailbox(&self) -> &[u8; 16] {
         &self.m
@@ -72,6 +85,12 @@ pub fn encode_qr(me: &NewDevice, offer: &Offer, name: &str) -> Result<Vec<u8>, E
     out.extend_from_slice(&offer.m);
     out.extend_from_slice(name);
     Ok(out)
+}
+
+/// §7 step 2: the QR payload as text, which is what a scanner returns: base64url without padding of `encode_qr`'s
+/// bytes, at most 206 characters.
+pub fn qr_text(me: &NewDevice, offer: &Offer, name: &str) -> Result<String, Error> {
+    Ok(b64::encode(&encode_qr(me, offer, name)?))
 }
 
 /// What a member reads from a QR code it accepts. Made only by `parse_qr`, so its keys are the ones the screen showed.
@@ -139,6 +158,15 @@ pub fn parse_qr(bytes: &[u8]) -> Result<Qr, Error> {
         m: at(114, 16).try_into().expect("16 bytes"),
         name: String::from_utf8(name.to_vec()).expect("check_name_bytes checked UTF-8"),
     })
+}
+
+/// §7 step 3: `parse_qr` of the text a scanner returned. Refuses text over 206 characters, padding or any character
+/// outside base64url's alphabet, and what `parse_qr` refuses of the bytes.
+pub fn parse_qr_text(text: &str) -> Result<Qr, Error> {
+    if text.len() > b64::encoded_len(QR_MAX) {
+        return Err(Error::QrTextTooLong);
+    }
+    parse_qr(&b64::decode(text)?)
 }
 
 /// §7: `"aeyo-vault/1 pairing" ‖ m`, the HPKE `info` and `psk_id` of the pairing message.

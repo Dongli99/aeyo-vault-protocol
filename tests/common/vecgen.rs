@@ -974,6 +974,7 @@ pub fn all() -> Vec<(&'static str, Value)> {
         ("recovery.json", recovery_vectors()),
     ];
     files.extend(super::vecgen_log::all());
+    files.extend(super::vecgen_wire::all());
     files
 }
 

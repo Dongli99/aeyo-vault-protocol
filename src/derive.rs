@@ -56,7 +56,7 @@ fn labelled(label: &[u8], generation: u32) -> Vec<u8> {
 
 /// §4.2: what one generation's secret `G_g` derives, with the vault and the generation it belongs to. **Made only from
 /// a secret the crate drew (a writer's `G_new`) or opened and checked against the generation's commitment** (a slot, a
-/// previous secret, a walk back, `State::keys_from_secret`), so a batch is sealed under keys of a log that holds them.
+/// previous secret, a walk back), so a batch is sealed under keys of a log that holds them.
 #[derive(Clone, PartialEq, Eq)]
 pub struct GenerationKeys {
     pub(crate) vault_id: [u8; 16],
@@ -90,7 +90,7 @@ impl GenerationKeys {
         self.generation
     }
 
-    /// `G_g`: what a device keeps in its own secure storage, and gives back to `State::keys_from_secret`.
+    /// `G_g`.
     pub fn secret(&self) -> &[u8; 32] {
         &self.secret
     }

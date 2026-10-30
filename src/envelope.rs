@@ -54,16 +54,41 @@ impl Header {
         out
     }
 
-    /// Reads a header of format 1, kind 1; the caller has checked those two bytes.
-    fn decode(bytes: &[u8]) -> Header {
-        Header {
-            vault_id: bytes[2..18].try_into().expect("16 bytes"),
-            generation: u32::from_be_bytes(bytes[18..22].try_into().expect("4 bytes")),
-            d: bytes[22..38].try_into().expect("16 bytes"),
-            n: u64::from_be_bytes(bytes[38..46].try_into().expect("8 bytes")),
-            r: bytes[46..78].try_into().expect("32 bytes"),
+    /// §5.1: reads the clear header of `envelope`, which must be vault `vault_id`'s. The first of these that holds is
+    /// the reason it is not read: a version or kind this build does not know, bytes shorter than a header and its
+    /// tag, another vault's id, `n` of 0. Nothing past the header is read.
+    pub fn parse(envelope: &[u8], vault_id: &[u8; 16]) -> Result<Header, HeaderStop> {
+        if envelope.first().is_some_and(|&v| v != FORMAT_VERSION) {
+            return Err(HeaderStop::Hold(Hold::UnknownFormatVersion));
         }
+        if envelope.get(1).is_some_and(|&k| k != KIND_BATCH) {
+            return Err(HeaderStop::Hold(Hold::UnknownObjectKind));
+        }
+        if envelope.len() < HEADER_LEN + aead::TAG_LEN {
+            return Err(HeaderStop::Refuse(Refusal::FieldsOverrun));
+        }
+        let header = Header {
+            vault_id: envelope[2..18].try_into().expect("16 bytes"),
+            generation: u32::from_be_bytes(envelope[18..22].try_into().expect("4 bytes")),
+            d: envelope[22..38].try_into().expect("16 bytes"),
+            n: u64::from_be_bytes(envelope[38..46].try_into().expect("8 bytes")),
+            r: envelope[46..78].try_into().expect("32 bytes"),
+        };
+        if header.vault_id != *vault_id {
+            return Err(HeaderStop::Refuse(Refusal::VaultMismatch));
+        }
+        if header.n == 0 {
+            return Err(HeaderStop::Refuse(Refusal::BatchNumberZero));
+        }
+        Ok(header)
     }
+}
+
+/// Why `Header::parse` reads no header: a hold, which is no fault, or a refusal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderStop {
+    Hold(Hold),
+    Refuse(Refusal),
 }
 
 /// What the merge layer hands this layer, with the author's number and previous batch (§5.1).
@@ -242,22 +267,11 @@ pub enum Verdict {
 /// not know is held before anything else is read of it. Where an envelope breaks more than one rule, the first
 /// in this order is its reason: vault id, `n`, seal, overrun, size class, padding, signature.
 pub fn open_batch(envelope: &[u8], vault_id: &[u8; 16], lookup: impl FnOnce(&Header) -> Lookup) -> Verdict {
-    if envelope.first().is_some_and(|&v| v != FORMAT_VERSION) {
-        return Verdict::Hold(Hold::UnknownFormatVersion);
-    }
-    if envelope.get(1).is_some_and(|&k| k != KIND_BATCH) {
-        return Verdict::Hold(Hold::UnknownObjectKind);
-    }
-    if envelope.len() < HEADER_LEN + aead::TAG_LEN {
-        return Verdict::Refuse(Refusal::FieldsOverrun);
-    }
-    let header = Header::decode(envelope);
-    if header.vault_id != *vault_id {
-        return Verdict::Refuse(Refusal::VaultMismatch);
-    }
-    if header.n == 0 {
-        return Verdict::Refuse(Refusal::BatchNumberZero);
-    }
+    let header = match Header::parse(envelope, vault_id) {
+        Ok(header) => header,
+        Err(HeaderStop::Hold(hold)) => return Verdict::Hold(hold),
+        Err(HeaderStop::Refuse(refusal)) => return Verdict::Refuse(refusal),
+    };
     let (batch_root, author_key) = match lookup(&header) {
         Lookup::Keys { batch_root, author_key } => (batch_root, author_key),
         Lookup::Unreachable => return Verdict::Hold(Hold::GenerationUnreachable),

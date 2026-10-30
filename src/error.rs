@@ -92,6 +92,8 @@ pub enum Error {
     QrUnknownVersion,
     /// §7: a QR payload shorter than its fixed fields.
     QrTruncated,
+    /// §7: a QR payload's text longer than the 154 bytes' 206 characters.
+    QrTextTooLong,
     /// §7: the sealed pairing message is longer than 4096 bytes.
     PairingMessageTooLong,
     /// §7: shorter than an encapsulated key and a tag, or than the plaintext's fixed fields.
@@ -111,6 +113,17 @@ pub enum Error {
     AuthoriserUnknown,
     /// §13.2: the code's authoriser carries a device id that is not zeros.
     CodeAuthDeviceIdNotZero,
+
+    /// §13.3: a body shorter than its structure.
+    WireTruncated,
+    /// §13.3: bytes after the structure.
+    WireTrailingBytes,
+    /// §13.3: a count or a length that does not fit its field: a page's `u16`, a list's or a body's `u32`.
+    WireTooLarge,
+    /// §13.3: a lookup of no pair, or of more than 64.
+    WireLookupCount,
+    /// §13.3: a batch's `409` whose reason is neither `1` nor `2`.
+    WireReasonUnknown,
 
     /// §8.1 Typing: a character that is not in the alphabet after folding.
     CodeInvalidCharacter,

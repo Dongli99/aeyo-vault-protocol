@@ -8,10 +8,11 @@ use std::{path::PathBuf, process::Command};
 const CONTROL: &str = r#"
 use aeyo_vault::{
     derive::GenerationKeys,
-    envelope::{self, Batch},
-    log::{self, Anchor, State},
+    envelope::{self, Batch, Header},
+    log::{self, Anchor, Party, State},
     pairing::{self, NewDevice, Offer},
     recovery::Code,
+    request, wire,
     slot::Reader,
     writer::{self, Added, Plan},
 };
@@ -28,6 +29,14 @@ pub fn everything_a_device_does(rng: &mut impl CryptoRng, p256: &[u8; 65], keys:
     let _draft = writer::write(&state, &plan, rng);
     let _joined = pairing::join(&[], &[], &me);
     let _fold = State::fold([0; 16], &[], &Anchor::Code(&derived));
+    let _open = log::open_log([0; 16], &[], &Anchor::Code(&derived), &Reader::code(&derived));
+    let _genesis = log::genesis_verdict(&[], &Party::Code, &|_| false);
+    let _header = Header::parse(&[], &[0; 16]);
+    let _signed = request::sign_code(&derived, "GET", "/v1/time", &[0; 16], b"");
+    let _headers = request::HEADERS;
+    let _text = pairing::qr_text(&me, &offer, "phone").map(|text| pairing::parse_qr_text(&text));
+    let _restored = Offer::restore(offer.secret(), offer.mailbox());
+    let _page = wire::parse_page(&[]);
     let _verdict = log::member_verdict(&state, &[], &Reader::device(&me));
     let batch = Batch { vault_id: [0; 16], d: [0; 16], n: 1, prev: [0; 32], payload: b"" };
     let _sealed = envelope::seal_batch(&batch, keys, &[0; 64], rng);

@@ -14,6 +14,7 @@ use crate::{
     slot::{self, Reader, SecretRefusal},
 };
 use rand_core::CryptoRng;
+use std::collections::BTreeMap;
 
 /// A device in the membership.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,15 +127,6 @@ impl State {
         self.erased
     }
 
-    /// The keys of `generation`, from a secret the device kept: refused unless it reproduces the log's commitment.
-    pub fn keys_from_secret(&self, generation: u32, secret: &[u8; 32]) -> Result<GenerationKeys, SecretRefusal> {
-        let keys = GenerationKeys::derive(&self.vault_id, generation, secret);
-        match (generation as usize).checked_sub(1).and_then(|i| self.commitments.get(i)) {
-            Some(commitment) if *commitment == keys.commit => Ok(keys),
-            _ => Err(SecretRefusal::SlotCommitmentMismatch),
-        }
-    }
-
     /// The membership after `entry`: the members less the removed devices, plus the added one.
     pub fn members_after(&self, entry: &Entry) -> Vec<Member> {
         let mut members: Vec<Member> =
@@ -174,19 +166,7 @@ impl State {
     /// that fails the checks, or that this build does not know, and refuses a log that does not hold the anchor.
     pub fn fold(vault_id: [u8; 16], entries: &[&[u8]], anchor: &Anchor) -> Result<State, FoldStop> {
         let state = State::fold_unanchored(vault_id, entries)?;
-        let held = match anchor {
-            Anchor::Entry { index, hash: h } => {
-                usize::try_from(*index).ok().and_then(|i| entries.get(i)).is_some_and(|bytes| hash(bytes) == *h)
-            }
-            Anchor::Code(code) => state.code.is_some_and(|c| c.signing == code.r_public),
-        };
-        if !held {
-            let at = match anchor {
-                Anchor::Entry { index, .. } => usize::try_from(*index).unwrap_or(usize::MAX),
-                Anchor::Code(_) => entries.len(),
-            };
-            return Err(FoldStop { at, reason: StopReason::Unanchored });
-        }
+        state.hold(entries, anchor)?;
         Ok(state)
     }
 
@@ -194,15 +174,40 @@ impl State {
     pub(crate) fn fold_unanchored(vault_id: [u8; 16], entries: &[&[u8]]) -> Result<State, FoldStop> {
         let mut state = State::new(vault_id);
         for (at, bytes) in entries.iter().enumerate() {
-            let entry = match member_checks(&state, bytes) {
-                Ok(entry) => entry,
-                Err(Stop::Unknown) => return Err(FoldStop { at, reason: StopReason::Unknown }),
-                Err(Stop::Rejected(r)) => return Err(FoldStop { at, reason: StopReason::Broken(r) }),
-            };
+            let entry = fold_step(&state, at, bytes)?;
             state = state.apply(&entry, bytes);
         }
         Ok(state)
     }
+
+    /// Whether the log this state was folded from holds `anchor`.
+    fn hold(&self, entries: &[&[u8]], anchor: &Anchor) -> Result<(), FoldStop> {
+        let held = match anchor {
+            Anchor::Entry { index, hash: h } => {
+                usize::try_from(*index).ok().and_then(|i| entries.get(i)).is_some_and(|bytes| hash(bytes) == *h)
+            }
+            Anchor::Code(code) => self.code.is_some_and(|c| c.signing == code.r_public),
+        };
+        if held {
+            return Ok(());
+        }
+        let at = match anchor {
+            Anchor::Entry { index, .. } => usize::try_from(*index).unwrap_or(usize::MAX),
+            Anchor::Code(_) => entries.len(),
+        };
+        Err(FoldStop { at, reason: StopReason::Unanchored })
+    }
+}
+
+/// One entry of a fold: a member's checks that need no secret, and where the fold stops when one fails.
+fn fold_step(state: &State, at: usize, bytes: &[u8]) -> Result<Entry, FoldStop> {
+    member_checks(state, bytes).map_err(|stop| FoldStop {
+        at,
+        reason: match stop {
+            Stop::Unknown => StopReason::Unknown,
+            Stop::Rejected(r) => StopReason::Broken(r),
+        },
+    })
 }
 
 /// What a device that holds no state of its own trusts a log from (§6.5, §7 step 5, §8.3 step 3).
@@ -369,6 +374,17 @@ pub fn service_verdict(
     let entry = Entry::parse(bytes).map_err(|e| invalid(Invalid::Malformed(e)))?;
     check(state, &entry, party, code_key_held, true)?;
     Ok(entry)
+}
+
+/// §6.4 on the first entry of a vault, which has no state to be judged on: the vault is the entry's own, an empty log
+/// of its id. The same verdict as `service_verdict`, so `POST /vaults` is answered as every other entry is.
+pub fn genesis_verdict(
+    bytes: &[u8],
+    party: &Party,
+    code_key_held: &dyn Fn(&[u8; 32]) -> bool,
+) -> Result<Entry, Reject> {
+    let entry = Entry::parse(bytes).map_err(|e| invalid(Invalid::Malformed(e)))?;
+    service_verdict(&State::new(entry.head.vault_id), bytes, party, code_key_held)
 }
 
 /// §6.4 on an entry its actor has not signed yet: every check but the signature, so that a writer learns of a
@@ -597,6 +613,13 @@ pub enum Outcome {
     Unknown,
 }
 
+/// The log's commitment for the generation a change closes: what its previous secret must reproduce.
+fn previous_commitment<'a>(state: &'a State, entry: &Entry) -> Option<&'a [u8; 32]> {
+    (entry.head.kind == Kind::Change)
+        .then(|| (entry.head.generation as usize).checked_sub(1).and_then(|i| state.commitments.get(i)))
+        .flatten()
+}
+
 /// §6.5: every check the service makes, against `state`, then the reader's own slot, the previous secret and the
 /// name. The one check a member cannot make is that a new R is held by no vault.
 pub fn member_verdict(state: &State, bytes: &[u8], reader: &Reader) -> Outcome {
@@ -605,10 +628,7 @@ pub fn member_verdict(state: &State, bytes: &[u8], reader: &Reader) -> Outcome {
         Err(Stop::Unknown) => return Outcome::Unknown,
         Err(Stop::Rejected(r)) => return Outcome::Broken(Broken::Rejected(r)),
     };
-    let previous_commitment = (entry.head.kind == Kind::Change)
-        .then(|| (entry.head.generation as usize).checked_sub(1).and_then(|i| state.commitments.get(i)))
-        .flatten();
-    match slot::open_entry_secrets(&entry, reader, previous_commitment) {
+    match slot::open_entry_secrets(&entry, reader, previous_commitment(state, &entry)) {
         Ok(secrets) => Outcome::Apply {
             state: Box::new(state.apply(&entry, bytes)),
             entry: Box::new(entry),
@@ -616,6 +636,101 @@ pub fn member_verdict(state: &State, bytes: &[u8], reader: &Reader) -> Outcome {
         },
         Err(e) => Outcome::Broken(Broken::Secret(e)),
     }
+}
+
+/// A device the log added, as §6.7's removal screen shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoggedDevice {
+    pub id: [u8; 16],
+    /// Its name in the clear, where the reader reaches the generation the entry that added it starts; otherwise `None`.
+    pub name: Option<Vec<u8>>,
+    /// Who wrote the entry that added it.
+    pub added_by: Actor,
+}
+
+/// What a log gives its reader: see `open_log`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenLog {
+    /// The log, folded and held by the anchor.
+    pub state: State,
+    /// Every generation the reader reaches, ascending: the ones its own slots and previous secrets give, and those
+    /// below them by walking back (§4.2). Each secret reproduced its generation's commitment.
+    pub keys: Vec<GenerationKeys>,
+    /// Every device the log ever added, in the order it added them.
+    pub devices: Vec<LoggedDevice>,
+}
+
+/// Why a log is not opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenStop {
+    /// The log fails a check that needs no secret, or does not hold the anchor, as `State::fold` stops.
+    Log(FoldStop),
+    /// The reader's slot, a previous secret or a name fails, in entry `at`: a log with such an entry is broken, since
+    /// the entry is the reader's own to open.
+    Secret { at: usize, refusal: SecretRefusal },
+}
+
+/// Whether `entry` holds a slot the reader is to open. A device's slot is labelled with its id, and one that fails to
+/// open is the log's fault. The code's slot is sealed to the RH the code has after the entry, so in an entry before the
+/// reader's RH was installed it is sealed to an older RH, and the reader holds nothing there (§8.2).
+fn holds_slot(state: &State, entry: &Entry, reader: &Reader) -> bool {
+    if entry.head.kind == Kind::Erase || !entry.slots.iter().any(|s| s.label == reader.label) {
+        return false;
+    }
+    if reader.label != CODE_ID {
+        return true;
+    }
+    let after = if entry.head.kind == Kind::Genesis || entry.head.sets_code_keys() {
+        Some(entry.head.new_code_hpke)
+    } else {
+        state.code.map(|c| c.hpke)
+    };
+    after == Some(reader.hpke_public())
+}
+
+/// The one read of what a log gives a holder of a key. It is `State::fold`'s checks and anchor, with what the reader
+/// opens along the way: each slot it holds, each previous secret and name those reach, and then §4.2's walk back from
+/// the lowest generation it holds, which reaches the rest. An entry the reader holds no slot in is passed, as for a
+/// device added later or removed since, or for the code in an entry before its RH was installed. **A slot, previous
+/// secret or name that fails to open or to reproduce its commitment stops the read at its entry.** A name the reader
+/// cannot reach, in a generation it cannot reach, is absent, not an error.
+///
+/// `reader`'s own `holding` is ignored: a device holds no generation's secret outside the log (§4.1).
+pub fn open_log(vault_id: [u8; 16], entries: &[&[u8]], anchor: &Anchor, reader: &Reader) -> Result<OpenLog, OpenStop> {
+    let reader = Reader { held: None, ..reader.clone() };
+    let (mut state, mut parsed) = (State::new(vault_id), Vec::with_capacity(entries.len()));
+    let mut keys: BTreeMap<u32, GenerationKeys> = BTreeMap::new();
+    for (at, bytes) in entries.iter().enumerate() {
+        let entry = fold_step(&state, at, bytes).map_err(OpenStop::Log)?;
+        if holds_slot(&state, &entry, &reader) {
+            let opened = slot::open_entry_secrets(&entry, &reader, previous_commitment(&state, &entry))
+                .map_err(|refusal| OpenStop::Secret { at, refusal })?;
+            for k in opened.iter().flat_map(|s| std::iter::once(s.new_keys()).chain(s.previous_keys())) {
+                keys.insert(k.generation(), k.clone());
+            }
+        }
+        state = state.apply(&entry, bytes);
+        parsed.push(entry);
+    }
+    state.hold(entries, anchor).map_err(OpenStop::Log)?;
+
+    if let Some(lowest) = keys.values().next().cloned() {
+        for k in slot::walk_back_at(&lowest, &parsed, &state.commitments)
+            .map_err(|(at, refusal)| OpenStop::Secret { at, refusal })?
+        {
+            keys.insert(k.generation(), k);
+        }
+    }
+    let mut devices = vec![];
+    for (at, entry) in parsed.iter().enumerate() {
+        let Some(added) = &entry.head.added else { continue };
+        let name = match keys.get(&entry.head.new_generation()) {
+            Some(k) => Some(slot::open_name_of(entry, k).map_err(|refusal| OpenStop::Secret { at, refusal })?),
+            None => None,
+        };
+        devices.push(LoggedDevice { id: added.id, name, added_by: entry.head.actor });
+    }
+    Ok(OpenLog { state, keys: keys.into_values().collect(), devices })
 }
 
 /// Why a removed device does not take its removal as verified (§6.7 step 3).

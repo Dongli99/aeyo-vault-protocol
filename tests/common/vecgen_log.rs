@@ -343,7 +343,7 @@ fn entry_json(name: &str, st: &State, s: &Spec, e: &Entry) -> Value {
 }
 
 /// The `Spec` of each entry of the main chain, for the vectors that show how it was built.
-fn main_specs(w: &World) -> Vec<Spec<'_>> {
+pub fn main_specs(w: &World) -> Vec<Spec<'_>> {
     let mut v = vec![];
     let mut s = spec(Kind::Genesis, Who::Code(&w.code1), "1");
     s.new_code = Some(&w.code1);

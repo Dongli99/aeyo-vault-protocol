@@ -28,24 +28,21 @@ fn value(c: u8) -> Result<u32, Error> {
     ALPHABET.iter().position(|&a| a == c).map(|i| i as u32).ok_or(Error::Base64Character)
 }
 
-/// Decodes exactly `N` bytes: the text must be `encoded_len(N)` characters of the alphabet, and its last
-/// character must carry no bits past the `N` bytes.
-pub fn decode_exact<const N: usize>(text: &str) -> Result<[u8; N], Error> {
+/// Decodes any length the encoding allows: every character in the alphabet, a length that is not 1 more than a
+/// multiple of 4, and no bits past the last byte.
+pub fn decode(text: &str) -> Result<Vec<u8>, Error> {
     let text = text.as_bytes();
-    if text.len() != encoded_len(N) {
+    if text.len() % 4 == 1 {
         return Err(Error::Base64Length);
     }
-    let mut out = [0u8; N];
-    let mut written = 0;
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
     for chunk in text.chunks(4) {
         let mut bits = 0u32;
         for (i, &c) in chunk.iter().enumerate() {
             bits |= value(c)? << (18 - 6 * i);
         }
-        let bytes = bits.to_be_bytes();
         let n = chunk.len() * 6 / 8;
-        out[written..written + n].copy_from_slice(&bytes[1..1 + n]);
-        written += n;
+        out.extend_from_slice(&bits.to_be_bytes()[1..1 + n]);
         // The bits of the last character that no byte uses.
         let spare = chunk.len() * 6 - n * 8;
         if spare > 0 && (value(chunk[chunk.len() - 1])? & ((1 << spare) - 1)) != 0 {
@@ -53,4 +50,12 @@ pub fn decode_exact<const N: usize>(text: &str) -> Result<[u8; N], Error> {
         }
     }
     Ok(out)
+}
+
+/// Decodes exactly `N` bytes: the text must be `encoded_len(N)` characters.
+pub fn decode_exact<const N: usize>(text: &str) -> Result<[u8; N], Error> {
+    if text.len() != encoded_len(N) {
+        return Err(Error::Base64Length);
+    }
+    Ok(decode(text)?.try_into().expect("encoded_len(N) characters hold N bytes"))
 }

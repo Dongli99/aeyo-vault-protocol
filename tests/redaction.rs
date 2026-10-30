@@ -59,6 +59,8 @@ fn no_type_that_holds_a_secret_prints_it() {
     let held = Reader::device(&x).holding(&keys);
     let log: Vec<&[u8]> = w.chain.bytes[..3].iter().map(Vec::as_slice).chain([written.bytes.as_slice()]).collect();
     let joined = pairing::join(&log, &written.bytes, &x).unwrap();
+    let anchor = aeyo_vault::log::Anchor::Entry { index: 3, hash: aeyo_vault::envelope::hash(&written.bytes) };
+    let opened_log = aeyo_vault::log::open_log(*st.vault_id(), &log, &anchor, &Reader::device(&x)).unwrap();
 
     let marker: &[u8] = b"zebra-q7xk-marker";
     let batch = Batch { vault_id: *st.vault_id(), d: w.a.id, n: 1, prev: [0; 32], payload: marker };
@@ -85,6 +87,7 @@ fn no_type_that_holds_a_secret_prints_it() {
         ("Draft", draft_shown, vec![&g4]),
         ("Written", format!("{written:?}"), vec![&g4]),
         ("Joined", format!("{joined:?}"), vec![&g4, &g3]),
+        ("OpenLog", format!("{opened_log:?}"), vec![&g4, &g3, x.hpke_secret()]),
         ("Batch", format!("{batch:?}"), vec![marker]),
         ("Opened", format!("{opened:?}"), vec![marker]),
     ];

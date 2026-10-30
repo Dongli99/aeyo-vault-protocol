@@ -4,7 +4,14 @@ use crate::{
     Error, b64, ecdsa, eddsa,
     entry::{Entry, ParseError},
     envelope::hash,
+    recovery::Derived,
 };
+
+/// §13.1: the headers a request carries besides `Host`, `Aeyo-Auth`, `Content-Type`, `Content-Length` and the
+/// transport's own `Connection`. Each value is a constant, the same on every install and platform; `Accept-Language`'s
+/// is empty, because URLSession cannot leave the header out, and an empty value says nothing.
+pub const HEADERS: &[(&str, &str)] =
+    &[("User-Agent", "aeyo-vault/1"), ("Accept", "*/*"), ("Accept-Language", ""), ("Accept-Encoding", "identity")];
 
 /// §13.2: `GET /recovery/…` signs a vault id of zeros, since the vault is not yet known.
 pub const RECOVERY_VAULT_ID: [u8; 16] = [0; 16];
@@ -80,6 +87,14 @@ pub fn signed_bytes(
     out.extend_from_slice(device_id);
     out.extend_from_slice(&hash(body));
     Ok(out)
+}
+
+/// §13.2: signs a request as the code: authoriser `2`, a device id of zeros, and the signature of `signed_bytes` by R.
+/// `vault_id` is the path's, zeros for `GET /recovery/…`, and the genesis entry's for `POST /vaults`.
+pub fn sign_code(code: &Derived, method: &str, target: &str, vault_id: &[u8; 16], body: &[u8]) -> Result<Auth, Error> {
+    let device_id = [0; 16];
+    let message = signed_bytes(method, target, vault_id, Authoriser::Code, &device_id, body)?;
+    Ok(Auth { authoriser: Authoriser::Code, device_id, signature: eddsa::sign(&code.sign_seed, &message) })
 }
 
 /// The key a request's signature is verified under.

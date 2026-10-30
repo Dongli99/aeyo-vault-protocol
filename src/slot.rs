@@ -123,6 +123,11 @@ impl Reader {
         self.held = Some(keys.clone());
         self
     }
+
+    /// The public key the reader's slots are sealed to.
+    pub(crate) fn hpke_public(&self) -> [u8; 32] {
+        hpke_seal::public_from_secret(&self.hpke_secret).expect("an X25519 secret key is any 32 bytes")
+    }
 }
 
 impl core::fmt::Debug for Reader {
@@ -175,6 +180,31 @@ fn name_refusal(e: Error) -> SecretRefusal {
     }
 }
 
+/// §4.2: the keys of the generation `entry` closes, from the previous secret it carries, sealed under `new_keys`, the
+/// generation it starts. Refused unless the secret reproduces `commitment`, the log's for the generation closed.
+pub(crate) fn open_previous_keys(
+    entry: &Entry,
+    new_keys: &GenerationKeys,
+    commitment: Option<&[u8; 32]>,
+) -> Result<GenerationKeys, SecretRefusal> {
+    let sealed = entry.previous_secret.as_ref().ok_or(SecretRefusal::PreviousSecretDoesNotOpen)?;
+    let secret = entry::open_previous_secret(&new_keys.log_root, &entry.through_slots(), sealed)
+        .map_err(|_| SecretRefusal::PreviousSecretDoesNotOpen)?;
+    let keys = GenerationKeys::derive(&entry.head.vault_id, entry.head.generation, &secret);
+    if commitment != Some(&keys.commit) {
+        return Err(SecretRefusal::PreviousSecretCommitmentMismatch);
+    }
+    Ok(keys)
+}
+
+/// §6.2: the name `entry` adds, in the clear, from the keys of the generation it starts.
+pub(crate) fn open_name_of(entry: &Entry, new_keys: &GenerationKeys) -> Result<Vec<u8>, SecretRefusal> {
+    let sealed = entry.name.as_ref().ok_or(SecretRefusal::NameDoesNotOpen)?;
+    let plain = entry::open_name(&new_keys.log_root, &entry.through_previous_secret(), sealed)
+        .map_err(|_| SecretRefusal::NameDoesNotOpen)?;
+    Ok(entry::read_name(&plain).map_err(name_refusal)?.to_vec())
+}
+
 /// §6.5, §7 step 5: opens the reader's slot and checks it against the entry's commitment; opens the previous secret
 /// and checks it against the commitment of the generation it closes (`previous_commitment`, which a change must
 /// have); opens the name and checks it. Returns `None` when the reader holds no secret of the generation the entry
@@ -206,23 +236,11 @@ pub(crate) fn open_entry_secrets(
     }
 
     let previous_keys = match &entry.previous_secret {
-        Some(sealed) => {
-            let g = entry::open_previous_secret(&new_keys.log_root, &entry.through_slots(), sealed)
-                .map_err(|_| SecretRefusal::PreviousSecretDoesNotOpen)?;
-            let keys = GenerationKeys::derive(&head.vault_id, head.generation, &g);
-            if previous_commitment != Some(&keys.commit) {
-                return Err(SecretRefusal::PreviousSecretCommitmentMismatch);
-            }
-            Some(keys)
-        }
+        Some(_) => Some(open_previous_keys(entry, &new_keys, previous_commitment)?),
         None => None,
     };
     let name = match &entry.name {
-        Some(sealed) => {
-            let plain = entry::open_name(&new_keys.log_root, &entry.through_previous_secret(), sealed)
-                .map_err(|_| SecretRefusal::NameDoesNotOpen)?;
-            Some(entry::read_name(&plain).map_err(name_refusal)?.to_vec())
-        }
+        Some(_) => Some(open_name_of(entry, &new_keys)?),
         None => None,
     };
     Ok(Some(EntrySecrets { new_keys, previous_keys, name }))
@@ -236,25 +254,29 @@ pub fn walk_back(
     changes: &[Entry],
     commitments: &[[u8; 32]],
 ) -> Result<Vec<GenerationKeys>, SecretRefusal> {
-    let vault_id = from.vault_id;
+    walk_back_at(from, changes, commitments).map_err(|(_, refusal)| refusal)
+}
+
+/// `walk_back`, and where it stopped: the position in `changes` of the entry whose previous secret failed, or
+/// `changes.len()` where no entry starts the generation.
+pub(crate) fn walk_back_at(
+    from: &GenerationKeys,
+    changes: &[Entry],
+    commitments: &[[u8; 32]],
+) -> Result<Vec<GenerationKeys>, (usize, SecretRefusal)> {
     let commitment_of = |g: u32| (g as usize).checked_sub(1).and_then(|i| commitments.get(i));
     if commitment_of(from.generation) != Some(&from.commit) {
-        return Err(SecretRefusal::SlotCommitmentMismatch);
+        return Err((changes.len(), SecretRefusal::SlotCommitmentMismatch));
     }
     let mut out: Vec<GenerationKeys> = vec![];
     let mut current = from.clone();
     while current.generation > 1 {
-        let entry = changes
+        let at = changes
             .iter()
-            .find(|e| e.head.kind == Kind::Change && e.head.generation == current.generation - 1)
-            .ok_or(SecretRefusal::WalkBackEntryMissing)?;
-        let sealed = entry.previous_secret.as_ref().ok_or(SecretRefusal::PreviousSecretDoesNotOpen)?;
-        let previous = entry::open_previous_secret(&current.log_root, &entry.through_slots(), sealed)
-            .map_err(|_| SecretRefusal::PreviousSecretDoesNotOpen)?;
-        let keys = GenerationKeys::derive(&vault_id, current.generation - 1, &previous);
-        if commitment_of(keys.generation) != Some(&keys.commit) {
-            return Err(SecretRefusal::PreviousSecretCommitmentMismatch);
-        }
+            .position(|e| e.head.kind == Kind::Change && e.head.generation == current.generation - 1)
+            .ok_or((changes.len(), SecretRefusal::WalkBackEntryMissing))?;
+        let keys = open_previous_keys(&changes[at], &current, commitment_of(current.generation - 1))
+            .map_err(|refusal| (at, refusal))?;
         out.push(keys.clone());
         current = keys;
     }

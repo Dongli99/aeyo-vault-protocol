@@ -1,0 +1,187 @@
+{
+  "kind": "qr-text",
+  "about": "§7: the QR payload as the text a scanner returns: base64url without padding of the payload 'pairing.json' pins. 'qr_text' gives the device and the offer and the text, 'qr_text_parse' reads a text or refuses it. At most 206 characters: a payload of 154 bytes.",
+  "vectors": [
+    {
+      "op": "qr_text",
+      "name": "name \"Xavi’s phone\"",
+      "device_id": "09bd016504304e2cdb7f53bfc56ad870",
+      "p256_compressed": "020ecfd858e689a1f4c40fc6516f001c44cec76e2930cd631ce4224ef3fbed7f20",
+      "hpke": "63ec5a30ca1b605177c396474a46cb56ddce7c0e214c0bb3aa24e32c5e814166",
+      "s": "5c0609ce4e4cb8bf97116f04853f9ef1b7627f80576ba8474e7a5cd5b64bdcdb",
+      "m": "cb2d3015de66474e1ffac6adcd04792c",
+      "device_name": "58617669e28099732070686f6e65",
+      "text": "AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "length": 192
+    },
+    {
+      "op": "qr_text",
+      "name": "name \"abcdefghijklmnopqrstuvwx\"",
+      "device_id": "09bd016504304e2cdb7f53bfc56ad870",
+      "p256_compressed": "020ecfd858e689a1f4c40fc6516f001c44cec76e2930cd631ce4224ef3fbed7f20",
+      "hpke": "63ec5a30ca1b605177c396474a46cb56ddce7c0e214c0bb3aa24e32c5e814166",
+      "s": "5c0609ce4e4cb8bf97116f04853f9ef1b7627f80576ba8474e7a5cd5b64bdcdb",
+      "m": "cb2d3015de66474e1ffac6adcd04792c",
+      "device_name": "6162636465666768696a6b6c6d6e6f707172737475767778",
+      "text": "AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eA",
+      "length": 206
+    },
+    {
+      "op": "qr_text",
+      "name": "name \"a\"",
+      "device_id": "09bd016504304e2cdb7f53bfc56ad870",
+      "p256_compressed": "020ecfd858e689a1f4c40fc6516f001c44cec76e2930cd631ce4224ef3fbed7f20",
+      "hpke": "63ec5a30ca1b605177c396474a46cb56ddce7c0e214c0bb3aa24e32c5e814166",
+      "s": "5c0609ce4e4cb8bf97116f04853f9ef1b7627f80576ba8474e7a5cd5b64bdcdb",
+      "m": "cb2d3015de66474e1ffac6adcd04792c",
+      "device_name": "61",
+      "text": "AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LGE",
+      "length": 175
+    },
+    {
+      "op": "qr_text",
+      "name": "name \"abc\"",
+      "device_id": "09bd016504304e2cdb7f53bfc56ad870",
+      "p256_compressed": "020ecfd858e689a1f4c40fc6516f001c44cec76e2930cd631ce4224ef3fbed7f20",
+      "hpke": "63ec5a30ca1b605177c396474a46cb56ddce7c0e214c0bb3aa24e32c5e814166",
+      "s": "5c0609ce4e4cb8bf97116f04853f9ef1b7627f80576ba8474e7a5cd5b64bdcdb",
+      "m": "cb2d3015de66474e1ffac6adcd04792c",
+      "device_name": "616263",
+      "text": "AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LGFiYw",
+      "length": 178
+    },
+    {
+      "op": "qr_text_parse",
+      "name": "text as the writer makes it",
+      "text": "AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "result": {
+        "parsed": {
+          "device_id": "09bd016504304e2cdb7f53bfc56ad870",
+          "p256": "040ecfd858e689a1f4c40fc6516f001c44cec76e2930cd631ce4224ef3fbed7f20e77b8333d96c97d2dadb6ba5c833ee241d46b76fe5d6043f0639e06b3ca5bb7e",
+          "hpke": "63ec5a30ca1b605177c396474a46cb56ddce7c0e214c0bb3aa24e32c5e814166",
+          "s": "5c0609ce4e4cb8bf97116f04853f9ef1b7627f80576ba8474e7a5cd5b64bdcdb",
+          "m": "cb2d3015de66474e1ffac6adcd04792c",
+          "device_name": "58617669e28099732070686f6e65"
+        }
+      }
+    },
+    {
+      "op": "qr_text_parse",
+      "name": "the longest text, 206 characters",
+      "text": "AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eA",
+      "result": {
+        "parsed": {
+          "device_id": "09bd016504304e2cdb7f53bfc56ad870",
+          "p256": "040ecfd858e689a1f4c40fc6516f001c44cec76e2930cd631ce4224ef3fbed7f20e77b8333d96c97d2dadb6ba5c833ee241d46b76fe5d6043f0639e06b3ca5bb7e",
+          "hpke": "63ec5a30ca1b605177c396474a46cb56ddce7c0e214c0bb3aa24e32c5e814166",
+          "s": "5c0609ce4e4cb8bf97116f04853f9ef1b7627f80576ba8474e7a5cd5b64bdcdb",
+          "m": "cb2d3015de66474e1ffac6adcd04792c",
+          "device_name": "6162636465666768696a6b6c6d6e6f707172737475767778"
+        }
+      }
+    },
+    {
+      "op": "qr_text_parse",
+      "name": "the shortest text: a name of one byte",
+      "text": "AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LGE",
+      "result": {
+        "parsed": {
+          "device_id": "09bd016504304e2cdb7f53bfc56ad870",
+          "p256": "040ecfd858e689a1f4c40fc6516f001c44cec76e2930cd631ce4224ef3fbed7f20e77b8333d96c97d2dadb6ba5c833ee241d46b76fe5d6043f0639e06b3ca5bb7e",
+          "hpke": "63ec5a30ca1b605177c396474a46cb56ddce7c0e214c0bb3aa24e32c5e814166",
+          "s": "5c0609ce4e4cb8bf97116f04853f9ef1b7627f80576ba8474e7a5cd5b64bdcdb",
+          "m": "cb2d3015de66474e1ffac6adcd04792c",
+          "device_name": "61"
+        }
+      }
+    },
+    {
+      "op": "qr_text_parse",
+      "name": "padding after a text that standard base64 would pad",
+      "text": "AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LGFiYw==",
+      "result": {
+        "error": "Base64Character"
+      }
+    },
+    {
+      "op": "qr_text_parse",
+      "name": "a plus, which is standard base64's and not the url alphabet's",
+      "text": "AQm9AWUEME+s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "result": {
+        "error": "Base64Character"
+      }
+    },
+    {
+      "op": "qr_text_parse",
+      "name": "a slash, likewise",
+      "text": "AQm9AWUEME/s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "result": {
+        "error": "Base64Character"
+      }
+    },
+    {
+      "op": "qr_text_parse",
+      "name": "a space",
+      "text": "AQm9AWUEME s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "result": {
+        "error": "Base64Character"
+      }
+    },
+    {
+      "op": "qr_text_parse",
+      "name": "a character that is not ASCII, in the same length",
+      "text": "AQm9AWUEMEé239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "result": {
+        "error": "Base64Character"
+      }
+    },
+    {
+      "op": "qr_text_parse",
+      "name": "207 characters, one more than a payload holds",
+      "text": "AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eAA",
+      "result": {
+        "error": "QrTextTooLong"
+      }
+    },
+    {
+      "op": "qr_text_parse",
+      "name": "a long text of the alphabet only",
+      "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "result": {
+        "error": "QrTextTooLong"
+      }
+    },
+    {
+      "op": "qr_text_parse",
+      "name": "a length one more than a multiple of 4",
+      "text": "AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob",
+      "result": {
+        "error": "Base64Length"
+      }
+    },
+    {
+      "op": "qr_text_parse",
+      "name": "the last character carries a bit no byte uses",
+      "text": "AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eB",
+      "result": {
+        "error": "Base64TrailingBits"
+      }
+    },
+    {
+      "op": "qr_text_parse",
+      "name": "a payload with a zero byte at the end of its name",
+      "text": "AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25lAA",
+      "result": {
+        "error": "NameHasZeroByte"
+      }
+    },
+    {
+      "op": "qr_text_parse",
+      "name": "empty",
+      "text": "",
+      "result": {
+        "error": "QrTruncated"
+      }
+    }
+  ]
+}

@@ -31,6 +31,7 @@ pub fn s<'a>(v: &'a Value, key: &str) -> &'a str {
 }
 pub mod vecgen;
 pub mod vecgen_log;
+pub mod vecgen_wire;
 
 /// A log state as the vectors give it.
 pub fn state_json(st: &aeyo_vault::log::State) -> Value {

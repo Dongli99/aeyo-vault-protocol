@@ -321,24 +321,7 @@ fn a_payload_beyond_u32_is_refused_not_wrapped() {
 use aeyo_vault::{
     log::State,
     pairing::{self, NewDevice, Offer},
-    slot::SecretRefusal,
 };
-
-#[test]
-fn keys_come_from_a_secret_only_if_it_reproduces_the_log_commitment() {
-    let w = common::vecgen_log::world();
-    let st = &w.chain.states[3];
-    let right = common::vecgen_log::secret("2");
-    let keys = st.keys_from_secret(2, &right).unwrap();
-    assert_eq!((keys.generation(), keys.vault_id()), (2, st.vault_id()));
-    assert_eq!(keys.secret(), &right);
-    // Another secret, the same secret read as another generation, a generation the log has not reached or has not begun.
-    let refused = Err(SecretRefusal::SlotCommitmentMismatch);
-    assert_eq!(st.keys_from_secret(2, &common::vecgen_log::secret("zz")).map(|_| ()), refused);
-    assert_eq!(st.keys_from_secret(3, &right).map(|_| ()), refused);
-    assert_eq!(st.keys_from_secret(4, &common::vecgen_log::secret("4")).map(|_| ()), refused);
-    assert_eq!(st.keys_from_secret(0, &right).map(|_| ()), refused);
-}
 
 #[test]
 fn a_new_device_draws_its_id_then_its_hpke_seed_and_refuses_a_key_off_the_curve() {
