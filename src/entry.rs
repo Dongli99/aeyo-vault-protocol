@@ -6,7 +6,6 @@ use crate::{Error, aead, derive, envelope::hash};
 pub const FORMAT_VERSION: u8 = 1;
 /// §6.3: at most 15 member devices, so at most 16 slots with the code's.
 pub const MAX_MEMBERS: usize = 15;
-pub const SLOT_LEN: usize = 96;
 pub const SEALED_SECRET_LEN: usize = 48;
 /// The name's plaintext: its length, then 64 bytes. Sealed it is 16 bytes longer.
 pub const NAME_PLAIN_LEN: usize = 65;
