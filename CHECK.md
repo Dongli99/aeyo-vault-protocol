@@ -1,20 +1,24 @@
 # Check it yourself
 
 This file tells a person how to verify, without the app's source code, that what their device sends to Aeyo's vault
-service is ciphertext, plus only the metadata `SPEC.md` §3 lists. It rests on three rules the app keeps (`SPEC.md`
-§14): it pins no certificate for the vault service, it trusts user-added certificate authorities on Android, and,
-where vault requests go through Oblivious HTTP, it offers a setting that sends them directly.
+service is ciphertext, plus only the metadata `SPEC.md` §3 lists. It rests on four rules the app keeps (`SPEC.md`
+§14): it pins no certificate for the vault service, it trusts user-added certificate authorities on Android, it
+declares local network use on iOS, and, where vault requests go through Oblivious HTTP, it offers a setting that sends
+them directly.
 
 ## The check
 
 1. **Set up an intercepting proxy,** such as mitmproxy, on a computer, and trust its certificate authority on the
    device:
-   - on iOS, install the profile, then turn on full trust under Certificate Trust Settings;
+   - on iOS, install the profile, turn on full trust under Certificate Trust Settings, and turn the app on under
+     Privacy & Security, Local Network;
    - on Android, install it as a user certificate.
 2. **Plant markers.** In a private list, add items with strings nobody else would use, such as `zebra-q7xk-marker`, a
    long note, and an unusual store name. Give a device an unusual name.
 3. **Use the app normally.** Let it sync. Pair a second device if you have one.
 4. **Search every captured request, to every host, for the markers,** in UTF-8, UTF-16, base64 and hex.
+   - **If you captured no request to the vault service, the check has not run,** and finding no marker means nothing.
+     On iOS, an app with its Local Network switch off goes past a proxy on your network, and shows no error.
    - They must not appear in any request to the vault service.
    - Anywhere else, they may appear only where you shared them. A shared cart's items go to the relay, by design.
 5. **Run this repo's inspector** over the vault requests. It is a standard-library Python script, published with the

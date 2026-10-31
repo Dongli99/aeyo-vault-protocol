@@ -641,13 +641,13 @@ biometry set up, and the passcode only on a device with none: Stolen Device Prot
 the same reason. **On iOS** the gate is `LAPolicy.deviceOwnerAuthenticationWithBiometrics`, with no passcode fallback;
 it is the app's, because a synchronizable keychain item cannot carry an access-control requirement. **On Android** it
 is `BiometricPrompt` allowing only `BIOMETRIC_STRONG`, where a Class 3 biometric is enrolled, and otherwise the device
-credential, asked for on API levels 28 and 29 as §4.1 says. **What it protects is the platform's own protection, where
-and when the platform applies it** (narrowed by the owner, 2026-10-28):
+credential, on API levels 28 and 29 as §4.1 says. **It protects what the platform protects, where and when it does:**
 
 | | |
 |---|---|
 | **On iOS** | Stolen Device Protection applies away from familiar locations by default, and everywhere when the person chooses "Always". Apple: *"By default, the additional security measures of Stolen Device Protection are required only when your iPhone is away from familiar locations"* (support.apple.com/120340). Where it applies, adding Face ID or Touch ID and changing the Apple Account password both wait out a security delay behind biometry, so a passcode holder can reach the code neither through the app's gate nor through the account. |
 | **On Android** | The gate holds only where a Class 3 biometric is enrolled. A Class 2 biometric, such as a common face unlock, *"cannot integrate with Keystore"* (Android, *Measure biometric unlock security*). |
+| **Set up but unusable** | On iOS, biometry locked out, or turned off for this app, which reads as `biometryNotAvailable` with the hardware's type still reported: the gate refuses, with no prompt. Falling to the passcode would be the bypass it exists to stop. Unlocking with the passcode clears a lockout, and the owner can turn the switch back on. |
 | **What it cannot protect** | At a familiar location under iOS's default, with the platform's theft protection off (Stolen Device Protection on iOS, Identity Check on Android), on Android without a Class 3 biometric, and on a device with no biometry, a passcode holder can reach the code, through the app or through the account. |
 | **No check of enrolled biometrics is added** | Where the platform's protection does not apply, the account route is open anyway (Apple, *Apple Platform Security*, "Secure iCloud Keychain recovery"); where it applies, the platform already holds back enrolment. The check would only cost the owner the code after each re-enrolment of their own. |
 
@@ -846,12 +846,12 @@ in the log or, for an envelope, by lookup (§10.1). Found, it landed. Arrival se
 ## 14. Check it yourself
 
 Anyone can check, without the app's source code, that what their device sends to the vault service is ciphertext plus
-only what §3 lists. The check is in `CHECK.md`, beside this file. It binds the app to three rules:
+only what §3 lists. The check is in `CHECK.md`, beside this file. It binds the app to four rules:
 - **The app MUST NOT pin certificates for the vault service's origin.**
-- **On Android it MUST trust user-added certificate authorities for that origin**, through its network security
-  configuration, since apps that target API level 24 or later do not trust them by default.
-- **Under O5(b), the app MUST offer a setting that sends vault requests directly over TLS instead of through Oblivious
-  HTTP.** The request bytes inside are the same in both modes.
+- **On Android it MUST trust user-added certificate authorities for that origin,** since API 24 it is not the default.
+- **On iOS it MUST declare local network use** (`NSLocalNetworkUsageDescription`). Without that permission a request goes
+  past a proxy on the person's own network, directly and with no error, so the check would see nothing.
+- **Under O5(b), the app MUST offer a setting that sends vault requests directly over TLS, not through Oblivious HTTP.**
 
 Their cost: someone who gets a person to install a certificate authority can read their vault traffic: ciphertext.
 
