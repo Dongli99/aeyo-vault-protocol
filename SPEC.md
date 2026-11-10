@@ -61,7 +61,7 @@ form, and relaxes M5, M9 and M10. Each relaxed requirement is a door a later ver
 | **M8** | Every batch padded to a size class before sealing. | As stated (§5.4). |
 | **M9** | The gap fetch names no batch's author or number to the service. | **Relaxed.** The service authenticates every device, so it learns each batch's author and number. §3 says why it needs them. |
 | **M10** | The attested time checked against a source the service does not control. | **Relaxed.** A device checks the attestation for freshness only (§9.2). |
-| **M11** | No vault traffic timed by a relay delivery, and the reverse; no vault fetch begun by a relay delivery; acts that write both transports. | As stated (§11). |
+| **M11** | No vault traffic timed by a relay delivery, and the reverse; no vault fetch begun by a relay delivery; acts that write both transports. | **Dropped,** so that an edit reaches the person's other devices in seconds, not minutes. The services still share no identifier, and both see the address and the time (§11). |
 | **M12** | A snapshot's record of the batches it reflects, and of every batch held unapplied. | **In a simpler form.** With no snapshot and no pruning, no device can mistake a pruned batch for a withheld one. |
 | **M13** | The horizon report reaches the person, not only a log. | As stated (§12). |
 
@@ -137,7 +137,7 @@ activity: which device, when, and how much. They never see what."*
 | That a pairing is under way, at a mailbox | The two devices share no other channel. It holds the sealed message for 10 minutes, then keeps the mailbox id and the message's hash, burned, for 24 hours, so that it cannot open again, and a resent message is answered as the first was (§7). | The message, 10 minutes; the id and the hash, 24 hours |
 | Recovery lookups by the code's public key | To find the vault for a code entered on a new install. A lookup that finds nothing shows a mistyped code. | Each request |
 | That a vault was erased | It drops every batch at once, and keeps the log as the tombstone, so that every device can verify the erase (§6.8). | The tombstone |
-| Each request's network address, time and headers | No request reaches it without an address. The headers are fixed, and the same for every install (§13.1). Under O5's remedy (b), it would see the relay's address instead (§11). | **The address is never written to disk** (O5, §11.2); the time and headers, as the request |
+| Each request's network address, time and headers | No request reaches it without an address. The headers are fixed, and the same for every install (§13.1). Under O5's remedy (b), it would see the relay's address instead (§11). | **The address is never written to disk** (O5, §11); the time and headers, as the request |
 
 **It never sees:** any content; device names, which are sealed in the log; any generation secret; the code, or
 anything derived from it beyond its two public keys; any device's private key; and any relay identifier.
@@ -723,33 +723,20 @@ order and completeness (§2.3), and detecting them is where a later version star
 refused batch, or a broken entry (§6.5) is told to the person on the device that found it, calmly, naming the device
 where one is known, without blocking the app. Detection never wipes anything, and never stops sync.
 
-## 11. Timing across the two transports (M11)
+## 11. Timing across the two transports (M11, dropped)
 
-### 11.1 The floor, which M11 requires
+**M11's floor is dropped (ruled by the owner, 2026-11-10).** A device syncs at the person's act: an upload follows the
+capture of each act, a fetch runs when the app comes to the foreground, and the app polls at one fixed interval while it
+is active. No rule ties one transport's traffic to the other's.
 
-**Each device runs a routine sync tick that no delivery triggers.** While the app is active, it ticks every 5 to 15
-minutes, with each interval drawn at random, and once at a random moment 10 to 60 seconds after the app comes to the
-foreground. **Then:**
+What Aeyo may claim is what stays true: *"The vault service and the shared-cart relay are separate services that share no
+identifier."* **Nothing about linking.** Both services see the device's network address and the time of each request, so
+the operator could link them by either alone. Not doing so would be a policy, not a property.
 
-| Rule | What it means |
-|---|---|
-| **Anything one transport's delivery causes on the other waits for the other transport's next routine tick** | A vault upload a relay delivery causes rides the next vault tick. A relay message a vault delivery causes rides the device's next relay activity that no vault delivery caused, or a random delay of the same range. |
-| **No vault fetch starts because the relay delivered something** | |
-| **An act that writes to both transports at once** | It sends its relay half at the act, because the person expects their household to see it. Its vault half rides the next vault tick. |
-| **Rejoining a shared cart is such an act** | The join goes at the person's tap, with the vault fetch the tap makes first. A fetch and a join from one address, seconds apart, make a link the floor does not hide, and remedy (a)'s claim makes none (§11.2). Under O5(b) the address is hidden, and the timing is not. |
-
-### 11.2 The remedies, and what each lets Aeyo honestly claim
-
-| Remedy | What it changes | Cost | What Aeyo may then claim |
-|---|---|---|---|
-| **(a) The floor alone** (§11.1) | No vault upload lands seconds after a relay delivery, and the reverse. | Batches reach the person's other devices up to about 15 minutes later. | *"The vault service and the shared-cart relay are separate services that share no identifier, and vault traffic is never sent at the moment shared-cart traffic arrives."* **Nothing about linking.** Both services see the device's network address, so the operator could link them by address alone. Not doing so would be a policy, not a property. |
-| **(b) (a), plus Oblivious HTTP** (RFC 9458, Proposed Standard) for every vault request, through a relay run by an operator other than Aeyo | RFC 9458: the gateway *"never sees the Client's IP address"*. It does not hide which device makes a request, which the service authenticates (§3). | A contract with a relay operator, and a dependency on it. At least two HTTP requests per request, more bytes, and more computation (RFC 9458 §2.1). The relay operator must not collude with Aeyo. The app needs a direct mode for "Check it yourself" (§14). | *"The vault service never sees your network address: an independent relay hides it. Vault traffic is not timed by shared-cart traffic. At Aeyo's current scale, timing alone could still let Aeyo link the two, and we say so."* |
-| **(c) (b), plus cover traffic** | One padded exchange with the vault on every tick, real or dummy. Dummies are a sealed inner kind that members discard. | Battery, data, and storage for dummies. App launches still show up at both services. | *"While the app is open, vault traffic runs at a steady rate, independent of shared-cart traffic."* Not unlinkability: opening the app shows at both. |
-
-**Ruled by the owner, 2026-10-29: (a) (O5).** (b) changes no content claim, and its own claim concedes that timing
-can still link the two at Aeyo's scale. It needs a second operator who must not collude, and changes no request byte
-(§13.1), so a later version adds it with no migration. The address is then the one link, so the vault service writes
-no client address to disk (§3). (c) costs every device battery and data, and app launches still link the services.
+**Oblivious HTTP (RFC 9458) is a later door.** Through a relay run by an operator other than Aeyo, the gateway *"never
+sees the Client's IP address"* (RFC 9458). It changes no request byte (§13.1), so a later version adds it with no
+migration. It hides the address and not the timing, and its claim would say so. The app would need a direct mode (§14).
+The vault service writes no client address to disk (§3).
 
 ## 12. The horizon report (M13)
 
@@ -862,7 +849,8 @@ Their cost: someone who gets a person to install a certificate authority can rea
 holds against it, and the publication says why it sees each thing (§3); the escrowed code's biometry gate, claimed
 as the platform's own protection where and when it applies, with no enrolment check (§8.4); and that a device that
 verifies its removal keeps its copy read-only, and offers to delete it (§6.7). On 2026-10-29: O5 (a), with no client
-address written to disk (§3, §11.2), and the Apache License 2.0 for this repo.
+address written to disk (§3, §11), and the Apache License 2.0 for this repo. On 2026-11-10: O5's floor is dropped, so
+the vault syncs at the act (§11).
 
 **How version 1 bears on them.** O1: every erase keeps the log as the tombstone, so every device can verify it (§6.8).
 O2: only the code's entry sets code keys, each new key proves itself, and no removal stops the code's entry (§6.2,
@@ -875,7 +863,7 @@ O2: only the code's entry sets code keys, each new key proves itself, and no rem
 | **O2** | Replacing a lost code (§6.1) | (a) only the code; (b) a member, after a delay the old code can cancel; (c) a member, at once | **(a)**, ruled | Only (a) keeps the code the root against every device: (c) lets a passcode holder take the vault for good, and (b) brings back the race the root exists to end. A person who lost the code and has no escrow keeps using the vault without recovery, and can start a new vault. |
 | **O3** | Who may remove whom (§6.1) | (a) any member, and the code; (b) only the code | **(a)**, ruled | A lost phone is removed from any remaining device, at once. The code already bounds (a), and (b)'s protection disappears wherever a thief can reach the escrow. |
 | **O4** | What happens where escrow is unavailable (§8.4) | (a) a gate: the vault does not start until the person types a group of the code back; (b) no gate, and a calm ask until the code is confirmed or a second device pairs; (c) no gate, and no ask | **(b)**, ruled | Total loss needs every device lost and no code. "On by default" rules out a gate, and silence leaves the one exposed person unwarned. |
-| **O5** | The timing remedy, and the public claim it supports (§11) | (a) the floor; (b) the floor plus Oblivious HTTP through an independent relay; (c) (b) plus cover traffic | **(a)**, ruled | (b) changes no content claim and concedes timing at Aeyo's scale. It adds an operator who must not collude, and changes no request byte, so a later version adds it with no migration. |
+| **O5** | The timing remedy, and the public claim it supports (§11) | (a) the floor; (b) the floor plus Oblivious HTTP through an independent relay; (c) (b) plus cover traffic | **(a)**, ruled; its floor dropped 2026-11-10 | (b) changes no content claim and concedes timing at Aeyo's scale. It adds an operator who must not collude, and changes no request byte, so a later version adds it with no migration. The floor cost every edit minutes, for a claim that never reached linking. |
 
 ## References
 
