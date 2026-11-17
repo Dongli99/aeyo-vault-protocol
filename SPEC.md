@@ -142,10 +142,11 @@ activity: which device, when, and how much. They never see what."*
 **It never sees:** any content; device names, which are sealed in the log; any generation secret; the code, or
 anything derived from it beyond its two public keys; any device's private key; and any relay identifier.
 
-**So it knows** how many devices a vault has, which device syncs and when, and how many batches each writes. **It
-cannot learn what any of them says:** it holds no generation secret, and every key a member wraps one to comes from an
-entry signed by a member or the code, or, for a new device, from its own screen, and the service can sign as neither
-(§6.3, §6.5). The exception is §2.3's: a removed device that lends it its key, while it hides that removal.
+**So it knows** how many devices a vault has, which device syncs and when, and how many batches each writes. While the
+app is open, a device holds a read on its vault (§13.3), so the service also sees when the app is open, to within 30
+seconds. **It cannot learn what any of them says:** it holds no generation secret, and every key a member wraps one to
+comes from an entry signed by a member or the code, or, for a new device, from its own screen, and the service can sign
+as neither (§6.3, §6.5). The exception is §2.3's: a removed device that lends it its key, while it hides that removal.
 
 ## 4. Keys
 
