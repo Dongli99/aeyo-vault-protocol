@@ -702,7 +702,7 @@ lost across a rotation, is never resealed.
 
 | | |
 |---|---|
-| **Fetching** | A device fetches by cursor, in the service's arrival order. Arrival sequences start at 1, so a device that joins fetches from `after = 0`, and folds every batch the vault holds. A device may hold one fetch waiting (§13.3), so that a stored batch answers it. **Each page carries the log's head,** and the device applies the log up to it before any batch in the page, so that it holds every generation a batch can name. |
+| **Fetching** | A device fetches by cursor, in the service's arrival order. Arrival sequences start at 1, so a device that joins fetches from `after = 0`, and folds every batch the vault holds. A device may hold one fetch waiting (§13.3), so that another device's batch answers it. **Each page carries the log's head,** and the device applies the log up to it before any batch in the page, so that it holds every generation a batch can name. |
 | **Accepting** | **A device accepts a batch only if** the envelope keeps §5.1's rules and opens under the generation its header names, and its signature verifies under the P-256 key the log lists for `d`, a member in that generation. A batch under a generation the device cannot reach yet, because its log stopped at an entry it does not understand (§6.5), is held as §5.1 holds an unknown format, not refused. |
 | **Applying** | It hands the batch's bytes, with `d` and `n`, to the merge layer, and records `(d, n, batch hash, prev)`. **`prev` gates nothing:** a gap never blocks applying. Whichever of `(d, n − 1)` and `(d, n)` arrives second, a `prev` of `(d, n)` other than the batch hash of `(d, n − 1)` is a clone (§10.3). A batch that fails a check is refused, and the device tells the person of a fault (§10.4). A removed device's batches are applied like any other. |
 | **Filling a gap (M5)** | A device that holds no `(d, n − 1)` fetches it by `(d, n)` through `POST /vaults/{v}/batches/lookup`, which also serves §10.1's comparison. An author uploads in order and the service serves in arrival order, so under version 1's service the routine stream has no gaps; the lookup serves the merge layer's own requests, and a stream cut short. |
@@ -728,8 +728,8 @@ where one is known, without blocking the app. Detection never wipes anything, an
 
 **M11's floor is dropped (ruled by the owner, 2026-11-10).** A device syncs at the person's act: an upload follows the
 capture of each act, a fetch runs when the app comes to the foreground, and while it is active the app holds one
-waiting read (§13.3), which a stored batch answers; after a failed read it polls at one fixed interval. No rule ties one
-transport's traffic to the other's.
+waiting read (§13.3), which another device's batch answers; after a failed read it polls at one fixed interval. No
+rule ties one transport's traffic to the other's.
 
 What Aeyo may claim is what stays true: *"The vault service and the shared-cart relay are separate services that share no
 identifier."* **Nothing about linking.** Both services see the device's network address and the time of each request, so
@@ -798,7 +798,7 @@ carries** `Aeyo-Time`, the attested time in milliseconds since 1970-01-01T00:00:
 | `GET /vaults/{v}/log?from={i}` | a current device, or R; a removed device, up to the entry that removed it, also after an erase; after an erase, the devices that were members at the erase, and R | | `200`: entries from index `i` | `403`: no such vault, or no right to read it; to a device, a missing vault (§6.8) |
 | `POST /vaults/{v}/log` | the entry's actor: a current device, or R | one entry | `201`: `u64` index | `409`, with the head: does not continue the head. `403`: the actor or its authority fails. `400`: breaks another of §6.4's rules. `410`: erased. |
 | `POST /vaults/{v}/batches` | the device that is the envelope's `d` | one envelope (§5) | `201`: `u64` arrival sequence | `409`, with `u8` reason then, for reason `1`, the head: `1` the generation is not the current one, `2` `(d, n)` holds another envelope (§10.1). `403`, `400`, `410`. `413`: over the size limit. |
-| `GET /vaults/{v}/batches?after={seq}&limit={k}[&wait={s}]` | a current device, or R | | `200`: a page; with `wait`, held while it would be empty (below) | `403`, `410`. `400`: `limit` outside 1 to 256, or `wait` outside 1 to 30. |
+| `GET /vaults/{v}/batches?after={seq}&limit={k}[&wait={s}]` | a current device, or R | | `200`: a page; with `wait`, held while it holds no news (below) | `403`, `410`. `400`: `limit` outside 1 to 256, or `wait` outside 1 to 30. |
 | `POST /vaults/{v}/batches/lookup` | a current device, or R | `u8` count, 1 to 64, then that many of `d` 16 `‖ u64 n` | `200`: a page | `403`, `410` |
 | `GET /recovery/{R}` | R | | `200`: the 16-byte vault id | `404`. `410`, with the vault id, after an erase (§6.8). |
 | `PUT /mailbox/{m}` | none | one pairing message, at most 4096 bytes (§7) | `201` | `409`: it holds another message. `404`: not open. `400`: too long. |
@@ -817,10 +817,12 @@ page     = head || u16 count, then each as u64 arrival sequence || u32 length ||
 - **A log read** returns entries from `i` onward, as many as the service puts in one response, and at least one where
   any exists. **A batch read** returns the batches whose arrival sequence is greater than `seq`, in ascending order,
   at most `k`, with `k` from 1 to 256. **A lookup** returns the envelope stored at each `(d, n)` it names, and nothing
-  for one the service lacks. **A batch read may wait:** with `wait={s}`, an integer from 1 to 30 seconds, a read that
-  finds no batch after `seq` is held until a batch is stored in this vault or `s` seconds pass, and then answers the
-  page as it stands: the same body, the head read with it. A read with a batch after `seq`, a read without `wait`, and
-  a reader that may not read (`403`, `410`) are answered at once. The target is signed with `wait` in it (§13.2).
+  for one the service lacks. **A batch read may wait:** with `wait={s}`, an integer from 1 to 30 seconds, a read by a
+  device that finds no batch after `seq` stored by another device is held until another device stores one in this
+  vault or `s` seconds pass, and then answers the page as it stands, its own device's batches in it: the same body, the
+  head read with it. A read by R is held while no batch at all is after `seq`. A read with such a batch after `seq`, a
+  read without `wait`, and a reader that may not read (`403`, `410`) are answered at once. The target is signed with
+  `wait` in it (§13.2).
 - **The head in a page is read with the page,** in one step, so the log up to that head holds every entry that landed
   before any batch in the page. **`409` with the head** has the `head` structure in its body.
 
