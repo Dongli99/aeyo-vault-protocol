@@ -5,7 +5,8 @@ vectors pin its bytes; the README says which sections. Decisions that belong to 
 
 - **What version 1 trusts:** the vault service, for availability, for the order of what it stores, and for the time.
 - **What it promises:** confidentiality against that service, breached or compelled. The service never reads a batch,
-  and cannot add a device or a key, unless a removed device lends it its key while it hides that removal (§2.3).
+  and cannot add a device or a key, unless a removed device lends it its key while it hides that removal, nor take
+  over a pairing, unless someone who saw its QR code works with it (§2.3).
 - **What it leaves out:** integrity against a dishonest service, an independent time check, and hiding the device
   count from the service. Draft 0.3, tagged `draft-0.3` in this repo, designs those, and a later version starts there.
 
@@ -108,6 +109,7 @@ A breached or dishonest service is trusted for these, each a door a later versio
 | **Time** | Shift a device's attested time. The merge layer's window then bounds only the device's own clock. | §9 |
 | **A removal, hidden with a removed device's help** | A removed device reads nothing a member seals after the member has applied its removal. If the service hides the removal from a member, that member has not applied it: the device reads what the member seals, the service can store the device's later batches under a generation it held, and can append entries the device signs, such as one adding a device whose keys the service holds, to which that member then wraps each new secret. | §3.4 |
 | **Metadata** | See which device syncs, when, and how much (§3). | §3 hides the device count and each batch's author. |
+| **A pairing, with someone who saw the QR code** | Serve the new device a message whose pairing check it has made to match the member's (§7). | Not designed |
 
 ### 2.4 Outside this threat model
 
@@ -512,7 +514,8 @@ cannot be replayed, and is checked by the service and every member. **It is fina
 
 1. **The new device generates** its signing key, HPKE key and device id (§4.1), a 32-byte pairing secret `s`, and a
    16-byte mailbox id `m`, and opens mailbox `m` with a `GET`, which answers `204` at once.
-2. **Once that answer has come, it shows a QR code,** whose payload is the base64url text of these bytes, in order:
+2. **Once that answer has come, it shows a QR code,** whose payload is the text `https://aeyo.app/p#` followed by the
+   base64url text of these bytes, in order:
 
    | Field | Size | Meaning |
    |---|---|---|
@@ -524,22 +527,38 @@ cannot be replayed, and is checked by the service and every member. **It is fina
    | `m` | 16 | |
    | device name | 1 to 24 | UTF-8 with no zero byte, cut on a character boundary: the rest of the payload |
 
-   That is at most 154 bytes, 206 characters as text, which a scanner returns whole where the bytes hold zeros.
-   **The QR code uses error-correction level M,** at which a version-10 code in byte mode holds 213 bytes.
-3. **The member scans it.** It refuses a code whose HPKE key is not a valid X25519 key (§4.4), whose P-256 key does not
-   decompress to a valid point (§4.6), or whose version or name breaks the table above, and tells the person the pairing
-   failed. Otherwise it shows the device's name, asks for its owner's authentication, and writes the change entry that
+   That is at most 154 bytes, 206 characters as base64url and 225 with the prefix, which a scanner returns whole where
+   the bytes hold zeros. **The QR code uses error-correction level M,** at which a version-11 code in byte mode holds
+   251 bytes. **The prefix makes the code a link,** so a member's own camera opens the app at the act that adds a
+   device. The bytes follow the `#`, a URL's fragment, which a browser never sends: a phone without the app that opens
+   the link sends aeyo.app none of them.
+3. **The member scans it.** It refuses a text that does not start with the prefix, a code whose HPKE key is not a
+   valid X25519 key (§4.4), whose P-256 key does not decompress to a valid point (§4.6), or whose version or name breaks
+   the table above, and tells the person the pairing failed. Otherwise it shows the device's name, asks for its owner's authentication, and writes the change entry that
    adds the device, with the QR code's name and the uncompressed key (§6.6). If the service refuses that entry, the
    member tells the person that the pairing failed; nothing was added, so there is nothing to undo.
 4. **Once that entry has landed, the member deposits a pairing message at mailbox `m`,** by `PUT /mailbox/{m}`, a write
    (§13.3). A `5xx`, or no answer, is no answer, and the member resends. **Any answer but `201`** is a refusal: `409`,
    someone else reached the mailbox first; `404`, the mailbox is closed. The member tells the person the pairing failed
    and should be done again, and removes the device it just added, with the same confirmation as any removal (§6.7).
+   **On `201`, it shows the pairing check** (below), and offers to remove the device it added should the person find
+   that the new device shows another check, with the same confirmation.
 5. **The new device collects the message from `m`, and opens it with `s`.** It opens its slot in the entry the message
    carries, checks the commitment, then opens the previous secret and the name, and checks that the entry adds it,
    with its own id and both its public keys. It fetches the log and checks every entry through that one (§6.5): the log
-   must hold the entry at its index and hash, and the last entry before it must hash to its `prev`. It joins as §6.6
-   says, and shows "Joined <member's name>'s vault".
+   must hold the entry at its index and hash, and the last entry before it must hash to its `prev`. **It writes, sends
+   and seeds nothing yet:** it keeps the message with `s`, persisted, and shows the pairing check.
+6. **The person compares the two checks, and confirms on the new device that they match.** Only then does it join as
+   §6.6 says, and show the member's name. If the person says they differ, it discards the message, its keys and its
+   id, and pairs as a new device with a new QR code, as the entry that added it may have landed and an id is never
+   listed twice.
+
+**The pairing check** is six decimal digits, shown as two groups of three: the first 8 bytes of
+`H("aeyo-vault/1 pairing check" || s || H(e))`, read as a `u64`, modulo 1,000,000, with leading zeros, where `e` is
+the full bytes of the change entry that adds the new device, as the member wrote it and the message carries it. **A
+photographer's message carries another entry, so its check differs,** and the member shows a check only after its own
+`PUT` got `201`: a photographer who wins the race leaves the member reporting a failed pairing, with no check to match.
+The new device confirms nothing on its own, because only the person sees both screens.
 
 **The pairing message** is one single-shot HPKE seal in **PSK mode** (§4.4), written as the 32-byte encapsulated key
 followed by the ciphertext, with `pkR` the new device's HPKE public key from the QR code, `info` and `psk_id` both
@@ -559,8 +578,9 @@ by a `PUT` in its first 9. While it is open, an identical `PUT` gets `201` again
 minutes end, and never deletes it; one that finds none waits up to 30 seconds, then answers `204`, but the `GET` that
 opens it answers at once. Then the service deletes the message, and keeps `m` burned for 24 hours, with its hash: a
 `GET` gets `410`, an identical `PUT` `201` (§13.3), any other `PUT` `404`. The new device shows its QR code, and keeps
-`s`, persisted, until it opens the message or a `GET` answers `410`. A `410` with no message held means it discards its
-keys and id and pairs as a new device, as the entry that added it may have landed and an id is never listed twice.
+`s`, persisted, until the person confirms or declines the check (step 6) or a `GET` answers `410`. A `410` with no
+message held means it discards its keys and id and pairs as a new device, as the entry that added it may have landed
+and an id is never listed twice.
 
 **Why the service cannot sit in the middle:** the keys came from the screen, and the message opens only with `s`, which
 only the QR code carried. The service sees neither, so it can neither slip in keys nor read or forge the message.
@@ -570,7 +590,8 @@ only the QR code carried. The service sees neither, so it can neither slip in ke
 | | |
 |---|---|
 | **The service can drop the message** | Pairing then fails, and the person tries again. |
-| **Someone who photographs the QR code within its 10 minutes** | They can deposit first, joining the new device to their own vault. The member's `409` tells the person at once, and the new device shows none of their data. No compared short code is added: it costs every pairing a step, against one who must see the screen and gains the device's writes. **A new device that holds local data seeds it into whatever vault it joins,** the photographer's included; a confirmation before seeding is the app's to add, not this protocol's. |
+| **Someone who photographs the QR code within its 10 minutes** | They can deposit first. The member's `409` tells the person at once and shows no check, so the person declines the new device's, and it joins nothing, writes nothing and seeds none of its local data. The check costs every pairing a step; without it, the new device would join the photographer's vault and send it everything it holds (ruled after the pre-launch audit, 2026-11-18). |
+| **A breached service working with someone who saw the QR code** | It can answer both deposits `201`, hold the member's message, and serve the new device a message of its own whose entry it has varied until the checks match, about a million tries. Version 1 trusts the service against this (§2.3). |
 | **A new phone whose only member is a computer without a camera** | It recovers with the code instead (§8). |
 
 ## 8. Recovery
@@ -857,7 +878,8 @@ holds against it, and the publication says why it sees each thing (§3); the esc
 as the platform's own protection where and when it applies, with no enrolment check (§8.4); and that a device that
 verifies its removal keeps its copy read-only, and offers to delete it (§6.7). On 2026-10-29: O5 (a), with no client
 address written to disk (§3, §11), and the Apache License 2.0 for this repo. On 2026-11-10: O5's floor is dropped, so
-the vault syncs at the act (§11). On 2026-11-16: the waiting read (§11, §13.3).
+the vault syncs at the act (§11). On 2026-11-16: the waiting read (§11, §13.3). On 2026-11-18, after the pre-launch
+audit: the pairing check, and the QR code as a link (§7).
 
 **How version 1 bears on them.** O1: every erase keeps the log as the tombstone, so every device can verify it (§6.8).
 O2: only the code's entry sets code keys, each new key proves itself, and no removal stops the code's entry (§6.2,

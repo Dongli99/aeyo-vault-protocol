@@ -5,7 +5,8 @@ repo holds the part a privacy claim cannot be checked without:
 - **the protocol spec:** the wire format, sealing, keys, pairing, recovery, and the vault service's API;
 - **the sealing code,** in part: the crate `aeyo-vault`, which decides what leaves a person's device. It has the keys of
   §4; the batch envelope of §5; the membership log of §6 (entries, slots, the log as state, and the verdicts of the
-  service and of a member); pairing, §7; the recovery code of §8.1 and §8.2; §13.1 and §13.2, the encodings and the
+  service and of a member); pairing, §7, except the pairing check and the link prefix added on 2026-11-18; the
+  recovery code of §8.1 and §8.2; §13.1 and §13.2, the encodings and the
   signing of a request, the code's included (`request::sign_code`); and §13.3's bodies (`wire`). It also writes the
   log's entries (`writer`): a genesis, a change or an erase, from the log's state and an intent, wrapping a secret only
   to a key the state or a scanned QR code gives; the caller signs in a second step, since a device signs with a platform
