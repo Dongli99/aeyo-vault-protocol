@@ -357,6 +357,19 @@ fn an_offer_draws_s_then_m_and_the_qr_code_shows_them() {
     assert_eq!(&qr[50..82], &w.x.hpke_pk);
 }
 
+/// §7: the new device makes its check from its own `s`, and the member from the code it scanned: the same digits for the
+/// same entry, and other digits for another entry.
+#[test]
+fn the_scanned_code_and_the_offer_make_the_same_check() {
+    let w = common::vecgen_log::world();
+    let device = NewDevice::restore(w.x.id, &w.x.p256, &w.x.hpke_sk).unwrap();
+    let offer = Offer::draw(&mut Script::new([vec![3u8; 32], vec![4u8; 16]]));
+    let qr = pairing::parse_qr_text(&pairing::qr_text(&device, &offer, "phone").unwrap()).unwrap();
+    let (entry, other) = (&w.chain.bytes[1], &w.chain.bytes[2]);
+    assert_eq!(qr.check(entry), pairing::check(offer.secret(), entry));
+    assert_ne!(qr.check(entry), qr.check(other));
+}
+
 #[test]
 fn a_new_vault_draws_its_id_and_nothing_else() {
     let id = [5u8; 16];

@@ -162,6 +162,12 @@ impl Qr {
     pub fn mailbox(&self) -> &[u8; 16] {
         &self.m
     }
+
+    /// §7: the pairing check a member shows once its own deposit got `201`, from the `s` this code carried and the entry
+    /// it wrote to add the device.
+    pub fn check(&self, entry_bytes: &[u8]) -> PairingCheck {
+        check(&self.s, entry_bytes)
+    }
 }
 
 /// §7 step 3: refuses a payload of another version or too short, an HPKE key that is not a valid X25519 key, a P-256
