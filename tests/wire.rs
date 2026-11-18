@@ -137,10 +137,11 @@ fn qr_text() {
                 let text = pairing::qr_text(&me, &offer, &name_text).unwrap();
                 assert_eq!(text, s(&v, "text"), "{name}");
                 assert_eq!(text.len() as u64, v["length"].as_u64().unwrap(), "{name}");
-                assert!(text.len() <= 206, "{name}: version 10-M holds 213");
-                // The text is the payload `pairing.json` pins, in base64url.
+                assert!(text.len() <= 225, "{name}: version 11-M holds 251 bytes");
+                // The text is the prefix, then the payload `pairing.json` pins, in base64url.
+                assert!(text.starts_with("https://aeyo.app/p#"), "{name}");
                 assert_eq!(
-                    hex(&aeyo_vault::b64::decode(&text).unwrap()),
+                    hex(&aeyo_vault::b64::decode(&text["https://aeyo.app/p#".len()..]).unwrap()),
                     hex(&pairing::encode_qr(&me, &offer, &name_text).unwrap())
                 );
                 texts += 1;

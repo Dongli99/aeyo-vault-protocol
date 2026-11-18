@@ -92,7 +92,9 @@ pub enum Error {
     QrUnknownVersion,
     /// §7: a QR payload shorter than its fixed fields.
     QrTruncated,
-    /// §7: a QR payload's text longer than the 154 bytes' 206 characters.
+    /// §7: a QR text that does not start with the link prefix.
+    QrNoPrefix,
+    /// §7: a QR payload's text, after the prefix, longer than the 154 bytes' 206 characters.
     QrTextTooLong,
     /// §7: the sealed pairing message is longer than 4096 bytes.
     PairingMessageTooLong,

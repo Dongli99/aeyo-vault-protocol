@@ -35,6 +35,7 @@ pub fn everything_a_device_does(rng: &mut impl CryptoRng, p256: &[u8; 65], keys:
     let _signed = request::sign_code(&derived, "GET", "/v1/time", &[0; 16], b"");
     let _headers = request::HEADERS;
     let _text = pairing::qr_text(&me, &offer, "phone").map(|text| pairing::parse_qr_text(&text));
+    let _check = pairing::check(offer.secret(), &[]).to_string();
     let _restored = Offer::restore(offer.secret(), offer.mailbox());
     let _page = wire::parse_page(&[]);
     let _verdict = log::member_verdict(&state, &[], &Reader::device(&me));

@@ -1835,9 +1835,32 @@ fn pairing_vectors(w: &World) -> Value {
     );
     open("a member name whose padding is not zeros", sk, &m, &s, &with(&|p| p[name_at + 64] = 1), &mut v);
 
+    // The pairing check: six digits from s and the entry's hash.
+    let check_case = |name: &str, s: &[u8; 32], entry_bytes: &[u8], v: &mut Vec<Value>| {
+        let c = aeyo_vault::pairing::check(s, entry_bytes);
+        v.push(json!({
+            "op": "pairing_check", "name": name, "s": hex(s), "entry": hex(entry_bytes),
+            "result": { "check": c.to_string() },
+        }));
+    };
+    check_case("the check of the entry above", &s, entry1, &mut v);
+    check_case("another pairing secret", &other_s, entry1, &mut v);
+    let mut other_entry = entry1.clone();
+    other_entry[10] ^= 1;
+    check_case("an entry of one bit changed", &s, &other_entry, &mut v);
+    // Leading zeros are written: a value under 100000 shows a zero first, a value under 1000 shows a first group of zeros.
+    let find = |under: u32| {
+        (0u32..)
+            .map(|i| stream(&format!("pairing check entry {i}"), 96))
+            .find(|e| aeyo_vault::pairing::check(&s, e).value() < under)
+            .unwrap()
+    };
+    check_case("a value under 100000: the first digit is a zero", &s, &find(100_000), &mut v);
+    check_case("a value under 1000: the first group is zeros", &s, &find(1_000), &mut v);
+
     file(
         "pairing",
-        "§7: 'qr_encode' (the writer cuts a name on a character boundary), 'qr_parse' (the scanning member's refusals), and 'seal_pairing' and 'open_pairing' (the PSK-mode message: at most 4096 bytes sealed). What the new device checks on the entry it joins on, against the fetched log, is in anchor.json.",
+        "§7: 'qr_encode' (the writer cuts a name on a character boundary), 'qr_parse' (the scanning member's refusals), 'seal_pairing' and 'open_pairing' (the PSK-mode message: at most 4096 bytes sealed), and 'pairing_check' (the six digits both screens show, from s and the bytes of the entry that adds the new device). What the new device checks on the entry it joins on, against the fetched log, is in anchor.json.",
         v,
     )
 }

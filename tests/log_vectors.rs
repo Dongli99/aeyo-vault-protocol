@@ -454,6 +454,10 @@ fn pairing() {
                     Err(e) => error_is(e),
                 }
             }
+            "pairing_check" => {
+                let c = pairing::check(&unhex_n(s(&v, "s")), &unhex(s(&v, "entry")));
+                assert_eq!(c.to_string(), s(result, "check"), "{name}");
+            }
             other => panic!("{name}: op {other}"),
         }
     }

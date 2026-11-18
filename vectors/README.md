@@ -31,14 +31,14 @@ second implementation, such as the vault service, can be held to the same ones. 
 | `log-service.json` | `log-service` | §6.4: the service's verdict on an entry, `410` then `409` then `403` then `400`, each rule broken alone |
 | `log-member.json` | `log-member` | §6.5, §6.7: a member's verdict, and a removed device's check of its own removal |
 | `slot.json` | `slot` | §6.3, §4.2: slots in label order and the cap of 15, the commitment, and the walk back |
-| `pairing.json` | `pairing` | §7: the QR payload and the pairing message |
+| `pairing.json` | `pairing` | §7: the QR payload, the pairing message and the pairing check |
 | `anchor.json` | `anchor` | §6.5, §7 step 5, §8.3 step 3: a log trusted only from an anchor the device holds, and a new device's join on its pairing entry |
 | `sealed-parts.json` | `sealed-parts` | §6.2: an entry's previous secret and name each open under their own key and under no other |
 | `rules.json` | `rules` | §6.4, §6.7: which devices a removal removes, whether the writer stops, whether a rotation is due |
 | `request.json` | `request` | §13.2: signed bytes, `Aeyo-Auth`, verification and its special cases |
 | `encoding.json` | `encoding` | §13.1: base64url path parameters and decimal query parameters, strict |
 | `wire.json` | `wire` | §13.3: the bodies the endpoints name, written and read both ways, and each body a parser refuses |
-| `qr-text.json` | `qr-text` | §7: the QR payload as the text a scanner returns, at its longest, and each text refused |
+| `qr-text.json` | `qr-text` | §7: the QR payload as the text a scanner returns, with its link prefix, at its longest, and each text refused |
 
 **Two conventions.** An X25519 secret is given as RFC 7748 §5 clamps it; RFC 9180 Appendix A lists the same scalar
 before clamping, and the two behave the same in X25519. A signature is the 64 bytes `r ‖ s`.

@@ -13,6 +13,8 @@ use crate::{
 use rand_core::CryptoRng;
 
 pub const QR_VERSION: u8 = 1;
+/// §7 step 2: the text every QR code starts with, so a phone's camera opens the app.
+pub const QR_PREFIX: &str = "https://aeyo.app/p#";
 /// A device name in the QR code: 1 to 24 bytes.
 pub const QR_NAME_MAX: usize = 24;
 /// The fixed fields of the QR payload: version, id, P-256 key, HPKE key, `s`, `m`.
@@ -87,10 +89,37 @@ pub fn encode_qr(me: &NewDevice, offer: &Offer, name: &str) -> Result<Vec<u8>, E
     Ok(out)
 }
 
-/// §7 step 2: the QR payload as text, which is what a scanner returns: base64url without padding of `encode_qr`'s
-/// bytes, at most 206 characters.
+/// §7 step 2: the QR payload as text, which is what a scanner returns: `QR_PREFIX`, then base64url without padding of
+/// `encode_qr`'s bytes, at most 225 characters.
 pub fn qr_text(me: &NewDevice, offer: &Offer, name: &str) -> Result<String, Error> {
-    Ok(b64::encode(&encode_qr(me, offer, name)?))
+    Ok(format!("{QR_PREFIX}{}", b64::encode(&encode_qr(me, offer, name)?)))
+}
+
+/// §7: the pairing check, six decimal digits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PairingCheck(u32);
+
+impl PairingCheck {
+    /// The check as a number under 1,000,000, for tests that pin the padding.
+    pub fn value(&self) -> u32 {
+        self.0
+    }
+}
+
+impl core::fmt::Display for PairingCheck {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{:03} {:03}", self.0 / 1000, self.0 % 1000)
+    }
+}
+
+/// §7: the pairing check both screens show: the first 8 bytes of `H("aeyo-vault/1 pairing check" ‖ s ‖ H(e))` read as a
+/// `u64`, modulo 1,000,000, where `e` is the full bytes of the change entry that adds the new device, as the member
+/// wrote it and the message carries it. The new device has `s` from its own offer; a member has it from the QR code it
+/// scanned. A message from anyone but the member whose entry the screen shows carries another entry, so its check differs.
+pub fn check(s: &[u8; 32], entry_bytes: &[u8]) -> PairingCheck {
+    let digest = hash(&[b"aeyo-vault/1 pairing check".as_slice(), s, &hash(entry_bytes)].concat());
+    let n = u64::from_be_bytes(digest[..8].try_into().expect("8 bytes"));
+    PairingCheck(u32::try_from(n % 1_000_000).expect("under a million"))
 }
 
 /// What a member reads from a QR code it accepts. Made only by `parse_qr`, so its keys are the ones the screen showed.
@@ -160,13 +189,15 @@ pub fn parse_qr(bytes: &[u8]) -> Result<Qr, Error> {
     })
 }
 
-/// §7 step 3: `parse_qr` of the text a scanner returned. Refuses text over 206 characters, padding or any character
-/// outside base64url's alphabet, and what `parse_qr` refuses of the bytes.
+/// §7 step 3: `parse_qr` of the text a scanner returned. Refuses text that does not start with `QR_PREFIX`, text over
+/// 225 characters, padding or any character after the prefix outside base64url's alphabet, and what `parse_qr` refuses
+/// of the bytes.
 pub fn parse_qr_text(text: &str) -> Result<Qr, Error> {
-    if text.len() > b64::encoded_len(QR_MAX) {
+    let body = text.strip_prefix(QR_PREFIX).ok_or(Error::QrNoPrefix)?;
+    if body.len() > b64::encoded_len(QR_MAX) {
         return Err(Error::QrTextTooLong);
     }
-    parse_qr(&b64::decode(text)?)
+    parse_qr(&b64::decode(body)?)
 }
 
 /// §7: `"aeyo-vault/1 pairing" ‖ m`, the HPKE `info` and `psk_id` of the pairing message.

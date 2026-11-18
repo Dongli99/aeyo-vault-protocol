@@ -243,7 +243,7 @@ fn qr_text_vectors() -> Value {
     };
     let ordinary = encode("Xavi’s phone", &mut v);
     let longest = encode("abcdefghijklmnopqrstuvwx", &mut v);
-    assert_eq!(longest.len(), 206, "154 bytes are 206 characters, within version 10-M's 213");
+    assert_eq!(longest.len(), 225, "the prefix's 19 characters and 154 bytes' 206, within version 11-M's 251 bytes");
     let shortest = encode("a", &mut v);
     // A name of 3 bytes makes 133 bytes, which standard base64 pads.
     let padded_name = encode("abc", &mut v);
@@ -259,11 +259,11 @@ fn qr_text_vectors() -> Value {
         v.push(json!({ "op": "qr_text_parse", "name": name, "text": text, "result": result }));
     };
     parse("text as the writer makes it", &ordinary, &mut v);
-    parse("the longest text, 206 characters", &longest, &mut v);
+    parse("the longest text, 225 characters", &longest, &mut v);
     parse("the shortest text: a name of one byte", &shortest, &mut v);
     let replace = |text: &str, at: usize, c: char| {
         let mut chars: Vec<char> = text.chars().collect();
-        chars[at] = c;
+        chars[pairing::QR_PREFIX.len() + at] = c;
         chars.into_iter().collect::<String>()
     };
     parse("padding after a text that standard base64 would pad", &format!("{padded_name}=="), &mut v);
@@ -272,24 +272,37 @@ fn qr_text_vectors() -> Value {
     parse("a space", &replace(&ordinary, 10, ' '), &mut v);
     parse(
         "a character that is not ASCII, in the same length",
-        &format!("{}é{}", &ordinary[..10], &ordinary[12..]),
+        &format!("{}é{}", &ordinary[..pairing::QR_PREFIX.len() + 10], &ordinary[pairing::QR_PREFIX.len() + 12..]),
         &mut v,
     );
-    parse("207 characters, one more than a payload holds", &format!("{longest}A"), &mut v);
-    parse("a long text of the alphabet only", &"A".repeat(1000), &mut v);
+    parse("226 characters, one more than a payload holds", &format!("{longest}A"), &mut v);
+    parse("a long text of the alphabet only", &format!("{}{}", pairing::QR_PREFIX, "A".repeat(1000)), &mut v);
+    let body = &ordinary[pairing::QR_PREFIX.len()..];
+    parse("the payload's base64url with no prefix", body, &mut v);
+    parse("the prefix with no bytes after it", pairing::QR_PREFIX, &mut v);
+    parse("a prefix with no fragment marker", &format!("https://aeyo.app/p{body}"), &mut v);
+    parse("a prefix of http", &format!("http://aeyo.app/p#{body}"), &mut v);
+    parse("a prefix in capitals", &format!("HTTPS://AEYO.APP/P#{body}"), &mut v);
+    parse("a prefix of another host", &format!("https://aeyo.ca/p#{body}"), &mut v);
+    parse("a prefix of another path", &format!("https://aeyo.app/q#{body}"), &mut v);
+    parse("the prefix twice", &format!("{}{ordinary}", pairing::QR_PREFIX), &mut v);
     parse("a length one more than a multiple of 4", &ordinary[..ordinary.len() - 3], &mut v);
     // The longest text ends in a character whose low 4 bits no byte uses: set one, keeping the alphabet.
     let spare = ALPHABET.find(longest.chars().last().unwrap()).unwrap() | 1;
     let tweaked = format!("{}{}", &longest[..longest.len() - 1], ALPHABET.chars().nth(spare).unwrap());
     parse("the last character carries a bit no byte uses", &tweaked, &mut v);
-    let mut bytes = b64::decode(&ordinary).unwrap();
+    let mut bytes = b64::decode(body).unwrap();
     bytes.push(0);
-    parse("a payload with a zero byte at the end of its name", &b64::encode(&bytes), &mut v);
+    parse(
+        "a payload with a zero byte at the end of its name",
+        &format!("{}{}", pairing::QR_PREFIX, b64::encode(&bytes)),
+        &mut v,
+    );
     parse("empty", "", &mut v);
 
     file(
         "qr-text",
-        "§7: the QR payload as the text a scanner returns: base64url without padding of the payload 'pairing.json' pins. 'qr_text' gives the device and the offer and the text, 'qr_text_parse' reads a text or refuses it. At most 206 characters: a payload of 154 bytes.",
+        "§7: the QR payload as the text a scanner returns: the prefix 'https://aeyo.app/p#' and the base64url without padding of the payload 'pairing.json' pins. 'qr_text' gives the device and the offer and the text, 'qr_text_parse' reads a text or refuses it. At most 225 characters: the prefix's 19 and a payload of 154 bytes' 206.",
         v,
     )
 }

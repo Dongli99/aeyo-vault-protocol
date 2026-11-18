@@ -313,6 +313,23 @@ fn the_pairing_message_requests_and_recovery_from_the_spec_text() {
         assert_eq!(hex(&[enc, ct].concat()), v["result"]["message"].as_str().unwrap(), "{}", s(v, "name"));
         pairing += 1;
     }
+    // §7: the pairing check, from the spec's text: the first 8 bytes of H(label || s || H(e)) as a u64, modulo 10^6.
+    let mut checks = 0;
+    for v in load("pairing.json")["vectors"].as_array().unwrap() {
+        if v["op"] != "pairing_check" {
+            continue;
+        }
+        let digest = sha256(&[b"aeyo-vault/1 pairing check".as_slice(), &b(v, "s"), &sha256(&b(v, "entry"))].concat());
+        let n = u64::from_be_bytes(digest[..8].try_into().unwrap()) % 1_000_000;
+        assert_eq!(
+            format!("{:03} {:03}", n / 1000, n % 1000),
+            v["result"]["check"].as_str().unwrap(),
+            "{}",
+            s(v, "name")
+        );
+        checks += 1;
+    }
+    assert!(checks >= 5, "{checks}");
     let mut requests = 0;
     for v in load("request.json")["vectors"].as_array().unwrap() {
         if v["op"] != "verify" {
