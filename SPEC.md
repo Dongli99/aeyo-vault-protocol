@@ -358,9 +358,10 @@ list and the code's keys from it.
 
 **The code is the vault's root.** It may add a device, remove any device, erase, and replace itself, and the service
 accepts its entries at any time. **No device may replace or remove the code's keys, whatever authentication it
-presents** (O2, §15), so a device's eviction of the others is never final: the code can always undo it. **Devices do
-not keep the code:** it is shown once, when the first device writes genesis, and is otherwise held in escrow (§8.4) or
-by the person, on paper.
+presents** (O2, §15), so a device's eviction of the others is never final: the code can always undo it. **A device
+holds the code only in escrow** (§8.4), whose item stays on the device whether or not the platform syncs it. It is
+shown when the first device writes genesis, and again behind §8.4's gate, and is otherwise held by the person, on
+paper.
 
 **A member, with its owner's authentication,** may add a device, remove any member including itself (O3, §15), and
 erase. The one change a member writes without it is the rotation after a self-removal (§6.7).
@@ -656,7 +657,12 @@ bits and holds the vault's whole authority, so RH is exactly as strong as the co
 owner, 2026-10-27), and holds the code in §8.1's stored form, in an item named by R: a device that verifies an old
 vault's erase deletes that vault's code and never a newer vault's, and a wipe deletes only the erased vault's item.
 **Where escrow is unavailable,** the vault starts at once, the code is shown, and the app asks calmly, never blocking,
-to save and confirm it, until the person does or pairs a second device (O4, §15).
+to save and confirm it, until the person does or pairs a second device (O4, §15). **It asks only where it can tell:**
+on iOS where there is no Apple Account, since nothing tells an app whether iCloud Keychain is on, and on Android where
+`isEndToEndEncryptionAvailable()` is false. **A person signed in with iCloud Keychain off is not asked,** an accepted
+cost (ruled by the owner, 2026-11-18): the item still holds the code on that device, shown again behind the gate below
+(to be measured on a device before launch), and what the app publishes about the vault tells such a person to keep
+the code.
 
 **Showing or using the escrowed code,** for any act the code signs, needs biometry wherever the device has usable
 biometry set up, and the passcode only on a device with none: Stolen Device Protection's rule for saved passwords, for
@@ -879,7 +885,8 @@ as the platform's own protection where and when it applies, with no enrolment ch
 verifies its removal keeps its copy read-only, and offers to delete it (§6.7). On 2026-10-29: O5 (a), with no client
 address written to disk (§3, §11), and the Apache License 2.0 for this repo. On 2026-11-10: O5's floor is dropped, so
 the vault syncs at the act (§11). On 2026-11-16: the waiting read (§11, §13.3). On 2026-11-18, after the pre-launch
-audit: the pairing check, and the QR code as a link (§7).
+audit: the pairing check, and the QR code as a link (§7); and O4's ask, only where the app can tell escrow is
+unavailable (§8.4).
 
 **How version 1 bears on them.** O1: every erase keeps the log as the tombstone, so every device can verify it (§6.8).
 O2: only the code's entry sets code keys, each new key proves itself, and no removal stops the code's entry (§6.2,
