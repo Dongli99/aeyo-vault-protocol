@@ -856,6 +856,8 @@ page     = head || u16 count, then each as u64 arrival sequence || u32 length ||
 **The service guarantees** §6.4's rules and their one-step landing, §10.1's order, and a unique R, so a lookup finds
 exactly one vault. **It accepts every envelope up to 16 MiB;** above that, its limit and rate limits are operational. A
 device writes no envelope over 16 MiB: that act stays unsynced, and the person is told, as of a refused batch (§10.4).
+**It may also refuse a batch with `413` once the vault's stored batches would pass a limit it sets for one vault,** so
+one vault cannot fill the storage every vault shares; a device treats that as any refused batch.
 
 **A write whose answer is lost.** A genesis, a log entry, an envelope and a pairing message are writes. A device
 persists each write's bytes before the first send, and keeps them until the write is answered or found. After no answer
