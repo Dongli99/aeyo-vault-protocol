@@ -55,6 +55,10 @@ pub struct State {
     /// Every device id the log has listed, and every P-256 key, in the order listed.
     pub(crate) listed_ids: Vec<[u8; 16]>,
     pub(crate) listed_p256: Vec<[u8; 65]>,
+    /// Per listed device, in the same order: the generation its adding entry started, and the generation its removal
+    /// started (`None` while it is a member). It was a member in `added_in ..= removed_in − 1` (§10.2).
+    pub(crate) added_in: Vec<u32>,
+    pub(crate) removed_in: Vec<Option<u32>>,
     pub(crate) erased: bool,
 }
 
@@ -78,6 +82,8 @@ impl State {
             code: None,
             listed_ids: vec![],
             listed_p256: vec![],
+            added_in: vec![],
+            removed_in: vec![],
             erased: false,
         }
     }
@@ -127,6 +133,17 @@ impl State {
         self.erased
     }
 
+    /// §10.2: the P-256 key the log lists for `id`, **if `id` was a member in `generation`**: the generation its adding
+    /// entry started, up to the one before the generation its removal started. A batch whose author was not a member in
+    /// the generation it names is refused; the last generation of a removed device is still its own, so a late batch
+    /// applies.
+    pub fn member_key_in(&self, id: &[u8; 16], generation: u32) -> Option<&[u8; 65]> {
+        let at = self.listed_ids.iter().position(|listed| listed == id)?;
+        let from = self.added_in[at];
+        let until = self.removed_in[at].unwrap_or(u32::MAX);
+        (from <= generation && generation < until).then(|| &self.listed_p256[at])
+    }
+
     /// The membership after `entry`: the members less the removed devices, plus the added one.
     pub fn members_after(&self, entry: &Entry) -> Vec<Member> {
         let mut members: Vec<Member> =
@@ -154,9 +171,16 @@ impl State {
         if head.kind == Kind::Genesis || head.sets_code_keys() {
             next.code = Some(CodeKeys { signing: head.new_code_sign, hpke: head.new_code_hpke });
         }
+        for gone in &head.removed {
+            if let Some(at) = next.listed_ids.iter().position(|listed| listed == gone) {
+                next.removed_in[at].get_or_insert(next.generation);
+            }
+        }
         if let Some(a) = &head.added {
             next.listed_ids.push(a.id);
             next.listed_p256.push(a.p256);
+            next.added_in.push(next.generation);
+            next.removed_in.push(None);
         }
         next
     }
