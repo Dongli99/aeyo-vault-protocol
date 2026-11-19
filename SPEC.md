@@ -168,7 +168,11 @@ the envelopes it holds unapplied (§5.1); every generation's secret it holds, or
 and its last attestation, with its monotonic instant and boot marker (§9). This state lives in storage excluded from
 every backup. **A device that finds its keys without its state, or its state without its keys, discards both and pairs
 as a new device.** A `ThisDeviceOnly` item can come back when a device is restored from its own backup, so this rule,
-not the keychain, stops a restored install from reusing an old batch number under its old id (M2).
+not the keychain, stops a restored install from reusing an old batch number under its old id (M2). **A state whose
+format version the build does not know is neither read nor discarded:** the device opens nothing, writes nothing,
+deletes neither the state nor the keys, and tells the person that this build cannot open the vault, until a build that
+knows the version runs. After a downgrade, a newer build's state holds batches not yet uploaded, and the keys beside it
+are the only way to read them.
 
 **The owner's authentication for authority acts** (adding, removing, erasing, and using the code, §6.1) is the app's
 gate at the moment of the act, before the signing key signs, and the signing key carries no user-authentication
@@ -363,6 +367,16 @@ holds the code only in escrow** (§8.4), whose item stays on the device whether 
 shown when the first device writes genesis, and again behind §8.4's gate, and is otherwise held by the person, on
 paper.
 
+**Replacing the code** is a change by the code that installs new code keys and adds and removes no device, written by a
+member that holds the current code: from escrow behind §8.4's gate, or typed. The member draws the new code, opens the
+new code's slot in its unposted entry and checks it (§8.2's self-check), **puts the new code in escrow before the entry
+leaves the device**, and then sends the entry, signed by the old code. **So escrow always holds a code the log
+accepts.** When the entry has landed, the member deletes the old code's item and shows the new code once. If the service
+refuses the entry for any reason but a stale head (`409`), the member deletes the new item and keeps the old code; after
+a `409` it reads the log and writes a fresh entry with a freshly drawn code, deleting the dead attempt's item first. A
+restart that loses the old code from memory asks for it again, from the person or from escrow under its gate (§6.7 step
+4). After a restart that lands the entry, the new code is not shown at once: escrow holds it, and §8.4's gate shows it.
+
 **A member, with its owner's authentication,** may add a device, remove any member including itself (O3, §15), and
 erase. The one change a member writes without it is the rotation after a self-removal (§6.7).
 
@@ -505,7 +519,7 @@ cannot be replayed, and is checked by the service and every member. **It is fina
 | Who | On an erase |
 |---|---|
 | **The service** | It drops every batch at once, but no pairing message, since a mailbox names no vault: those end with their own window (§7). It keeps the log, ending in the erase entry, as the vault's tombstone, and serves it to the devices that were members at the erase, to R, and to a removed device up to the entry that removed it (§6.4). Every other request gets `410`, a recovery lookup's with the vault id (§13.3). |
-| **A device that later reaches the vault** | It verifies the erase entry against the log it holds, by §6.5, and wipes at once. |
+| **A device that later reaches the vault** | It verifies the erase entry against the log it holds, by §6.5, and wipes at once: every row of its store, and the store's journal, so that what the rows held is in no file the device keeps, then its keys. |
 | **A device that finds the vault missing** | A `403` on a log read, or a `410` with no verifiable erase entry. **It does not wipe** (M7). It reports a missing vault. The service cannot forge an erase, since it can sign as no device and not as the code. |
 | **The operator** | **Deleting ciphertext is a promise it keeps, not a cryptographic property.** An operator that keeps ciphertext after an erase still cannot read it. |
 
@@ -655,7 +669,10 @@ bits and holds the vault's whole authority, so RH is exactly as strong as the co
 
 **Escrow is automatic** wherever the table says it is available, with nothing for the person to turn on (ruled by the
 owner, 2026-10-27), and holds the code in §8.1's stored form, in an item named by R: a device that verifies an old
-vault's erase deletes that vault's code and never a newer vault's, and a wipe deletes only the erased vault's item.
+vault's erase deletes that vault's code and never a newer vault's, and a wipe deletes only the erased vault's item (the
+code the log holds, and the two a pending replacement names). **A replacement of the code (§6.1) puts the new code's
+item before its entry leaves the device, and deletes the old code's item once the entry has landed;** each is named by
+its own R, and nothing else in escrow is touched. Where the platform syncs the item, the deletion syncs too.
 **Where escrow is unavailable,** the vault starts at once, the code is shown, and the app asks calmly, never blocking,
 to save and confirm it, until the person does or pairs a second device (O4, §15). **It asks only where it can tell:**
 on iOS where there is no Apple Account, since nothing tells an app whether iCloud Keychain is on, and on Android where
@@ -857,7 +874,11 @@ page     = head || u16 count, then each as u64 arrival sequence || u32 length ||
 exactly one vault. **It accepts every envelope up to 16 MiB;** above that, its limit and rate limits are operational. A
 device writes no envelope over 16 MiB: that act stays unsynced, and the person is told, as of a refused batch (§10.4).
 **It may also refuse a batch with `413` once the vault's stored batches would pass a limit it sets for one vault,** so
-one vault cannot fill the storage every vault shares; a device treats that as any refused batch.
+one vault cannot fill the storage every vault shares; a device treats that as any refused batch: **the batch stays
+queued and the person is told, but a refused upload never stops the device receiving.** A tick that finds its next
+batch refused goes on to fetch and apply what the other devices wrote, and reports the refusal at its end. The stalled
+uploads are the accepted cost of an over-quota vault; a stalled fetch never was. A `409` is not a refusal in this sense:
+§10.1 and §10.3 say what follows it.
 
 **A write whose answer is lost.** A genesis, a log entry, an envelope and a pairing message are writes. A device
 persists each write's bytes before the first send, and keeps them until the write is answered or found. After no answer
