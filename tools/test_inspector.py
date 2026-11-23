@@ -263,6 +263,20 @@ class CaptureTests(unittest.TestCase):
         for c in I.CHECKS:
             self.assertGreater(rep.n[c][0], 0, "%s checked nothing in the real capture" % c)
 
+    def test_an_http2_capture_is_judged_the_same(self):
+        # HTTP/2 writes header names in lower case, has no Connection header, and names the host in :authority.
+        h = self.mutant()
+        for e in h["log"]["entries"]:
+            q = e["request"]
+            hs = [{"name": x["name"].lower(), "value": x["value"]} for x in q["headers"] if x["name"].lower() not in ("host", "connection")]
+            host = next(x["value"] for x in q["headers"] if x["name"].lower() == "host")
+            q["headers"] = [{"name": ":method", "value": q["method"]}, {"name": ":authority", "value": host},
+                            {"name": ":scheme", "value": "http"}, {"name": ":path", "value": "/"}] + hs
+            q["httpVersion"] = "HTTP/2.0"
+        rep = run(h)
+        self.assertEqual({c: rep.violations[c] for c in I.CHECKS if rep.violations[c]}, {})
+        self.assertGreater(rep.n["headers"][0], 100)
+
     def test_it_holds_every_kind_of_body_the_checks_need(self):
         urls = [(e["request"]["method"], e["request"]["url"]) for e in self.har["log"]["entries"]]
         for method, part in (("POST", "/v1/vaults"), ("GET", "/log?from="), ("POST", "/log"), ("POST", "/batches"),
