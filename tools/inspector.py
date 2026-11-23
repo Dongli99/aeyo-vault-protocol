@@ -1,22 +1,29 @@
 #!/usr/bin/env python3
 """The vault inspector: reads a HAR capture and checks what reached the vault service against SPEC.md.
 
-    python3 tools/inspector.py capture.har [--origin HOST[:PORT]] [--strict] [--all]
+    python3 tools/inspector.py capture.har [--origin HOST[:PORT]] [--marker STRING ...] [--strict] [--all]
 
-It is step 5 of CHECK.md. It is written from SPEC.md (sections 3, 4.1, 4.4, 5, 6, 7 and 13) alone, never from the crate,
-and uses nothing but the Python standard library (3.9 or later). It judges only the requests to the vault origin, and
-lists each other host it skipped, with its count. It reads HTTP/1.1 and HTTP/2 or HTTP/3 captures: a request that lists no
-host and no :authority (mitmproxy's HTTP/2 export) is judged by the host in its URL, and on HTTP/2 and HTTP/3 a
-Content-Length is optional, and checked against the body where present.
+It is step 5 of CHECK.md. It is written from SPEC.md (sections 3, 4.1, 4.4, 4.5, 5, 6, 7 and 13) and the standards it names,
+never from the crate, and uses nothing but the Python standard library (3.9 or later). It judges only the requests to the
+vault origin, and lists each other host it skipped, with its count. It reads HTTP/1.1 and HTTP/2 or HTTP/3 captures: a
+request that lists no host and no :authority (mitmproxy's HTTP/2 export) is judged by the host in its URL, and on HTTP/2
+and HTTP/3 a Content-Length is optional, and checked against the body where present.
 
 WHAT IT CHECKS, each as `checked N, violations M, unchecked K`
   clear-fields    every request's path, query and body parse by SPEC.md 5, 6.2, 7 and 13.3 into exactly the fields
                   section 3 lists: no extra field, no byte left over, every field that must be zero is zero
   headers         exactly the headers 13.1 fixes, each with its fixed value, an empty Accept-Language, no cookie
   x25519-keys     every encapsulated key (a slot's, a pairing message's) and every HPKE key in an entry is a valid
-                  X25519 public key (4.4): top bit 0, below p, not of low order
-  randomness      each ciphertext's bytes are statistically indistinguishable from random (below)
+                  X25519 public key (4.4): top bit 0, below p, not of low order. A validity check, not a privacy one:
+                  a valid key can still carry a message.
+  randomness      the structure tests on every field the SPEC makes random (below)
   size-class      each envelope's length is a size class (5.4)
+  signatures      every signature the capture lets it verify: each request's Aeyo-Auth (13.2: a device's ECDSA P-256 under
+                  the key the log lists for it, no low-S rule; the code's Ed25519 under R, by 4.5's one rule), each log
+                  entry's signature (ECDSA with low-S, or Ed25519), and each code proof. A signature that does not verify
+                  is a violation; one whose key the capture does not hold is `unchecked`, and its 64 bytes go to the
+                  structure tests instead. A signature that verifies still carries what grinding its nonce buys, about
+                  10 bits a request per 1,000 signatures: stated, and not caught.
   by-value        ids against the log (a device id is derived from its P-256 key, a vault id from its code key and a
                   mailbox id from its HPKE key, SPEC 4.1, 6.2 and 7, so each is checked against the key the capture
                   holds), the envelope's author against the request's authoriser, numbers and counts against their
@@ -25,37 +32,57 @@ WHAT IT CHECKS, each as `checked N, violations M, unchecked K`
                   names in a read"): an author's batch numbers run from 1 without a gap, refused uploads and refused
                   entries included; a cursor is 0 or one a response gave; a lookup's n is at most the highest received;
                   a pairing message is exactly its entry's length plus 116
+  markers         only with --marker: the strings you planted, searched for in every request to every host (below)
 
-WHAT IT DOES NOT CHECK. A signature, a code proof, an `r`, a commitment and an encapsulated key's bytes are random
-by construction: it checks their place and length only. It verifies no signature (the standard library has no
-ECDSA). It reads a response for the log's entries, for a head, an index or a sequence, and for each envelope a batch
-read returns, which must be the bytes accepted at its (d, n); it judges no other response byte.
+WHAT IT DOES NOT CHECK. An `r`, a commitment and an encapsulated key's bytes are random by construction: it checks their
+place and length, and runs the structure tests on them. It reads a response for the log's entries, for a head, an index or
+a sequence, and for each envelope a batch read returns, which must be the bytes accepted at its (d, n); it judges no other
+response byte. It cannot see what a HAR cannot carry: TLS and HTTP/2 framing, whether the app can tell a certificate
+authority the user installed, and the metadata the client chooses and SPEC.md 3 lists (a size class, a count, timing, the
+order of headers, an HTTP/1.1 header name's case).
 
 WHAT IT CANNOT CHECK, IT SAYS SO. A check it could not run on an item counts as `unchecked`, with its reason, and
-never as passed. A capture that starts after the log's first entry cannot check device ids against the log; a
-ciphertext too short for a test is not tested by it; a mailbox id no entry in the capture derives, a cursor or a first
-batch number from before the capture, an entry with no headers, and an entry whose URL does not parse, are each
-counted. `--strict` makes any unchecked item a failure.
+never as passed. A capture that starts after the log's first entry cannot check device ids against the log; a ciphertext
+too short for a test is not tested by it; a mailbox id no entry in the capture derives, a cursor or a first batch number
+from before the capture, a signature whose key is not in the capture, an entry with no headers, and an entry whose URL
+does not parse, are each counted. `--strict` makes any unchecked item a failure.
 
-THE RANDOMNESS TEST. Each ciphertext is tested on its own, with n bytes: an envelope's, a pairing message's, and
-each slot's, sealed previous secret's and sealed name's in a log entry.
+--marker STRING (repeatable, at least 6 characters) searches every request, to every host, in its URL (as sent and
+decoded), its headers and its body bytes as the HAR carries them, for the string in UTF-8, UTF-16LE and UTF-16BE, each as
+itself, as hex in both cases, and as base64 and base64url at all three alignments (a string in the middle of a base64
+field is not the base64 of the string alone). A hit in a request to the vault origin is a violation; a hit to any other
+host is listed and not judged, since a person may have shared that item.
+
+THE STRUCTURE TESTS. Each field is tested on its own, and every p-value is a bound, never an estimate:
+  every random field (a ciphertext, `r`, a commitment, a key, a P-256 coordinate, a signature the capture cannot verify):
+  0. the longest run of bytes of one top bit (below 0x80, as text and JSON are; or from 0x80 up, as CJK text is). Of n
+     random bytes, a run of r or more has probability at most (n - r + 2) 2^-r (run_p). It sees text that fills a part
+     of a field: 48 bytes of it in a 4 KB ciphertext, 24 of 32 in a key. An X25519 key is tested without its last
+     byte, whose top bit SPEC 4.4 fixes at 0;
+  every ciphertext (an envelope's, a pairing message's, each slot's, a sealed previous secret's and a sealed name's):
   1. bit balance (n >= 32): the count of one-bits against a fair coin; its p-value is Hoeffding's bound,
      2 exp(-2 t^2 / N) for N = 8n bits and t the distance from N/2, which never understates a p-value;
   2. byte frequency (n >= 1280, so every byte value is expected 5 times or more): Pearson's chi-square on the 256
      byte counts, 255 degrees of freedom, two-sided (too uneven and too flat both fail);
   3. compression (n >= 32): zlib at level 9 may not save 8 bytes. Fewer than 2^-55 of all strings compress that
-     far (counting argument), so this test adds no false alarm worth stating.
-A ciphertext under 32 bytes is not tested, and counts as unchecked. A short ciphertext is tested with little power:
-a 48-byte slot passes unless it is grossly structured (zeros, text), which is what a leaked plaintext would be.
-THE FALSE-ALARM RATE is set per capture, not per ciphertext: with M p-value tests run, each uses the threshold
+     far (counting argument), so this test adds no false alarm worth stating;
+  4. inflation: the ciphertext's first byte read as raw DEFLATE, zlib and gzip (a compressed plaintext is not 7-bit, so
+     the run test cannot see it). A random start decodes 64 bytes or more about once in 120 tries, so the bytes inflated
+     are not the statistic; it is how unlikely a random start is to look this much like a stream, from three bounds: the
+     fixed-code block's leading literals, its leading literals of one top bit, and its bytes inflated (computed exactly,
+     fixed_tail), and, for a dynamic-code block, that 4 of 800 million random headers were valid (DYN_HEADER_BOUND).
+A ciphertext under 32 bytes is not tested, and counts as unchecked. A short ciphertext is tested with little power: a
+48-byte slot passes unless it is grossly structured (zeros, text), which is what a leaked plaintext would be.
+THE FALSE-ALARM RATE is set per capture, not per field: with M p-value tests run, each uses the threshold
 ALPHA / M (Bonferroni), so an honest capture of any size raises a false alarm with probability at most ALPHA, as
 long as the p-values are valid. ALPHA defaults to 0.001 (--alpha): one honest capture in a thousand. At 1,000
-envelopes M is 2,000 and each test fails below 5e-7. The chi-square p-value is the asymptotic one, so for it the
+envelopes M is 5,000 and each test fails below 2e-7. The chi-square p-value is the asymptotic one, so for it the
 stated rate is a design target; CHECK.md gives the measured calibration.
 
 EXIT STATUS  0 no violation; 1 a violation; 2 the check did not run (no request to the vault origin, none to an
-authenticated vault endpoint, so only GET /v1/time and the mailbox, or an unreadable capture); 3 with --strict, no
-violation but an unchecked item.
+authenticated vault endpoint, so only GET /v1/time and the mailbox, or an unreadable capture, or a marker too short to
+search); 3 with --strict, no violation but an unchecked item. Exit 0 says the checks that ran found nothing: read the
+`unchecked` lines, and add --strict when none may remain.
 """
 
 import argparse
@@ -68,7 +95,7 @@ import re
 import struct
 import sys
 import zlib
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus, urlsplit
 
 DEFAULT_ALPHA = 1e-3
 MIN_BYTES = 32            # the shortest ciphertext the bit-balance and compression tests are run on
@@ -98,10 +125,13 @@ PAIRING_OVERHEAD = 116               # SPEC 7: 32 (encapsulated key) + 1 + 2 + 1
 PAIRING_MAX = 4096
 
 CHECKS = [
-    "clear-fields", "headers", "x25519-keys", "randomness", "size-class",
+    "clear-fields", "headers", "x25519-keys", "randomness", "size-class", "signatures",
     "by-value: vault id", "by-value: device id", "by-value: mailbox id", "by-value: envelope author",
     "by-value: numbers and counts", "by-value: log", "by-value: responses",
 ]
+MARKERS = "markers"          # a check of its own, listed only when --marker is given
+MIN_RUN = 31                 # the shortest random field the run test is run on (an X25519 key, less its forced top bit)
+MIN_MARKER = 6               # a marker shorter than this meets its own encodings in unrelated bytes
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -109,9 +139,10 @@ CHECKS = [
 
 class Report:
     def __init__(self):
-        self.n = {c: [0, 0, 0] for c in CHECKS}                      # checked, violations, unchecked
-        self.violations = collections.OrderedDict((c, []) for c in CHECKS)
-        self.unchecked_why = collections.OrderedDict((c, collections.Counter()) for c in CHECKS)
+        every = CHECKS + [MARKERS]
+        self.n = {c: [0, 0, 0] for c in every}                      # checked, violations, unchecked
+        self.violations = collections.OrderedDict((c, []) for c in every)
+        self.unchecked_why = collections.OrderedDict((c, collections.Counter()) for c in every)
         self.notes = []
 
     def ok(self, check, k=1):
@@ -196,6 +227,9 @@ class Req:
         self.no_headers = False    # the HAR lists no headers for this request
         self.url_problem = ""      # why the URL could not be read, or ""
         self.h2 = False            # HTTP/2 or HTTP/3: lower-case names, :authority, an optional Content-Length
+        self.har_headers = []      # every header as the HAR lists it, pseudo-headers too: what a marker search reads
+        self.post_text = None      # the body text as the HAR carries it, or None
+        self.post_params = []      # a form body's parameters, as the HAR lists them
 
     def ref(self):
         return "#%d %s %s" % (self.idx, self.method, self.target or self.url)
@@ -266,6 +300,12 @@ def reqs_from_har(har):
         if not isinstance(hs, list):
             r.no_headers = True
             hs = []
+        r.har_headers = [(str(h.get("name", "")), str(h.get("value", ""))) for h in hs if isinstance(h, dict)]
+        pd = q.get("postData")
+        if isinstance(pd, dict):
+            r.post_text = pd.get("text") if isinstance(pd.get("text"), str) else None
+            r.post_params = [(str(x.get("name", "")), str(x.get("value", ""))) for x in (pd.get("params") or [])
+                             if isinstance(x, dict)]
         has_host = False
         authority = None
         for h in hs:
@@ -536,6 +576,166 @@ def p256_problem(k):
 def check_key(rep, ref, what, k):
     p = x25519_problem(k)
     rep.judge("x25519-keys", ref, p is None, "%s is not a valid X25519 key: %s" % (what, p))
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Signatures (SPEC 4.5 and 13.2), from FIPS 186-5 and RFC 8032 and the SPEC's one rule for Ed25519, in plain integers. They
+# are slow (a few milliseconds each) and small, and nothing here touches a secret: every input is public.
+
+P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+P256_G = (0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296,
+          0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5)
+
+
+def _p256_add(a, b):
+    if a is None:
+        return b
+    if b is None:
+        return a
+    (x1, y1), (x2, y2) = a, b
+    if x1 == x2:
+        if (y1 + y2) % P256_P == 0:
+            return None
+        m = (3 * x1 * x1 - 3) * pow(2 * y1, -1, P256_P) % P256_P
+    else:
+        m = (y2 - y1) * pow(x2 - x1, -1, P256_P) % P256_P
+    x3 = (m * m - x1 - x2) % P256_P
+    return x3, (m * (x1 - x3) - y1) % P256_P
+
+
+def _p256_mul(k, pt):
+    r = None
+    while k:
+        if k & 1:
+            r = _p256_add(r, pt)
+        pt = _p256_add(pt, pt)
+        k >>= 1
+    return r
+
+
+_VERIFIED = {}                  # (algorithm, key, message, signature, rule) -> the verdict: a capture repeats what it resends
+
+
+def _memo(key, compute):
+    if key not in _VERIFIED:
+        if len(_VERIFIED) > 20000:
+            _VERIFIED.clear()
+        _VERIFIED[key] = compute()
+    return _VERIFIED[key]
+
+
+def ecdsa_p256_verify(pub, msg, sig, low_s=False):
+    """FIPS 186-5's ECDSA verification, P-256 with SHA-256, the signature as the 64 bytes r || s (SPEC 4.5).
+    `low_s` adds the rule that binds log entries: s at most n/2. -> None when it verifies, else the reason."""
+    return _memo(("p256", bytes(pub), bytes(msg), bytes(sig), low_s), lambda: _ecdsa_p256_verify(pub, msg, sig, low_s))
+
+
+def _ecdsa_p256_verify(pub, msg, sig, low_s):
+    if p256_problem(pub):
+        return "the public key is not a point of P-256"
+    if len(sig) != 64:
+        return "the signature is %d bytes, not 64" % len(sig)
+    r, s = int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")
+    if not (0 < r < P256_N and 0 < s < P256_N):
+        return "r or s is not in 1 .. n - 1"
+    if low_s and s > P256_N // 2:
+        return "s is above n/2: SPEC 4.5 makes a log entry's signature low-S"
+    e = int.from_bytes(sha256(msg), "big")
+    w = pow(s, -1, P256_N)
+    q = (int.from_bytes(pub[1:33], "big"), int.from_bytes(pub[33:], "big"))
+    pt = _p256_add(_p256_mul(e * w % P256_N, P256_G), _p256_mul(r * w % P256_N, q))
+    if pt is None or pt[0] % P256_N != r:
+        return "the signature does not verify under the key"
+    return None
+
+
+ED_P = 2 ** 255 - 19
+ED_D = -121665 * pow(121666, -1, ED_P) % ED_P
+ED_L = 2 ** 252 + 27742317777372353535851937790883648493
+ED_I = pow(2, (ED_P - 1) // 4, ED_P)                    # a square root of -1
+ED_B = (15112221349535400772501151409588531511454012693041857206046113283949847762202,
+        46316835694926478169428394003475163141307993866256225615783033603165251855960)
+
+
+def _ed_point(x, y):
+    return (x, y, 1, x * y % ED_P)
+
+
+def _ed_decode(b):
+    """RFC 8032 5.1.3, and SPEC 4.5 rule 2: None unless the encoding is canonical and a point of the curve."""
+    v = int.from_bytes(b, "little")
+    sign, y = v >> 255, v & (2 ** 255 - 1)
+    if y >= ED_P:
+        return None
+    x2 = (y * y - 1) * pow(ED_D * y * y + 1, -1, ED_P) % ED_P
+    x = pow(x2, (ED_P + 3) // 8, ED_P)
+    if (x * x - x2) % ED_P:
+        x = x * ED_I % ED_P
+    if (x * x - x2) % ED_P:
+        return None
+    if x == 0 and sign:
+        return None
+    if x & 1 != sign:
+        x = ED_P - x
+    return _ed_point(x, y)
+
+
+def _ed_add(p, q):
+    a = (p[1] - p[0]) * (q[1] - q[0]) % ED_P
+    b = (p[1] + p[0]) * (q[1] + q[0]) % ED_P
+    c = 2 * p[3] * q[3] * ED_D % ED_P
+    d = 2 * p[2] * q[2] % ED_P
+    e, f, g, h = b - a, d - c, d + c, b + a
+    return e * f % ED_P, g * h % ED_P, f * g % ED_P, e * h % ED_P
+
+
+def _ed_mul(k, pt):
+    r = (0, 1, 1, 0)
+    while k:
+        if k & 1:
+            r = _ed_add(r, pt)
+        pt = _ed_add(pt, pt)
+        k >>= 1
+    return r
+
+
+def _ed_encode(p):
+    zi = pow(p[2], -1, ED_P)
+    x, y = p[0] * zi % ED_P, p[1] * zi % ED_P
+    return (y | ((x & 1) << 255)).to_bytes(32, "little")
+
+
+def _ed_small_order(p):
+    q = _ed_mul(8, p)
+    return q[0] == 0 and q[1] == q[2]
+
+
+def ed25519_verify(pub, msg, sig):
+    """SPEC 4.5's one rule: S below L; A and R canonical and decoding; neither of small order; and the cofactorless equation,
+    [S]B - [k]A encoding to R's 32 bytes. -> None when it verifies, else the first rule that fails."""
+    return _memo(("ed25519", bytes(pub), bytes(msg), bytes(sig)), lambda: _ed25519_verify(pub, msg, sig))
+
+
+def _ed25519_verify(pub, msg, sig):
+    if len(pub) != 32 or len(sig) != 64:
+        return "a key of %d bytes or a signature of %d, not 32 and 64" % (len(pub), len(sig))
+    s = int.from_bytes(sig[32:], "little")
+    if s >= ED_L:
+        return "rule 1: S is not below the group order"
+    a, r = _ed_decode(pub), _ed_decode(sig[:32])
+    if a is None:
+        return "rule 2: the public key is not a canonical point"
+    if r is None:
+        return "rule 2: R is not a canonical point"
+    if _ed_small_order(a):
+        return "rule 3: the public key is of small order"
+    if _ed_small_order(r):
+        return "rule 3: R is of small order"
+    k = int.from_bytes(hashlib.sha512(sig[:32] + pub + msg).digest(), "little") % ED_L
+    na = (ED_P - a[0], a[1], a[2], ED_P - a[3])
+    if _ed_encode(_ed_add(_ed_mul(s, _ed_point(*ED_B)), _ed_mul(k, na))) != sig[:32]:
+        return "rule 4: the equation does not hold"
+    return None
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -856,6 +1056,246 @@ def bit_balance_p(counts, n):
     return min(1.0, 2.0 * math.exp(-2.0 * t * t / nbits)), ones
 
 
+def top_bit_run(x):
+    """The longest run of bytes with the same top bit: of bytes below 0x80 (text, ASCII, JSON) or of bytes from 0x80 up."""
+    best = cur = 0
+    prev = -1
+    for v in x:
+        t = v >> 7
+        cur = cur + 1 if t == prev else 1
+        prev = t
+        if cur > best:
+            best = cur
+    return best
+
+
+def run_p(r, n):
+    """An upper bound on the probability that n random bytes hold a run of r or more bytes of one top bit. A run starts at
+    byte 0, with probability 2^(1-r), or after a byte of the other top bit, with probability 2^-r at each of the n - r
+    later places; the union bound adds them. It is a bound, never an estimate."""
+    if r >= n:
+        return min(1.0, 2.0 ** (1 - r))
+    return min(1.0, (n - r + 2) * 2.0 ** -r)
+
+
+# DEFLATE (RFC 1951) read from a ciphertext's first byte. A compressor's output is not text, so the run test does not see
+# a compressed plaintext; this reads the bytes as raw DEFLATE, zlib or gzip, and asks how likely a random string is to
+# decode as far as this one does. The answer is a bound, from three facts about a random start:
+#   - a stored block (BTYPE 0) holds its bytes in the clear, so it is the run test's, and gets p = 1 here;
+#   - a block of dynamic Huffman codes (BTYPE 2) needs a header that is a valid, complete set of prefix codes: zlib took
+#     DYN_SEEN of DYN_TRIALS random headers (`calibrate.py headers`), so DYN_HEADER_BOUND, the 95% upper limit of a count
+#     of 4 (9.15 events), bounds the rate;
+#   - a block of the fixed codes (BTYPE 1) is a tree whose symbols have known probabilities, so the chance that a random
+#     stream decodes into at least y bytes, or begins with n literals, or with n literals of one top bit, is a bound
+#     computed exactly (fixed_tail below).
+DYN_TRIALS = 800_000_000
+DYN_SEEN = 4                             # random headers zlib took, in DYN_TRIALS of them
+DYN_HEADER_BOUND = 9.2 / DYN_TRIALS      # the 95% upper limit of a Poisson count of 4 is 9.15 events
+ZLIB_HEADER_BOUND = 6.2e-4               # P(a random 2-byte zlib header is valid, with no preset dictionary): (1/32)(5/256)
+GZIP_HEADER_BOUND = 2.0 ** -24           # P(a random start is 1f 8b 08)
+LITERAL_P = 0.78125                      # P(a symbol of the fixed code is a literal): 144/256 + 112/512
+INFLATE_CAP = 1 << 22
+
+_LEN = [(3, 0), (4, 0), (5, 0), (6, 0), (7, 0), (8, 0), (9, 0), (10, 0), (11, 1), (13, 1), (15, 1), (17, 1), (19, 2),
+        (23, 2), (27, 2), (31, 2), (35, 3), (43, 3), (51, 3), (59, 3), (67, 4), (83, 4), (99, 4), (115, 4), (131, 5),
+        (163, 5), (195, 5), (227, 5), (258, 0)]
+_DIST = [(1, 0), (2, 0), (3, 0), (4, 0), (5, 1), (7, 1), (9, 2), (13, 2), (17, 3), (25, 3), (33, 4), (49, 4), (65, 5),
+         (97, 5), (129, 6), (193, 6), (257, 7), (385, 7), (513, 8), (769, 8), (1025, 9), (1537, 9), (2049, 10),
+         (3073, 10), (4097, 11), (6145, 11), (8193, 12), (12289, 12), (16385, 13), (24577, 13)]
+
+
+class _Bits:
+    def __init__(self, b, pos):
+        self.b, self.pos = b, pos
+
+    def bit(self):
+        i = self.pos >> 3
+        if i >= len(self.b):
+            raise EOFError
+        v = (self.b[i] >> (self.pos & 7)) & 1
+        self.pos += 1
+        return v
+
+    def bits(self, n):
+        v = 0
+        for k in range(n):
+            v |= self.bit() << k
+        return v
+
+
+def fixed_block(b, off):
+    """The first block of the DEFLATE stream at b[off:], when its type is 1, the fixed Huffman codes (RFC 1951 3.2.6).
+    -> (n_lit, n_same, y): the symbols at its start that are literals; of those, the leading ones whose bytes share a top
+    bit (text, or bytes all from 0x80 up); and the bytes it inflates to before an end of block, an invalid symbol, a
+    distance past what it has output, or the end of the data."""
+    br = _Bits(b, 8 * off)
+    br.bits(3)
+    out = bytearray()
+    n_lit, n_same, lead, same = 0, 0, True, True
+    try:
+        while len(out) < INFLATE_CAP:
+            c = 0
+            for _ in range(7):
+                c = c << 1 | br.bit()
+            if c <= 0b0010111:
+                sym = 256 + c
+            else:
+                c = c << 1 | br.bit()
+                if 0b00110000 <= c <= 0b10111111:
+                    sym = c - 0b00110000
+                elif 0b11000000 <= c <= 0b11000111:
+                    sym = 280 + c - 0b11000000
+                else:
+                    c = c << 1 | br.bit()
+                    sym = 144 + c - 0b110010000
+            if sym < 256:
+                out.append(sym)
+                if lead:
+                    n_lit += 1
+                    same = same and (n_lit == 1 or sym >> 7 == out[0] >> 7)
+                    n_same += same
+                continue
+            lead = False
+            if sym == 256 or sym > 285:
+                break
+            base, eb = _LEN[sym - 257]
+            length = base + br.bits(eb)
+            if sym == 284 and length > 257:
+                break
+            d = 0
+            for _ in range(5):
+                d = d << 1 | br.bit()
+            if d > 29:
+                break
+            base, eb = _DIST[d]
+            dist = base + br.bits(eb)
+            if dist > len(out):
+                break
+            for _ in range(length):
+                out.append(out[-dist])
+    except EOFError:
+        pass
+    return n_lit, n_same, len(out)
+
+
+_TAILS = {}
+
+
+def fixed_tail(y):
+    """P(a random stream decodes, as the fixed codes, to at least y bytes before its first end of block): exact, by
+    dynamic programming over the bytes output so far. Symbol probabilities are those of random bits through the fixed code."""
+    y = min(y, 8192)
+    if y in _TAILS:
+        return _TAILS[y]
+    if y <= 0:
+        return 1.0
+    lp = [2.0 ** -7] * 23 + [2.0 ** -8] * 6               # codes 257..285
+    f = [0.0] * y
+    suf = [0.0] * (y + 2)                                  # suf[o] = sum of f[o .. y-1]
+    for o in range(y - 1, -1, -1):
+        s = LITERAL_P * (f[o + 1] if o + 1 < y else 1.0)
+        if o >= 1:
+            pv = 0.0
+            for base, eb in _DIST:
+                if base > o:
+                    break
+                pv += (min(o, base + (1 << eb) - 1) - base + 1) / float(1 << eb) / 32.0
+            for k, (base, eb) in enumerate(_LEN):
+                hi = base + (1 << eb) - 1
+                if k == 27:
+                    hi = 257
+                a, b = o + base, o + hi
+                tot = float(b - a + 1) if a >= y else (suf[a] - (suf[b + 1] if b + 1 < y else 0.0)) + max(0, b - max(a, y) + 1)
+                s += lp[k] * pv * tot / (1 << eb)
+        f[o] = min(1.0, s)
+        suf[o] = suf[o + 1] + f[o]
+    _TAILS[y] = f[0]
+    return f[0]
+
+
+def _zlib_header_end(b):
+    if len(b) >= 3 and b[0] & 0x0F == 8 and b[0] >> 4 <= 7 and (b[0] * 256 + b[1]) % 31 == 0 and not b[1] & 0x20:
+        return 2
+    return None
+
+
+def _gzip_header_end(b):
+    if len(b) < 11 or b[:3] != b"\x1f\x8b\x08" or b[3] & 0xE0:
+        return None
+    flg, off = b[3], 10
+    if flg & 4:
+        if off + 2 > len(b):
+            return None
+        off += 2 + b[off] + 256 * b[off + 1]
+    for bit in (8, 16):
+        if flg & bit:
+            end = b.find(b"\0", off)
+            if end < 0:
+                return None
+            off = end + 1
+    if flg & 2:
+        off += 2
+    return off if off < len(b) else None
+
+
+def _dynamic_output(b, off):
+    """Whether zlib decodes at least one byte of the raw DEFLATE at b[off:], so its dynamic header was valid."""
+    d = zlib.decompressobj(-15)
+    tail = b[off:]
+    try:
+        for i in range(0, len(tail), 64):
+            part = tail[i:i + 64]
+            keep = d.copy()
+            try:
+                if d.decompress(part):
+                    return True
+            except zlib.error:
+                for j in range(len(part)):
+                    try:
+                        if keep.decompress(part[j:j + 1]):
+                            return True
+                    except zlib.error:
+                        return False
+                return False
+    except zlib.error:
+        return False
+    return False
+
+
+def inflate_p(ct):
+    """-> (p, how). p bounds the probability that a random string looks as much like the start of a compressed stream as
+    `ct` does; how says what was seen, or ''. A ciphertext that inflates is a compressor's output, not a cipher's."""
+    best, how = 1.0, ""
+    for mode, off, prefix in (("raw DEFLATE", 0, 1.0), ("zlib", _zlib_header_end(ct), ZLIB_HEADER_BOUND),
+                              ("gzip", _gzip_header_end(ct), GZIP_HEADER_BOUND)):
+        if off is None or off >= len(ct):
+            continue
+        btype = (ct[off] >> 1) & 3
+        if btype == 1:
+            n_lit, n_same, y = fixed_block(ct, off)
+            # Three statistics, so a union: three times the smallest. A block starts with n literals with probability
+            # LITERAL_P^n; with n literals of one top bit, at most 0.5^n + 0.28125^n (bytes below 0x80 are 0.5 of a symbol,
+            # from 0x80 up 0.28125); and it inflates to y bytes with probability fixed_tail(y).
+            same = 0.5 ** n_same + 0.28125 ** n_same if n_same else 1.0
+            p = 0.75 * prefix * min(LITERAL_P ** n_lit, same, fixed_tail(y))
+            what = ("%s, fixed Huffman codes: %d literals at the start, %d of them of one top bit, %d bytes inflated"
+                    % (mode, n_lit, n_same, y))
+        elif btype == 2 and _dynamic_output(ct, off):
+            p = 0.25 * prefix * DYN_HEADER_BOUND
+            what = "%s, dynamic Huffman codes: a valid header, and bytes inflate" % mode
+        else:
+            continue
+        if p < best:
+            best, how = p, what
+    return min(1.0, 3.0 * best), how                                          # three modes: a union again
+
+
+def field_tests(x):
+    """The test of a field the SPEC makes random but short: only the run test (a key, `r`, a commitment, a signature)."""
+    run = top_bit_run(x)
+    return {"n": len(x), "run": run, "p_run": run_p(run, len(x))}
+
+
 def randomness_tests(x):
     """-> a dict of what was measured; p-values, and the compression saving. `x` has at least MIN_BYTES bytes."""
     n = len(x)
@@ -865,6 +1305,8 @@ def randomness_tests(x):
     if n >= MIN_CHI_BYTES:
         out["p_chi"], out["chi"] = chi_square_p(counts, n)
     out["saved"] = n - len(zlib.compress(x, 9))
+    out.update(field_tests(x))
+    out["p_inflate"], out["inflate"] = inflate_p(x)
     return out
 
 
@@ -959,20 +1401,79 @@ def log_ever_before(log, i):
 
 
 # ----------------------------------------------------------------------------------------------------------------------
+# Markers (CHECK.md step 4): a string the person planted, searched for in every request to every host, in every form a
+# client or a HAR export may have left it in.
+
+def _b64_inside(data, alphabet):
+    """The characters of base64 that `data` fixes whatever bytes surround it, for each of the three alignments (0, 1 or 2
+    bytes before it in its group of three). A character is fixed when all six of its bits lie inside `data`."""
+    out = {}
+    for k in (0, 1, 2):
+        text = base64.b64encode(bytes(k) + data + bytes(2)).decode("ascii").replace("+", alphabet[0]).replace("/", alphabet[1])
+        first = -(-8 * k // 6)                                  # the first character whose six bits start inside the data
+        last = (8 * (k + len(data))) // 6                       # one past the last whose six bits end inside it
+        out[k] = text[first:last].encode("ascii")
+    return out
+
+
+def marker_patterns(marker):
+    """-> {description: bytes}: the marker as UTF-8, UTF-16LE and UTF-16BE, each as itself, as hex in both cases, and as
+    base64 and base64url at all three alignments (the base64 of a string in the middle of a longer one differs from the
+    base64 of the string alone, except in the characters whose bits all lie inside it)."""
+    out = {}
+    for enc, name in (("utf-8", "UTF-8"), ("utf-16-le", "UTF-16LE"), ("utf-16-be", "UTF-16BE")):
+        raw = marker.encode(enc, "surrogatepass")
+        out["%s" % name] = raw
+        out["%s as lower-case hex" % name] = raw.hex().encode("ascii")
+        out["%s as upper-case hex" % name] = raw.hex().upper().encode("ascii")
+        for label, alphabet in (("base64", "+/"), ("base64url", "-_")):
+            for k, text in _b64_inside(raw, alphabet).items():
+                if len(text) >= 4:
+                    out["%s as %s, alignment %d" % (name, label, k)] = text
+    return out
+
+
+def request_haystacks(r):
+    """-> [(where, bytes)]: what a request holds, as the HAR carries it and decoded."""
+    hs = []
+    if r.url:
+        u = r.url.encode("utf-8", "surrogatepass")
+        hs.append(("the URL as sent", u))
+        hs.append(("the URL decoded", unquote_plus(r.url).encode("utf-8", "surrogatepass")))
+    if r.har_headers:
+        hs.append(("the headers", "\n".join("%s: %s" % kv for kv in r.har_headers).encode("utf-8", "surrogatepass")))
+    if r.post_text is not None:
+        hs.append(("the body text as the HAR carries it", r.post_text.encode("utf-8", "surrogatepass")))
+        try:
+            hs.append(("the body text, one character a byte", r.post_text.encode("latin-1")))
+        except UnicodeEncodeError:
+            pass
+    if r.post_params:
+        hs.append(("the form parameters", "\n".join("%s=%s" % kv for kv in r.post_params).encode("utf-8", "surrogatepass")))
+    if r.body:
+        hs.append(("the body bytes", r.body))
+    return hs
+
+
+# ----------------------------------------------------------------------------------------------------------------------
 # The inspection.
 
 class Inspection:
-    def __init__(self, reqs, origin, alpha=DEFAULT_ALPHA):
+    def __init__(self, reqs, origin, alpha=DEFAULT_ALPHA, markers=()):
         self.reqs = reqs
         self.origin = origin
         self.alpha = alpha
+        self.markers = list(markers)
+        self.marker_notes = []        # the hits outside the vault origin, listed and not judged
         self.rep = Report()
         self.logs = {}                # vault id -> VaultLog
         self.auth = {}                # request idx -> (authoriser, device id)
         self.judged = []
         self.skipped = collections.Counter()
         self.coverage = collections.Counter()
-        self.samples = []             # (ref, kind, bytes, request) each ciphertext the randomness test will run on
+        self.samples = []             # (ref, kind, bytes, request, ciphertext?) each random field the tests will run on
+        self.entry_ref = {}           # entry bytes -> where it was first seen, for a signature's message
+        self.sent_entry = {}          # entry bytes -> (reference, request) of the first request that sent it
         self.entry_errs = {}          # entry bytes -> its parse, so that a resent or re-read entry is judged once
         self.envelopes = {}           # (vault, d, n) -> envelope bytes of a 201
         self.consts = {}              # header name -> first value, for the same-on-every-request check
@@ -1000,7 +1501,9 @@ class Inspection:
         for r in self.judged:
             self.by_value(r)
         self.ties()
+        self.signatures()
         self.randomness()
+        self.search_markers()
         self.authenticated = sum(1 for r in self.judged if r.ep is not None and r.ep.auth is not None)
         return self.rep
 
@@ -1057,6 +1560,9 @@ class Inspection:
             return self.entry_errs[raw]
         e, errs = parse_entry(raw)
         self.entry_errs[raw] = e
+        self.entry_ref[raw] = "%s (%s)" % (ref, where)
+        if where.startswith("sent"):
+            self.sent_entry[raw] = (self.entry_ref[raw], r)
         ok = not errs
         for check, msg in errs:
             rep.bad(check, "%s (%s)" % (ref, where), msg)
@@ -1075,13 +1581,29 @@ class Inspection:
         if e.new_hpke != ZERO32:
             check_key(rep, "%s (%s)" % (ref, where), "the new code's HPKE key", e.new_hpke)
         if where.startswith("sent"):
-            for label, _, ct in e.slots:
-                self.samples.append(("%s (%s)" % (ref, where), "slot ciphertext", ct, r))
+            here = "%s (%s)" % (ref, where)
+            for label, enc, ct in e.slots:
+                self.sample(here, "slot's encapsulated key", enc[:31], r, False)     # the 32nd byte's top bit is 0 by 4.4
+                self.sample(here, "slot ciphertext", ct, r)
             if e.prev_secret:
-                self.samples.append(("%s (%s)" % (ref, where), "sealed previous secret", e.prev_secret, r))
+                self.sample(here, "sealed previous secret", e.prev_secret, r)
             if e.name:
-                self.samples.append(("%s (%s)" % (ref, where), "sealed name", e.name, r))
+                self.sample(here, "sealed name", e.name, r)
+            if e.commit != ZERO32:
+                self.sample(here, "commitment", e.commit, r, False)
+            if e.new_sign != ZERO32:
+                self.sample(here, "the new code's signing key R", e.new_sign, r, False)
+            if e.new_hpke != ZERO32:
+                self.sample(here, "the new code's HPKE key RH", e.new_hpke[:31], r, False)
+            if e.added:
+                self.sample(here, "the added device's P-256 x coordinate", e.added[1][1:33], r, False)
+                self.sample(here, "the added device's P-256 y coordinate", e.added[1][33:], r, False)
+                self.sample(here, "the added device's HPKE key", e.added[2][:31], r, False)
         return e
+
+    def sample(self, ref, kind, data, r, ciphertext=True):
+        """A field the SPEC makes random, for the structure tests. A ciphertext gets all of them; a short field, the run test."""
+        self.samples.append((ref, kind, bytes(data), r, ciphertext))
 
     def envelope_request(self, r, ep, body):
         rep, ref = self.rep, r.ref()
@@ -1101,7 +1623,8 @@ class Inspection:
                       "the envelope's d is not the device that authorised the request")
         else:
             rep.skip("by-value: envelope author", "the request's Aeyo-Auth did not parse")
-        self.samples.append((ref, "envelope ciphertext", d["ct"], r))
+        self.sample(ref, "envelope's r", d["r"], r, False)
+        self.sample(ref, "envelope ciphertext", d["ct"], r)
         r.env = d
         if r.status == 201:
             key = (d["vault"], d["d"], d["n"])
@@ -1128,8 +1651,9 @@ class Inspection:
         rep.judge("clear-fields", ref, 32 + TAG < len(body) <= PAIRING_MAX,
                   "the pairing message is %d bytes, SPEC 7 and 13.3 give an encapsulated key, a tag and at most %d" % (len(body), PAIRING_MAX))
         check_key(rep, ref, "the pairing message's encapsulated key", body[:32])
+        self.sample(ref, "pairing message's encapsulated key", body[:31], r, False)
         if len(body) > 32:
-            self.samples.append((ref, "pairing message ciphertext", body[32:], r))
+            self.sample(ref, "pairing message ciphertext", body[32:], r)
 
     # -- phase 2: the log -------------------------------------------------------------------------------------------
     def build_logs(self):
@@ -1334,6 +1858,124 @@ class Inspection:
         self.author_numbers(sent)
         self.refused_entries()
 
+    # -- phase 5: signatures (SPEC 4.5, 13.2) -----------------------------------------------------------------------
+    def signatures(self):
+        """Verify every signature whose key the capture holds: each request's Aeyo-Auth, each log entry's signature, and each
+        code proof. A device's key is in the entry that adds it (its id is derived from the key, SPEC 4.1); the code's R is in
+        the entry that installs it, or, for a recovery lookup, in the URL. A signature whose key the capture does not hold
+        is unchecked, never passed, and its 64 bytes then go to the structure tests as a random field."""
+        rep, S = self.rep, "signatures"
+        devkeys = {}
+        for e in self.entry_errs.values():
+            if e is not None and e.added and p256_problem(e.added[1]) is None:
+                devkeys[e.added[0]] = e.added[1]
+
+        def code_keys(vault, below):
+            """The code keys the capture's log of `vault` installs at an index under `below`, newest first, and whether the
+            log is held from its first entry to the last of them, so that no installing entry can be missing."""
+            log = self.logs.get(vault)
+            if log is None:
+                return [], False
+            top = min(below - 1, max(log.entries))
+            keys = [log.entries[i].new_sign for i in sorted(log.entries, reverse=True)
+                    if i <= top and log.entries[i].new_sign != ZERO32]
+            return keys, top >= 0 and log.complete_to(top)
+
+        def judge_code(ref, keys, complete, msg, sig, what):
+            if not keys:
+                return False
+            why = []
+            for k in keys:
+                bad = ed25519_verify(k, msg, sig)
+                if bad is None:
+                    rep.ok(S)
+                    return True
+                why.append(bad)
+            if complete:
+                rep.bad(S, ref, "%s does not verify under any code key the log holds (%s)" % (what, why[0]))
+                return True
+            return False
+
+        for r in self.judged:
+            ep = r.ep
+            who = self.auth.get(r.idx)
+            if ep is None or not ep.auth or who is None:
+                continue
+            ref = r.ref()
+            hdr = next((v for n, v in r.headers if n.lower() == "aeyo-auth"), None)
+            parsed = parse_auth(hdr) if hdr is not None else None
+            if parsed is None:
+                continue
+            body = r.body if (ep.has_body or r.body is not None) else b""
+            if body is None:
+                rep.skip(S, "a request whose body bytes the HAR cannot give exactly: its signature covers a hash of them")
+                continue
+            if ep.name == "create":
+                g = self.entry_errs.get(body)
+                if g is None:
+                    rep.skip(S, "a creation whose genesis entry did not parse, so its vault id is unknown")
+                    continue
+                vault = g.vault
+            elif ep.name == "recovery":
+                vault = ZERO16
+            else:
+                vault = ep.ident
+            msg = (b"aeyo-vault/1 request" + struct.pack(">H", len(r.method)) + r.method.encode("ascii", "replace") +
+                   struct.pack(">H", len(r.target.encode())) + r.target.encode() + vault + bytes([parsed[0]]) + parsed[1] +
+                   sha256(body))
+            if parsed[0] == 1:
+                key = devkeys.get(parsed[1])
+                if key is None:
+                    rep.skip(S, "a device's request whose key no entry in the capture lists: the entry that adds the device "
+                                "is not in it")
+                    self.sample(ref, "the request's unverified signature", parsed[2], r, False)
+                    continue
+                bad = ecdsa_p256_verify(key, msg, parsed[2])
+                rep.judge(S, ref, bad is None, "the Aeyo-Auth signature of device %s: %s" % (parsed[1].hex(), bad))
+                continue
+            if ep.name == "recovery":
+                keys, complete = [ep.ident], True
+            elif ep.name == "create":
+                keys, complete = [g.new_sign], True
+            else:
+                keys, complete = code_keys(vault, 2 ** 64)
+            if not judge_code(ref, keys, complete, msg, parsed[2], "the Aeyo-Auth signature of the code"):
+                rep.skip(S, "a request by the code whose key the capture's log does not settle: it holds the log from its "
+                            "first entry for no vault it names, or no entry that installs a code key")
+                self.sample(ref, "the request's unverified signature", parsed[2], r, False)
+
+        for raw, e in sorted(self.entry_errs.items(), key=lambda kv: self.entry_ref.get(kv[0], "")):
+            if e is None:
+                continue
+            ref = self.entry_ref.get(raw, "an entry")
+            sent = self.sent_entry.get(raw)
+            msg, sig = b"aeyo-vault/1 log" + raw[:-64], raw[-64:]
+            if e.actor_t == 1:
+                key = devkeys.get(e.actor_id)
+                if key is None:
+                    rep.skip(S, "a log entry by a device whose key no entry in the capture lists")
+                    done = False
+                else:
+                    bad = ecdsa_p256_verify(key, msg, sig, low_s=True)
+                    rep.judge(S, ref, bad is None, "the entry's signature, by device %s: %s" % (e.actor_id.hex(), bad))
+                    done = True
+            elif e.actor_t == 2:
+                if e.kind == 1:
+                    keys, complete = [e.new_sign], True
+                else:
+                    keys, complete = code_keys(e.vault, e.index)
+                done = judge_code(ref, keys, complete, msg, sig, "the entry's signature by the code")
+                if not done:
+                    rep.skip(S, "a log entry by the code whose key the capture's log does not settle (the log below it is "
+                                "not held)")
+            else:
+                done = True
+            if not done and sent:
+                self.sample(sent[0], "the entry's unverified signature", sig, sent[1], False)
+            if e.has_proof:
+                bad = ed25519_verify(e.new_sign, b"aeyo-vault/1 code proof" + raw[:-128], e.proof)
+                rep.judge(S, ref, bad is None, "the code proof, by the new R the entry sets: %s" % bad)
+
     def author_numbers(self, sent):
         """An author's batch numbers run from 1 without a gap (SPEC 1.1, 5.1), every upload counted, a refused one too.
         Numbers it sends are checked from the first it sends: a gap is a violation; a start above 1 is one only where the
@@ -1445,40 +2087,83 @@ class Inspection:
                        "the envelope read at (d, n) = (%s, %d) differs from the one accepted at %s: sha256 %s against %s"
                        % (key[1].hex(), key[2], sent[1], sha256(env).hex()[:16], sha256(sent[0]).hex()[:16]))
 
-    # -- phase 4: randomness ---------------------------------------------------------------------------------------
+    # -- phase 7: markers -------------------------------------------------------------------------------------------
+    def search_markers(self):
+        """Each marker, in every request to every host. A hit in a request to the vault origin is a violation: the vault
+        service is to see ciphertext. A hit to any other host is listed, since a person may have shared that item there."""
+        rep, M = self.rep, MARKERS
+        if not self.markers:
+            return
+        pats = {m: marker_patterns(m) for m in self.markers}
+        for r in self.reqs:
+            hay = request_haystacks(r)
+            if not hay:
+                continue
+            for m, ps in pats.items():
+                hits = sorted({"%s, in %s" % (how, where) for where, h in hay for how, p in ps.items() if p in h})
+                if r.url_problem:
+                    rep.skip(M, "a request whose host is unknown, because its URL does not parse: it was searched, but a hit "
+                                "could not be placed")
+                elif r.origin == self.origin:
+                    rep.judge(M, r.ref(), not hits, "the marker %r is in a request to the vault service: %s" % (m, "; ".join(hits)))
+                    continue
+                if hits:
+                    self.marker_notes.append("marker %r in %s (%s): %s" % (m, r.ref(), r.origin or "host unknown", "; ".join(hits)))
+
+    # -- phase 6: randomness ---------------------------------------------------------------------------------------
     def randomness(self):
+        """The structure tests, on each field the SPEC makes random, each p-value compared with ALPHA / M for the M
+        p-values of the whole capture (Bonferroni)."""
         rep = self.rep
         items = []
         seen = set()
-        for ref, kind, data, r in self.samples:
+        for ref, kind, data, r, ciphertext in self.samples:
             h = sha256(data)
             if h in seen:
-                continue                       # a resend, byte for byte: the same ciphertext, tested once
+                continue                       # a resend, byte for byte: the same field, tested once
             seen.add(h)
-            items.append((ref, kind, bytes(data)))
-        results = []
-        m = 0
-        for ref, kind, data in items:
-            if len(data) < MIN_BYTES:
-                rep.skip("randomness", "a %s of %d bytes, under the %d the tests need" % (kind, len(data), MIN_BYTES))
-                continue
-            t = randomness_tests(data)
-            m += 1 + ("p_chi" in t)
-            results.append((ref, kind, t))
-        self.n_tests = m
-        self.threshold = self.alpha / m if m else None
-        for ref, kind, t in results:
-            why = []
-            if t["p_bits"] < self.threshold:
-                why.append("bit balance: %d one-bits of %d, p <= %.3g" % (t["ones"], 8 * t["n"], t["p_bits"]))
-            if "p_chi" in t and t["p_chi"] < self.threshold:
-                why.append("byte frequency: chi-square %.1f on 255 degrees of freedom, p = %.3g" % (t["chi"], t["p_chi"]))
-            if t["saved"] >= 8:
-                why.append("it compresses: zlib saves %d of %d bytes" % (t["saved"], t["n"]))
-            if why:
-                rep.bad("randomness", ref, "the %s is not random: %s (threshold %.3g)" % (kind, "; ".join(why), self.threshold))
-            else:
-                rep.ok("randomness")
+            items.append((ref, kind, data, ciphertext))
+        self.n_tests, self.threshold, bad, ok, short = structure_tests(items, self.alpha)
+        for kind, size, need in short:
+            rep.skip("randomness", "a %s of %d bytes, under the %d the tests need" % (kind, size, need))
+        for ref, kind, message in bad:
+            rep.bad("randomness", ref, message)
+        rep.ok("randomness", ok)
+
+
+def structure_tests(items, alpha):
+    """The structure tests on [(ref, kind, bytes, ciphertext?)], each of them a distinct field. -> (M, the threshold
+    alpha / M, [(ref, kind, message)] of those that failed, how many passed, [(kind, size, need)] too short to test)."""
+    results, short = [], []
+    m = 0
+    for ref, kind, data, ciphertext in items:
+        need = MIN_BYTES if ciphertext else MIN_RUN
+        if len(data) < need:
+            short.append((kind, len(data), need))
+            continue
+        t = randomness_tests(data) if ciphertext else field_tests(data)
+        m += 1 + (ciphertext and (2 + ("p_chi" in t)))
+        results.append((ref, kind, t))
+    threshold = alpha / m if m else None
+    bad, ok = [], 0
+    for ref, kind, t in results:
+        why = []
+        if t.get("p_bits", 1) < threshold:
+            why.append("bit balance: %d one-bits of %d, p <= %.3g" % (t["ones"], 8 * t["n"], t["p_bits"]))
+        if t.get("p_chi", 1) < threshold:
+            why.append("byte frequency: chi-square %.1f on 255 degrees of freedom, p = %.3g" % (t["chi"], t["p_chi"]))
+        if t.get("saved", 0) >= 8:
+            why.append("it compresses: zlib saves %d of %d bytes" % (t["saved"], t["n"]))
+        if t["p_run"] < threshold:
+            why.append("a run of %d bytes of one top bit (text, or bytes all from 0x80 up) in %d, p <= %.3g"
+                       % (t["run"], t["n"], t["p_run"]))
+        if t.get("p_inflate", 1) < threshold:
+            why.append("it inflates: %s, p <= %.3g" % (t["inflate"], t["p_inflate"]))
+        if why:
+            bad.append((ref, kind, "the %s is not random: %s (threshold %.3g)" % (kind, "; ".join(why), threshold)))
+        else:
+            ok += 1
+    return m, threshold, bad, ok, short
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -1510,8 +2195,12 @@ def format_report(insp, path, origin_how, show_all):
     if insp.n_tests:
         out.append("randomness: %d p-value tests, each fails below %.3g (false-alarm rate %.3g per capture)" % (
             insp.n_tests, insp.threshold, insp.alpha))
+    if insp.markers:
+        out.append("markers: %d searched for, in every request to every host (UTF-8, UTF-16LE and BE, hex, base64 and "
+                   "base64url at three alignments)" % len(insp.markers))
     out.append("")
-    for c in CHECKS:
+    checks = CHECKS + ([MARKERS] if insp.markers else [])
+    for c in checks:
         k, v, u = rep.n[c]
         line = "%-30s checked %d, violations %d, unchecked %d" % (c, k, v, u)
         if k == 0 and v == 0 and u == 0:
@@ -1519,14 +2208,21 @@ def format_report(insp, path, origin_how, show_all):
         out.append(line)
     out.append("")
     nviol = 0
-    for c in CHECKS:
+    for c in checks:
         vs = rep.violations[c]
         for msg in (vs if show_all else vs[:20]):
             out.append("VIOLATION [%s] %s" % (c, msg))
         if not show_all and len(vs) > 20:
             out.append("... and %d more violations of %s (--all lists them)" % (len(vs) - 20, c))
         nviol += len(vs)
-    for c in CHECKS:
+    for note in insp.marker_notes[:20]:
+        out.append("NOTE [markers] %s: listed, not judged: a person may have shared that item" % note)
+    if len(insp.marker_notes) > 20 and not show_all:
+        out.append("... and %d more marker hits outside the vault origin (--all lists them)" % (len(insp.marker_notes) - 20))
+    elif show_all:
+        for note in insp.marker_notes[20:]:
+            out.append("NOTE [markers] %s: listed, not judged: a person may have shared that item" % note)
+    for c in checks:
         for why, k in rep.unchecked_why[c].most_common():
             out.append("UNCHECKED [%s] %d: %s" % (c, k, why))
     checked, viol, unchecked = rep.totals()
@@ -1541,9 +2237,19 @@ def main(argv=None):
     ap.add_argument("--origin", help="the vault service's origin, host[:port] or a URL; inferred when only one host "
                                      "received requests for a vault endpoint")
     ap.add_argument("--alpha", type=float, default=DEFAULT_ALPHA, help="the randomness test's false-alarm rate per capture")
+    ap.add_argument("--marker", action="append", default=[], metavar="STRING",
+                    help="a string you planted (CHECK.md step 2), searched for in every request to every host in UTF-8, "
+                         "UTF-16LE and BE, hex in both cases, and base64 and base64url at all three alignments; a hit in a "
+                         "request to the vault origin is a violation, a hit elsewhere is listed. Repeatable; at least %d "
+                         "characters" % MIN_MARKER)
     ap.add_argument("--strict", action="store_true", help="exit 3 when nothing is wrong but something went unchecked")
     ap.add_argument("--all", action="store_true", help="list every violation, not the first 20 of each check")
     args = ap.parse_args(argv)
+    for m in args.marker:
+        if len(m) < MIN_MARKER:
+            print("inspector: the marker %r is under %d characters, so its encodings would meet unrelated bytes; plant a "
+                  "longer one." % (m, MIN_MARKER), file=sys.stderr)
+            return 2
     try:
         reqs = load_har(args.har)
     except Exception as ex:
@@ -1560,7 +2266,7 @@ def main(argv=None):
                 file=sys.stderr)
             return 2
         origin, how = next(iter(hosts)), "inferred: the only host with vault-shaped requests"
-    insp = Inspection(reqs, origin, args.alpha)
+    insp = Inspection(reqs, origin, args.alpha, args.marker)
     insp.run_all()
     if not insp.judged:
         print("inspector: the capture holds no request to %s, so the check has not run." % origin, file=sys.stderr)

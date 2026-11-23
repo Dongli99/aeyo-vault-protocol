@@ -69,3 +69,9 @@ python3 replay_h2.py scenario.har http://127.0.0.1:18797 https://localhost:18796
 
 `python3 -m unittest discover -s tools`, from the repository root, copies these files, changes one request, and
 requires the matching check to go red, and the unchanged file to be green.
+
+The signatures in `capture.har` are the real clients' own: the inspector verifies all of them (every request's
+`Aeyo-Auth`, by a device and by the code; every log entry's signature; every code proof) against the keys the same file's
+log lists, and the tests change one bit of each kind and require `signatures` to go red. A capture keeps no private key,
+so no test can sign a changed request: **a test that changes a signed byte makes a signature that cannot verify**, and
+the tests that mean to leave the signatures green change what a signature does not cover (a header, a status).
