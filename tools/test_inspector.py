@@ -1,17 +1,25 @@
 """Tests of the vault inspector. Run from the repository root:  python3 -m unittest discover -s tools
 
 Three kinds. (1) The vectors: every body they hold parses, every one they refuse is refused. (2) A real capture,
-`testdata/capture.har` (mitmproxy's HAR of the real vault service and the real clients, on localhost), must come out
-with no violation. (3) Mutants: each check is run on a copy of a real request changed in one way, and must go red,
+`testdata/capture.har` (mitmproxy's HAR of the real vault service and the real clients, on localhost), and a real HTTP/2
+one, `testdata/h2-regular.har` (mitmproxy 12.3.1 in regular proxy mode over TLS, the way a phone is captured), must come
+out with no violation. (3) Mutants: each check is run on a copy of a real request changed in one way, and must go red,
 while the unchanged capture stays green. A check that cannot see its subject is a check that lies by silence.
+
+Tests named for a mechanism of the adversarial pass (G1, F3, M3 and so on) are that pass's mechanisms rebuilt on this
+fixture, because the pass's own captures are in the format before the freeze.
 """
 
 import base64
+import contextlib
 import copy
+import hashlib
+import io
 import json
 import os
 import struct
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -20,6 +28,7 @@ import inspector as I  # noqa: E402
 
 VECTORS = os.path.join(HERE, "..", "vectors")
 CAPTURE = os.path.join(HERE, "testdata", "capture.har")
+CAPTURE_H2 = os.path.join(HERE, "testdata", "h2-regular.har")
 
 
 def vectors(name):
@@ -148,6 +157,56 @@ class VectorTests(unittest.TestCase):
                     t = I.randomness_tests(msg[32:])
                     self.assertLess(t["saved"], 8)
                     self.assertGreater(t["p_bits"], 1e-4)
+
+
+class FormatTests(unittest.TestCase):
+    """The format after Protocol 239dd5d: derived ids, an added device of 97 bytes, a pairing message of exact length."""
+
+    def test_the_derived_ids_are_the_vectors(self):
+        for v in vectors("entry"):
+            with self.subTest(v["name"]):
+                if v["added"]:
+                    self.assertEqual(I.device_id(hx(v["added"]["p256"])).hex(), v["added"]["id"])
+                if v["kind"] == 1:
+                    self.assertEqual(I.vault_id(hx(v["new_code_sign"])).hex(), v["vault_id"])
+        seen = 0
+        for v in vectors("pairing"):
+            if v["op"] == "seal_pairing":
+                self.assertEqual(I.mailbox_id(hx(v["pk_r"])).hex(), v["m"])
+                seen += 1
+        self.assertGreaterEqual(seen, 1)
+
+    def test_the_pairing_message_is_its_entry_plus_116(self):
+        seen = 0
+        for v in vectors("pairing"):
+            if v["op"] == "seal_pairing" and "message" in v["result"]:
+                self.assertEqual(len(hx(v["result"]["message"])), len(hx(v["entry"])) + I.PAIRING_OVERHEAD, v["name"])
+                seen += 1
+        self.assertGreaterEqual(seen, 1)
+
+    def test_the_added_device_is_97_bytes_and_the_old_layout_is_refused(self):
+        for v in vectors("entry"):
+            if not v["added"]:
+                continue
+            with self.subTest(v["name"]):
+                raw = hx(v["entry"])
+                e, errs = I.parse_entry(raw)
+                self.assertEqual(errs, [])
+                self.assertEqual(e.added[0].hex(), v["added"]["id"])
+                self.assertEqual(e.added[1], hx(v["added"]["p256"]))
+                self.assertEqual(e.added[2], hx(v["added"]["hpke"]))
+                at = raw.find(e.added[1])
+                old = raw[:at] + bytes.fromhex(v["added"]["id"]) + raw[at:]      # the 113-byte layout of before the freeze
+                self.assertTrue(I.parse_entry(old)[1], "an entry carrying the added device's id must be refused")
+
+    def test_no_id_is_refused_for_being_zero_any_more(self):
+        d = I.parse_envelope(hx(next(v["envelope"] for v in vectors("envelope") if v.get("verdict") == "accept")))[0]
+        raw = bytearray(hx(next(v["envelope"] for v in vectors("envelope") if v.get("verdict") == "accept")))
+        raw[22:38] = bytes(16)
+        self.assertEqual(I.parse_envelope(bytes(raw))[1], [])
+        auth = bytes([1]) + bytes(16) + bytes(64)
+        self.assertIsNotNone(I.parse_auth(I.b64u_encode(auth)))
+        self.assertIsNotNone(d)
 
 
 class RandomnessTests(unittest.TestCase):
@@ -588,6 +647,470 @@ class CaptureTests(unittest.TestCase):
         rep = run(h)
         self.assertGreater(rep.n["clear-fields"][2], 0)
         self.assertEqual(sum(len(v) for v in rep.violations.values()), 0)
+
+
+def b64(b):
+    return base64.b64encode(b).decode()
+
+
+def entries_of(har):
+    return har["log"]["entries"]
+
+
+def url_of(e):
+    return e["request"]["url"]
+
+
+def is_post_to(e, tail):
+    return e["request"]["method"] == "POST" and url_of(e).endswith(tail)
+
+
+def body_of(e):
+    return e["request"]["postData"]["text"].encode("latin-1")
+
+
+def uploads(har):
+    """[(position, entry, envelope header)] of every batch upload in the capture."""
+    out = []
+    for i, e in enumerate(entries_of(har)):
+        if is_post_to(e, "/batches"):
+            out.append((i, e, I.parse_envelope(body_of(e))[0]))
+    return out
+
+
+def landed_changes(har):
+    """[(position, entry, parsed Entry)] of every log write that landed, index 1 or more."""
+    out = []
+    for i, e in enumerate(entries_of(har)):
+        if is_post_to(e, "/log") and e["response"]["status"] == 201:
+            ent = I.parse_entry(body_of(e))[0]
+            if ent is not None and ent.index >= 1 and ent.kind == 2:
+                out.append((i, e, ent))
+    return out
+
+
+def set_status(e, status, body):
+    e["response"]["status"] = status
+    e["response"]["content"]["encoding"] = "base64"
+    set_resp(e, body)
+
+
+def refused_copy(har, mutate=None):
+    """A copy of a landed log write, refused with `409` and the head, after the original: the loser of a race, which
+    wrote on the head the winner's entry already moved. Its last byte (the signature's) differs, so it is another entry
+    at the same index and the same `prev`. `mutate(bytearray, entry)` changes it further. -> the new HAR entry."""
+    pos, e, ent = landed_changes(har)[0]
+    copy_ = copy.deepcopy(e)
+    raw = bytearray(ent.raw)
+    raw[-1] ^= 0x01
+    if mutate:
+        mutate(raw, ent)
+    set_body(copy_, bytes(raw))
+    set_status(copy_, 409, struct.pack(">Q", ent.index) + hashlib.sha256(ent.raw).digest())
+    entries_of(har).insert(pos + 1, copy_)
+    return copy_
+
+
+class WrittenHar:
+    """A HAR written to a temporary file, for the command line."""
+
+    def __init__(self, har=None, raw=None):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "x.har")
+        with open(self.path, "wb") as f:
+            f.write(raw if raw is not None else json.dumps(har).encode())
+
+    def main(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = I.main([self.path] + list(args))
+        return code, out.getvalue(), err.getvalue()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.dir.cleanup()
+
+
+class FormatCaptureTests(unittest.TestCase):
+    """The new format, on the capture: derived ids, no limit, wait 30, ascending lookups, no percent-encoding."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.har = load_capture()
+
+    def mutant(self):
+        return copy.deepcopy(self.har)
+
+    def red(self, har, check):
+        rep = run(har)
+        self.assertGreater(rep.n[check][1], 0, "%s stayed green; violations elsewhere: %s" % (
+            check, {c: v[1] for c, v in rep.n.items() if v[1]}))
+        return rep
+
+    def test_every_request_to_a_mailbox_is_checked_against_a_device_the_log_added(self):
+        rep = run(self.har)
+        self.assertGreater(rep.n["by-value: mailbox id"][0], 10)
+        self.assertEqual(rep.n["by-value: mailbox id"][2], 0)
+
+    def test_a_mailbox_id_no_added_key_derives_is_unchecked_not_passed(self):
+        # SPEC 7: m is derived from the new device's HPKE key. A request to an m the capture's log never derives cannot be
+        # judged, and it is counted, with its reason, so that --strict fails it.
+        h = self.mutant()
+        e = find(h, "PUT", "/v1/mailbox/", 0)
+        e["request"]["url"] = e["request"]["url"][:-22] + "A" * 22
+        rep = run(h)
+        self.assertEqual(sum(len(v) for v in rep.violations.values()), 0)
+        self.assertGreater(rep.n["by-value: mailbox id"][2], 0)
+        self.assertIn("derives this mailbox id", " ".join(rep.unchecked_why["by-value: mailbox id"]))
+        self.assertGreater(rep.n["clear-fields"][2], 0)
+
+    def test_the_genesis_vault_id_is_the_one_its_code_key_derives(self):
+        h = self.mutant()
+        g = find(h, "POST", "/v1/vaults", 0)
+        b = bytearray(get_body(g))
+        b[2] ^= 0x01                                                       # the entry's vault id
+        set_body(g, bytes(b))
+        self.red(h, "by-value: vault id")
+
+    def test_a_device_id_no_listed_key_derives_is_in_no_entry(self):
+        # The id of an added device is not carried: it is derived from the P-256 key. A key changed in the entry that adds
+        # the device changes the id the capture's slots and requests name it by.
+        h = self.mutant()
+        pos, e, ent = landed_changes(h)[0]
+        raw = bytearray(get_body(e))
+        off = raw.find(ent.added[1]) + 40                                  # a byte of the added device's P-256 key
+        raw[off] ^= 0x01
+        set_body(e, bytes(raw))
+        rep = run(h)
+        self.assertGreater(rep.n["by-value: log"][1] + rep.n["by-value: device id"][1] + rep.n["clear-fields"][1], 0)
+
+    def test_a_batch_read_names_no_limit(self):
+        h = self.mutant()
+        e = find(h, "GET", "/batches?", 0, status=200)
+        e["request"]["url"] += "&limit=1"
+        self.red(h, "clear-fields")
+
+    def test_wait_is_30_and_no_other_number(self):
+        h = self.mutant()
+        waits = [e for e in entries_of(h) if "wait=30" in url_of(e)]
+        self.assertTrue(waits, "the fixture holds no waiting read")
+        for value in ("29", "31", "1", "0"):
+            with self.subTest(value):
+                g = self.mutant()
+                next(e for e in entries_of(g) if "wait=30" in url_of(e))["request"]["url"] = \
+                    next(url_of(e) for e in entries_of(h) if "wait=30" in url_of(e)).replace("wait=30", "wait=" + value)
+                self.red(g, "by-value: numbers and counts")
+
+    def test_a_lookup_ascends_by_device_then_number(self):
+        h = self.mutant()
+        e = find(h, "POST", "/batches/lookup", 0)
+        b = get_body(e)
+        self.assertEqual(b[0], 2)
+        set_body(e, b[:1] + b[25:49] + b[1:25])                            # the two items, swapped
+        self.red(h, "by-value: numbers and counts")
+        h = self.mutant()
+        e = find(h, "POST", "/batches/lookup", 0)
+        b = get_body(e)
+        set_body(e, b[:1] + b[1:25] + b[1:25])                            # one item twice
+        self.red(h, "by-value: numbers and counts")
+
+    def test_a_percent_in_a_target_is_a_violation(self):
+        for old, new in (("/log?from=0", "/log?from=%30"), ("/log?from=0", "/lo%67?from=0")):
+            with self.subTest(new):
+                h = self.mutant()
+                e = next(x for x in entries_of(h) if old in url_of(x))
+                e["request"]["url"] = e["request"]["url"].replace(old, new)
+                rep = self.red(h, "clear-fields")
+                self.assertIn("a '%' in the request target", " ".join(rep.violations["clear-fields"]))     # said, not just refused
+
+    def test_the_pairing_message_is_exactly_its_entry_plus_116(self):
+        # b12 (Opus F3): a pairing message 1,200 bytes longer than its entry gives. The old range, 888 to 4,096, took it.
+        h = self.mutant()
+        e = find(h, "PUT", "/v1/mailbox/", 0)
+        b = get_body(e)
+        set_body(e, b + os.urandom(1200))
+        self.red(h, "clear-fields")
+        h = self.mutant()
+        e = find(h, "PUT", "/v1/mailbox/", 0)
+        set_body(e, get_body(e)[:-1])
+        self.red(h, "clear-fields")
+
+    def test_the_old_range_and_a_mailbox_with_no_entry(self):
+        h = self.mutant()
+        e = find(h, "PUT", "/v1/mailbox/", 0)
+        e["request"]["url"] = e["request"]["url"][:-22] + "A" * 22
+        set_body(e, get_body(e) + os.urandom(1200))                          # longer, and of a mailbox no entry derives
+        rep = run(h)
+        self.assertEqual(rep.n["clear-fields"][1], 0)                        # not judged: the entry is unknown
+        self.assertGreater(rep.n["clear-fields"][2], 0)
+
+
+class NumbersTests(unittest.TestCase):
+    """What a request names, tied to what the capture shows (SPEC 13.3 and 5.1): F3 and M3, rebuilt on this fixture."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.har = load_capture()
+
+    def mutant(self):
+        return copy.deepcopy(self.har)
+
+    def red(self, har, check="by-value: numbers and counts"):
+        rep = run(har)
+        self.assertGreater(rep.n[check][1], 0, "%s stayed green; violations elsewhere: %s" % (
+            check, {c: v[1] for c, v in rep.n.items() if v[1]}))
+        return rep
+
+    def set_n(self, e, n):
+        b = bytearray(get_body(e))
+        b[38:46] = struct.pack(">Q", n)
+        set_body(e, bytes(b))
+
+    def author_with(self, count):
+        by = {}
+        for pos, e, d in uploads(self.har):
+            by.setdefault((d["vault"], d["d"]), []).append((pos, e))
+        return next(v for v in by.values() if len(v) >= count)
+
+    # -- an author's numbers run from 1 without a gap (b04, b30, a43, s09) -----------------------------------------
+    def test_an_accepted_upload_that_skips_numbers(self):
+        h = self.mutant()
+        pos = self.author_with(3)[1][0]
+        self.set_n(entries_of(h)[pos], 1000)                                         # b04: n jumps
+        rep = self.red(h)
+        self.assertIn("skip", " ".join(rep.violations["by-value: numbers and counts"]))
+
+    def test_the_first_number_is_1_where_the_capture_shows_the_author_join(self):
+        h = self.mutant()
+        pos, e = self.author_with(1)[0]
+        self.set_n(entries_of(h)[pos], 0x00ABCDEF01234567)                           # b30: a first n that is data
+        rep = self.red(h)
+        self.assertIn("first batch sent is n=", " ".join(rep.violations["by-value: numbers and counts"]))
+
+    def test_a_first_number_above_1_is_unchecked_where_the_capture_starts_late(self):
+        h = self.mutant()
+        pos, e = self.author_with(1)[0]
+        vault = b64u(uploads(h)[[p for p, _, _ in uploads(h)].index(pos)][2]["vault"])
+        # cut the vault's genesis and every log write: the capture no longer shows its author join
+        h["log"]["entries"] = [x for x in entries_of(h) if not ((is_post_to(x, "/log") and vault in url_of(x)) or (
+            is_post_to(x, "/v1/vaults") and b64u(I.parse_entry(body_of(x))[0].vault) == vault))]
+        pos = next(i for i, x in enumerate(entries_of(h)) if is_post_to(x, "/batches") and vault in url_of(x))
+        self.set_n(entries_of(h)[pos], 0x00ABCDEF01234567)
+        rep = run(h)
+        self.assertEqual(rep.n["by-value: numbers and counts"][1], 0, rep.violations["by-value: numbers and counts"])
+        self.assertIn("first batch the capture does not show", " ".join(rep.unchecked_why["by-value: numbers and counts"]))
+
+    def test_a_refused_upload_is_judged_like_an_accepted_one(self):
+        # a44: a 409 upload whose n is data. The real one in the fixture (the drill's second envelope at one (d, n)) is green.
+        refused = [e for _, e, _ in uploads(self.har) if e["response"]["status"] == 409]
+        self.assertTrue(refused, "the fixture holds no refused upload")
+        h = self.mutant()
+        pos, e = self.author_with(2)[0]
+        copy_ = copy.deepcopy(entries_of(h)[pos])
+        self.set_n(copy_, 777)
+        set_status(copy_, 409, b"\x02")
+        entries_of(h).insert(pos + 1, copy_)
+        self.red(h)
+
+    # -- cursors and lookup numbers (u03, u04, b01) -------------------------------------------------------------------
+    def test_after_is_0_or_a_sequence_a_response_gave(self):
+        h = self.mutant()
+        e = find(h, "GET", "/batches?after=", 0, status=200)
+        e["request"]["url"] = e["request"]["url"].replace("after=0", "after=987654321") if "after=0" in url_of(e) else \
+            e["request"]["url"].split("after=")[0] + "after=987654321"
+        self.red(h)
+
+    def test_from_is_0_or_one_past_an_index_the_device_holds(self):
+        h = self.mutant()
+        e = next(x for x in entries_of(h) if x["request"]["method"] == "GET" and "/log?from=" in url_of(x) and "from=0" not in url_of(x))
+        e["request"]["url"] = e["request"]["url"].split("from=")[0] + "from=4000000"
+        self.red(h)
+
+    def test_a_cursor_no_response_gave_is_unchecked_where_the_capture_starts_late(self):
+        h = self.mutant()
+        e = next(x for x in entries_of(h) if x["request"]["method"] == "GET" and "/log?from=" in url_of(x) and "from=0" not in url_of(x))
+        vault = url_of(e).split("/vaults/")[1].split("/")[0]
+        h["log"]["entries"] = [x for x in entries_of(h) if not ((is_post_to(x, "/log") and vault in url_of(x)) or (
+            is_post_to(x, "/v1/vaults") and b64u(I.parse_entry(body_of(x))[0].vault) == vault))]
+        e = next(x for x in entries_of(h) if x["request"]["method"] == "GET" and "/log?from=" in url_of(x) and vault in url_of(x))
+        e["request"]["url"] = e["request"]["url"].split("from=")[0] + "from=4000000"
+        rep = run(h)
+        self.assertEqual(rep.n["by-value: numbers and counts"][1], 0, rep.violations["by-value: numbers and counts"])
+        self.assertIn("cursor (from)", " ".join(rep.unchecked_why["by-value: numbers and counts"]))
+
+    def test_a_lookup_names_no_number_above_what_the_device_received(self):
+        # b01: lookup items for (d, n) nobody wrote; each n is up to 64 bits of data.
+        h = self.mutant()
+        e = find(h, "POST", "/batches/lookup", 0)
+        b = bytearray(get_body(e))
+        b[17:25] = struct.pack(">Q", 99)                                              # the first item's n: 1 -> 99
+        set_body(e, bytes(b))
+        self.red(h)
+
+    # -- an entry the service refused (b06, b07, a45, s07) ----------------------------------------------------------
+    def test_an_honest_refused_entry_is_green(self):
+        h = self.mutant()
+        refused_copy(h)
+        rep = run(h)
+        self.assertEqual({c: rep.violations[c] for c in I.CHECKS if rep.violations[c]}, {})
+        self.assertGreater(rep.n["by-value: log"][0], run(self.har).n["by-value: log"][0])
+
+    def test_a_refused_entry_whose_prev_is_data(self):
+        h = self.mutant()
+        refused_copy(h, lambda raw, ent: raw.__setitem__(slice(26, 58), hashlib.sha256(b"person@example.org").digest()))
+        rep = self.red(h, "by-value: log")
+
+    def test_a_refused_entry_whose_index_is_data(self):
+        h = self.mutant()
+        refused_copy(h, lambda raw, ent: raw.__setitem__(slice(18, 26), struct.pack(">Q", 0x0123456789ABCDEF)))
+        self.red(h, "by-value: log")
+
+    def test_a_refused_entry_whose_generation_is_data(self):
+        h = self.mutant()
+        refused_copy(h, lambda raw, ent: raw.__setitem__(slice(58, 62), struct.pack(">I", 0x00ABCDEF)))
+        self.red(h, "by-value: log")
+
+
+class HttpTwoTests(unittest.TestCase):
+    """G1, G2: mitmproxy 12.3.1's HTTP/2 capture, which lists no host and no :authority."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.har = json.load(open(CAPTURE_H2, "rb"))
+
+    def mutant(self):
+        return copy.deepcopy(self.har)
+
+    def test_the_real_http2_capture_lists_no_host_and_no_authority(self):
+        # the premise of every test here: a request in this file names its host in its URL alone
+        for e in entries_of(self.har):
+            names = {h["name"].lower() for h in e["request"]["headers"]}
+            self.assertFalse(names & {"host", ":authority"}, names)
+            self.assertEqual(e["request"]["httpVersion"], "HTTP/2.0")
+
+    def test_the_real_http2_capture_is_green(self):
+        rep = run(self.har)
+        self.assertEqual({c: rep.violations[c] for c in I.CHECKS if rep.violations[c]}, {})
+        self.assertGreaterEqual(rep.n["headers"][0], 20)
+        self.assertEqual(WrittenHar(self.har).main()[0], 0)
+
+    def test_an_http2_post_without_content_length_is_judged_by_its_body(self):
+        h = self.mutant()
+        posts = [e for e in entries_of(h) if e["request"]["method"] in ("POST", "PUT")]
+        self.assertTrue(posts)
+        for e in posts:
+            drop_header(e, "Content-Length")
+        rep = run(h)
+        self.assertEqual({c: rep.violations[c] for c in I.CHECKS if rep.violations[c]}, {})
+
+    def test_an_http2_content_length_that_is_present_is_checked_against_the_body(self):
+        h = self.mutant()
+        e = next(x for x in entries_of(h) if x["request"]["method"] == "POST")
+        set_header(e, "content-length", "1")
+        rep = run(h)
+        self.assertGreater(rep.n["headers"][1], 0)
+
+    def test_an_http11_request_with_no_host_is_still_a_violation(self):
+        h = self.mutant()
+        for e in entries_of(h):
+            e["request"]["httpVersion"] = "HTTP/1.1"
+        rep = run(h)
+        self.assertGreater(rep.n["headers"][1], 0)
+
+    def test_an_http11_post_without_content_length_is_still_a_violation(self):
+        h = copy.deepcopy(load_capture())
+        e = find(h, "POST", "/log", 0)
+        drop_header(e, "Content-Length")
+        rep = run(h)
+        self.assertGreater(rep.n["headers"][1], 0)
+
+
+def b64u(b):
+    return I.b64u_encode(b)
+
+
+class HonestCapturesTests(unittest.TestCase):
+    """Sonnet's section 2: honest captures the inspector misjudged, and a capture it could not run."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.har = load_capture()
+
+    def mutant(self):
+        return copy.deepcopy(self.har)
+
+    def only(self, pred):
+        h = self.mutant()
+        h["log"]["entries"] = [e for e in entries_of(h) if pred(e)]
+        self.assertTrue(entries_of(h))
+        return h
+
+    def test_a29_a_capture_of_time_only_has_not_run_the_check(self):
+        with WrittenHar(self.only(lambda e: url_of(e).endswith("/v1/time"))) as w:
+            code, out, err = w.main()
+        self.assertEqual(code, 2, out)
+        self.assertIn("authenticated", err)
+
+    def test_a30_a_capture_of_mailbox_requests_only_has_not_run_the_check(self):
+        with WrittenHar(self.only(lambda e: "/v1/mailbox/" in url_of(e))) as w:
+            code, out, err = w.main()
+        self.assertEqual(code, 2, out)
+
+    def test_a_capture_with_one_authenticated_request_has_run(self):
+        h = self.only(lambda e: url_of(e).endswith("/v1/time") or "/log?from=0" in url_of(e))
+        with WrittenHar(h) as w:
+            self.assertEqual(w.main()[0], 0)
+
+    def test_a_violation_in_a_capture_of_time_only_is_still_a_violation(self):
+        h = self.only(lambda e: url_of(e).endswith("/v1/time"))
+        set_header(entries_of(h)[0], "Cookie", "id=7")
+        with WrittenHar(h) as w:
+            self.assertEqual(w.main()[0], 1)
+
+    def test_a17_every_skipped_host_is_listed_with_its_count(self):
+        h = self.mutant()
+        for host, n in (("api.example.com", 2), ("vault.install-7f3a.example.test", 1)):
+            for _ in range(n):
+                e = copy.deepcopy(find(h, "GET", "/log?from=", 0))
+                e["request"]["url"] = "https://%s/v1/other?x=1" % host
+                entries_of(h).append(e)
+        reqs = I.reqs_from_har(h)
+        insp = I.Inspection(reqs, "127.0.0.1:18787")
+        insp.run_all()
+        text = I.format_report(insp, "x.har", "given", False)[0]
+        self.assertIn("skipped, to another host: api.example.com:443 x2", text)
+        self.assertIn("skipped, to another host: vault.install-7f3a.example.test:443 x1", text)
+
+    def test_an_entry_with_no_headers_is_unchecked_not_a_violation_and_not_dropped(self):
+        h = self.mutant()
+        e = find(h, "GET", "/log?from=", 0)
+        del e["request"]["headers"]
+        rep = run(h)
+        self.assertEqual({c: rep.violations[c] for c in I.CHECKS if rep.violations[c]}, {})
+        self.assertGreaterEqual(rep.n["headers"][2], 1)
+        self.assertIn("no headers", " ".join(rep.unchecked_why["headers"]))
+
+    def test_an_entry_whose_url_does_not_parse_is_unchecked_not_a_violation_and_not_dropped(self):
+        h = self.mutant()
+        e1, e2, e3 = (find(h, "GET", "/log?from=", n) for n in (0, 1, 2))
+        e1["request"]["url"] = "http://[::1/v1/vaults/x/log?from=0"
+        del e2["request"]["url"]
+        e3 = copy.deepcopy(e3)
+        del e3["request"]
+        entries_of(h).append(e3)
+        insp = I.Inspection(I.reqs_from_har(h), "127.0.0.1:18787")
+        rep = insp.run_all()
+        self.assertEqual({c: rep.violations[c] for c in I.CHECKS if rep.violations[c]}, {})
+        self.assertEqual(len(insp.unreadable), 3)
+        self.assertEqual(rep.n["clear-fields"][2], 3)
+        self.assertIn("unreadable entries", I.format_report(insp, "x.har", "given", False)[0])
+
+    def test_h15_a_utf8_byte_order_mark_before_the_json_is_accepted(self):
+        with WrittenHar(raw=b"\xef\xbb\xbf" + json.dumps(self.har).encode()) as w:
+            code, out, err = w.main()
+        self.assertEqual(code, 0, err)
 
 
 if __name__ == "__main__":

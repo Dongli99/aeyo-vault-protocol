@@ -34,8 +34,10 @@ them directly.
      carries its bytes exactly,** which it checks against the size the HAR records; a body it cannot trust is counted as
      unchecked, and never as passed.
    - **It judges only the requests to the vault service's origin,** which it infers when exactly one host received
-     requests for a vault endpoint (`--origin HOST[:PORT]` names it otherwise), and it says how many other requests it
-     skipped. A capture with none to the vault service has not run the check, and the inspector exits with status 2.
+     requests for a vault endpoint (`--origin HOST[:PORT]` names it otherwise), and it lists each other host it
+     skipped, with its count. A capture with no request to the vault service, or none to an authenticated vault
+     endpoint (a capture of `GET /v1/time` or of the mailbox alone), has not run the check, and the inspector exits
+     with status 2. It reads an HTTP/2 export as well as an HTTP/1.1 one (tested with mitmproxy 12.3, over TLS).
 
    It parses each request by `SPEC.md` §5, §6, §7 and §13, and checks that:
    - the clear fields are exactly those `SPEC.md` §3 lists;

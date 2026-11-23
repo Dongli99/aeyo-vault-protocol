@@ -3,9 +3,11 @@
 
     python3 tools/inspector.py capture.har [--origin HOST[:PORT]] [--strict] [--all]
 
-It is step 5 of CHECK.md. It is written from SPEC.md (sections 3, 4.4, 5, 6, 7 and 13) alone, never from the crate, and
-uses nothing but the Python standard library (3.9 or later). It judges only the requests to the vault origin, and
-says how many others it skipped.
+It is step 5 of CHECK.md. It is written from SPEC.md (sections 3, 4.1, 4.4, 5, 6, 7 and 13) alone, never from the crate,
+and uses nothing but the Python standard library (3.9 or later). It judges only the requests to the vault origin, and
+lists each other host it skipped, with its count. It reads HTTP/1.1 and HTTP/2 or HTTP/3 captures: a request that lists no
+host and no :authority (mitmproxy's HTTP/2 export) is judged by the host in its URL, and on HTTP/2 and HTTP/3 a
+Content-Length is optional, and checked against the body where present.
 
 WHAT IT CHECKS, each as `checked N, violations M, unchecked K`
   clear-fields    every request's path, query and body parse by SPEC.md 5, 6.2, 7 and 13.3 into exactly the fields
@@ -15,9 +17,14 @@ WHAT IT CHECKS, each as `checked N, violations M, unchecked K`
                   X25519 public key (4.4): top bit 0, below p, not of low order
   randomness      each ciphertext's bytes are statistically indistinguishable from random (below)
   size-class      each envelope's length is a size class (5.4)
-  by-value        ids against the log, the envelope's author against the request's authoriser, numbers and counts
-                  against their fields, the log's chain, generations and slot labels, and the heads and numbers
-                  the service answers, against the log
+  by-value        ids against the log (a device id is derived from its P-256 key, a vault id from its code key and a
+                  mailbox id from its HPKE key, SPEC 4.1, 6.2 and 7, so each is checked against the key the capture
+                  holds), the envelope's author against the request's authoriser, numbers and counts against their
+                  fields, the log's chain, generations and slot labels, and the heads and numbers the service answers,
+                  against the log. What a request names is tied to what the capture shows (SPEC 13.3, "What a device
+                  names in a read"): an author's batch numbers run from 1 without a gap, refused uploads and refused
+                  entries included; a cursor is 0 or one a response gave; a lookup's n is at most the highest received;
+                  a pairing message is exactly its entry's length plus 116
 
 WHAT IT DOES NOT CHECK. A signature, a code proof, an `r`, a commitment and an encapsulated key's bytes are random
 by construction: it checks their place and length only. It verifies no signature (the standard library has no
@@ -26,7 +33,9 @@ read returns, which must be the bytes accepted at its (d, n); it judges no other
 
 WHAT IT CANNOT CHECK, IT SAYS SO. A check it could not run on an item counts as `unchecked`, with its reason, and
 never as passed. A capture that starts after the log's first entry cannot check device ids against the log; a
-ciphertext too short for a test is not tested by it. `--strict` makes any unchecked item a failure.
+ciphertext too short for a test is not tested by it; a mailbox id no entry in the capture derives, a cursor or a first
+batch number from before the capture, an entry with no headers, and an entry whose URL does not parse, are each
+counted. `--strict` makes any unchecked item a failure.
 
 THE RANDOMNESS TEST. Each ciphertext is tested on its own, with n bytes: an envelope's, a pairing message's, and
 each slot's, sealed previous secret's and sealed name's in a log entry.
@@ -44,8 +53,9 @@ long as the p-values are valid. ALPHA defaults to 0.001 (--alpha): one honest ca
 envelopes M is 2,000 and each test fails below 5e-7. The chi-square p-value is the asymptotic one, so for it the
 stated rate is a design target; CHECK.md gives the measured calibration.
 
-EXIT STATUS  0 no violation; 1 a violation; 2 the check did not run (no vault request, or an unreadable capture);
-3 with --strict, no violation but an unchecked item.
+EXIT STATUS  0 no violation; 1 a violation; 2 the check did not run (no request to the vault origin, none to an
+authenticated vault endpoint, so only GET /v1/time and the mailbox, or an unreadable capture); 3 with --strict, no
+violation but an unchecked item.
 """
 
 import argparse
@@ -83,11 +93,14 @@ ZERO16 = bytes(16)
 ZERO32 = bytes(32)
 ENTRY_KINDS = {1: "genesis", 2: "change", 3: "erase"}
 MAX_MEMBERS = 15
+WAIT_SECONDS = 30                    # SPEC 13.3: `wait` is 30 or absent
+PAIRING_OVERHEAD = 116               # SPEC 7: 32 (encapsulated key) + 1 + 2 + 1 + 64 + 16 (tag) around the change entry
+PAIRING_MAX = 4096
 
 CHECKS = [
     "clear-fields", "headers", "x25519-keys", "randomness", "size-class",
-    "by-value: vault id", "by-value: device id", "by-value: envelope author", "by-value: numbers and counts",
-    "by-value: log", "by-value: responses",
+    "by-value: vault id", "by-value: device id", "by-value: mailbox id", "by-value: envelope author",
+    "by-value: numbers and counts", "by-value: log", "by-value: responses",
 ]
 
 
@@ -149,6 +162,19 @@ def sha256(b):
     return hashlib.sha256(b).digest()
 
 
+# The three ids SPEC 4.1, 6.2 and 7 derive from a key: the first 16 bytes of H(label || key).
+def device_id(p256):
+    return sha256(b"aeyo-vault/1 device id" + p256)[:16]
+
+
+def vault_id(r):
+    return sha256(b"aeyo-vault/1 vault id" + r)[:16]
+
+
+def mailbox_id(hpke):
+    return sha256(b"aeyo-vault/1 mailbox" + hpke)[:16]
+
+
 # ----------------------------------------------------------------------------------------------------------------------
 # HAR 1.2 -> requests. A HAR is text, so a binary body arrives as one of three things, and the inspector accepts one
 # only when it can show the bytes are exact: the body's recorded size must equal the byte count it recovers.
@@ -167,6 +193,9 @@ class Req:
         self.origin = ""
         self.target = ""           # path and query, as sent
         self.ep = None             # the endpoint, once matched
+        self.no_headers = False    # the HAR lists no headers for this request
+        self.url_problem = ""      # why the URL could not be read, or ""
+        self.h2 = False            # HTTP/2 or HTTP/3: lower-case names, :authority, an optional Content-Length
 
     def ref(self):
         return "#%d %s %s" % (self.idx, self.method, self.target or self.url)
@@ -208,24 +237,52 @@ def _text_to_bytes(obj, size):
 
 def load_har(path):
     with open(path, "rb") as f:
-        return reqs_from_har(json.loads(f.read().decode("utf-8")))
+        return reqs_from_har(json.loads(f.read().decode("utf-8-sig")))
+
+
+def _http_is_h2_or_h3(version):
+    """Whether a HAR's httpVersion names HTTP/2 or HTTP/3 ("h2", "HTTP/2.0", "h3-29", "http/3"). An absent, empty or
+    unknown version is not HTTP/1.x either, and a request of it may list its authority only in the URL."""
+    v = (version or "").strip().lower()
+    return not v.startswith("http/1") and not v.startswith("http/0")
 
 
 def reqs_from_har(har):
     entries = har["log"]["entries"]
     reqs = []
     for i, e in enumerate(entries):
-        q, p = e["request"], e.get("response") or {}
         r = Req(i)
-        r.method = q.get("method", "")
-        r.url = q.get("url", "")
-        for h in q.get("headers", []):
+        reqs.append(r)
+        q = e.get("request") if isinstance(e, dict) else None
+        if not isinstance(q, dict):
+            r.url_problem = "the entry holds no request"
+            continue
+        p = e.get("response") or {}
+        r.method = q.get("method", "") if isinstance(q.get("method", ""), str) else ""
+        url = q.get("url", "")
+        r.url = url if isinstance(url, str) else ""
+        r.h2 = _http_is_h2_or_h3(q.get("httpVersion"))
+        hs = q.get("headers")
+        if not isinstance(hs, list):
+            r.no_headers = True
+            hs = []
+        has_host = False
+        authority = None
+        for h in hs:
+            if not isinstance(h, dict):
+                continue
             name = h.get("name", "")
+            if not isinstance(name, str):
+                continue
             if name.startswith(":"):                    # HTTP/2 pseudo-headers
                 if name == ":authority":
-                    r.headers.append(("Host", h.get("value", "")))
+                    authority = h.get("value", "")
                 continue
+            if name.lower() == "host":
+                has_host = True
             r.headers.append((name, h.get("value", "")))
+        if authority is not None and not has_host:
+            r.headers.append(("Host", authority))
         size = q.get("bodySize")
         if size in (None, -1):
             cl = [v for n, v in r.headers if n.lower() == "content-length"]
@@ -234,14 +291,24 @@ def reqs_from_har(har):
         r.status = p.get("status", 0) or 0
         c = p.get("content") or {}
         r.resp_body, r.resp_problem = _text_to_bytes(c, c.get("size"))
-        sp = urlsplit(r.url)
-        r.origin = sp.netloc.lower()
+        try:
+            sp = urlsplit(r.url)
+            if not r.url or not sp.scheme or not sp.netloc:
+                raise ValueError("it has no scheme or no host")
+            sp.port                                     # raises ValueError for a port that is not a number in range
+            r.origin = sp.netloc.lower()
+        except ValueError as ex:
+            r.url_problem = "the URL %r does not parse: %s" % (r.url[:60], ex)
+            r.origin = ""
+            continue
         if sp.scheme == "http" and ":" not in r.origin:
             r.origin += ":80"
         if sp.scheme == "https" and ":" not in r.origin:
             r.origin += ":443"
-        r.target = r.url[len(sp.scheme) + 3 + len(sp.netloc):] if sp.scheme else r.url
-        reqs.append(r)
+        r.target = r.url[len(sp.scheme) + 3 + len(sp.netloc):]
+        if not r.h2 or authority is not None or has_host:
+            continue
+        r.headers.append(("Host", sp.netloc))           # an HTTP/2 or HTTP/3 request that lists no authority: the URL's
     return reqs
 
 
@@ -266,7 +333,7 @@ ENDPOINTS = [
     ("log-read",     "GET",  r"/v1/vaults/%s/log" % SEG_V,               {1, 2}, False, (("from",), ())),
     ("log-write",    "POST", r"/v1/vaults/%s/log" % SEG_V,               {1, 2}, True,  ((), ())),
     ("batch-write",  "POST", r"/v1/vaults/%s/batches" % SEG_V,           {1},    True,  ((), ())),
-    ("batch-read",   "GET",  r"/v1/vaults/%s/batches" % SEG_V,           {1, 2}, False, (("after", "limit"), ("wait",))),
+    ("batch-read",   "GET",  r"/v1/vaults/%s/batches" % SEG_V,           {1, 2}, False, (("after",), ("wait",))),
     ("lookup",       "POST", r"/v1/vaults/%s/batches/lookup" % SEG_V,    {1, 2}, True,  ((), ())),
     ("recovery",     "GET",  r"/v1/recovery/([A-Za-z0-9_-]{43})",        {2},    False, ((), ())),
     ("mailbox-put",  "PUT",  r"/v1/mailbox/%s" % SEG_V,                  None,   True,  ((), ())),
@@ -299,6 +366,10 @@ def match_endpoint(r, rep):
     ref = r.ref()
     if "#" in r.target:
         rep.bad("clear-fields", ref, "a fragment in the request target")
+        return None
+    if "%" in r.target:
+        rep.bad("clear-fields", ref, "a '%' in the request target: SPEC 13.1 sends every character as itself, and the "
+                                     "service refuses a target with one")
         return None
     path, qmark, query = r.target.partition("?")
     hit = None
@@ -351,10 +422,9 @@ def match_endpoint(r, rep):
     if not ok:
         return None
     ep.query = seen
-    if "limit" in seen:
-        rep.judge("by-value: numbers and counts", ref, 1 <= seen["limit"] <= 256, "limit=%d is outside 1 to 256" % seen["limit"])
     if "wait" in seen:
-        rep.judge("by-value: numbers and counts", ref, 1 <= seen["wait"] <= 30, "wait=%d is outside 1 to 30" % seen["wait"])
+        rep.judge("by-value: numbers and counts", ref, seen["wait"] == WAIT_SECONDS,
+                  "wait=%d: SPEC 13.3 takes wait=%d or no wait" % (seen["wait"], WAIT_SECONDS))
     return ep
 
 
@@ -374,6 +444,9 @@ def parse_auth(text):
 
 def check_headers(r, ep, rep, auth_out):
     ref = r.ref()
+    if r.no_headers:
+        rep.skip("headers", "the HAR lists no headers for this request, so none were judged")
+        return {}
     names = [n.lower() for n, _ in r.headers]
     ok = True
 
@@ -412,7 +485,8 @@ def check_headers(r, ep, rep, auth_out):
         if h.get("content-type") != "application/octet-stream":
             bad("Content-Type is %r, SPEC 13.1 fixes application/octet-stream" % h.get("content-type"))
         if "content-length" not in h:
-            bad("a request with a body lacks Content-Length")
+            if not r.h2:
+                bad("a request with a body lacks Content-Length")
         elif r.body is not None and h["content-length"] != str(len(r.body)):
             bad("Content-Length %r, but the body is %d bytes" % (h["content-length"], len(r.body)))
     if "aeyo-auth" in h and ep.auth:
@@ -425,8 +499,6 @@ def check_headers(r, ep, rep, auth_out):
                 bad("authoriser %d, which SPEC 13.3 does not allow on this endpoint" % who)
             elif who == 2 and dev != ZERO16:
                 bad("the code's device id is not 16 zero bytes")
-            elif who == 1 and dev == ZERO16:
-                bad("a device's id is zero")
             else:
                 auth_out[r.idx] = (who, dev)
     if ok:
@@ -544,7 +616,8 @@ def parse_entry(b):
         e.added_count = c.u8()
         e.added = None
         if e.added_count == 1:
-            e.added = (c.take(16), c.take(65), c.take(32))
+            p256, hpke = c.take(65), c.take(32)
+            e.added = (device_id(p256), p256, hpke)          # SPEC 4.1: the id is derived, and the entry does not carry it
         elif e.added_count != 0:
             errs.append(("clear-fields", "the added count is %d, not 0 or 1" % e.added_count))
             return None, errs
@@ -573,8 +646,6 @@ def parse_entry(b):
         errs.append(("clear-fields", "actor type %d, not 1 or 2" % e.actor_t))
     elif e.actor_t == 2 and e.actor_id != ZERO16:
         errs.append(("clear-fields", "the code's actor id is not 16 zero bytes"))
-    elif e.actor_t == 1 and e.actor_id == ZERO16:
-        errs.append(("clear-fields", "a device actor's id is zero"))
     kind = ENTRY_KINDS[e.kind]
     if kind == "genesis":
         for ok, msg in (
@@ -611,9 +682,10 @@ def parse_entry(b):
     labels = [s[0] for s in e.slots]
     if labels != sorted(set(labels)):
         errs.append(("clear-fields", "slot labels are not in strictly ascending order"))
+    if kind == "genesis" and e.new_sign != ZERO32 and e.vault != vault_id(e.new_sign):
+        errs.append(("by-value: vault id", "the genesis's vault id is not the first 16 bytes of H(\"aeyo-vault/1 vault id\" || R) "
+                                           "for the code key R it sets (SPEC 6.2)"))
     if e.added is not None:
-        if e.added[0] == ZERO16:
-            errs.append(("clear-fields", "the added device's id is zero"))
         p = p256_problem(e.added[1])
         if p:
             errs.append(("clear-fields", "the added device's P-256 key: %s" % p))
@@ -635,8 +707,6 @@ def parse_envelope(b):
         errs.append(("clear-fields", "object kind %d, not 1" % d["kind"]))
     if d["gen"] == 0:
         errs.append(("clear-fields", "generation 0"))
-    if d["d"] == ZERO16:
-        errs.append(("clear-fields", "the author's device id is zero"))
     if d["n"] == 0:
         errs.append(("clear-fields", "batch number 0"))
     return d, errs
@@ -666,7 +736,10 @@ def parse_lookup(b):
         return None, "a count of %d, SPEC 13.3 allows 1 to 64" % count
     if len(b) != 1 + 24 * count:
         return None, "the count %d implies %d bytes, and the body has %d" % (count, 1 + 24 * count, len(b))
-    return [(b[1 + 24 * i:17 + 24 * i], struct.unpack(">Q", b[17 + 24 * i:25 + 24 * i])[0]) for i in range(count)], ""
+    pairs = [(b[1 + 24 * i:17 + 24 * i], struct.unpack(">Q", b[17 + 24 * i:25 + 24 * i])[0]) for i in range(count)]
+    if any(pairs[i] >= pairs[i + 1] for i in range(count - 1)):
+        return None, "the items are not strictly ascending by d, then n (SPEC 13.3)"
+    return pairs, ""
 
 
 def parse_head(b):
@@ -803,6 +876,8 @@ class VaultLog:
         self.vault = vault
         self.entries = {}            # index -> Entry
         self.where = {}              # index -> a reference to where it was seen
+        self.written = set()         # indexes whose landing (a 201) the capture shows: a log read shows only that it was there
+        self.gen_after = {}          # index -> the generation current after that entry, where the log is held from 0 to it
 
     def contiguous_from_zero(self):
         i = 0
@@ -869,6 +944,7 @@ def check_log(rep, log):
             else:
                 rep.judge("by-value: log", ref, e.gen == gen, "an erase names generation %d, the log is at %d" % (e.gen, gen))
                 ended = True
+            log.gen_after[i] = gen
             if e.kind in (1, 2):
                 want = sorted(members | {ZERO16})
                 rep.judge("by-value: log", ref, [s[0] for s in e.slots] == want,
@@ -900,20 +976,32 @@ class Inspection:
         self.entry_errs = {}          # entry bytes -> its parse, so that a resent or re-read entry is judged once
         self.envelopes = {}           # (vault, d, n) -> envelope bytes of a 201
         self.consts = {}              # header name -> first value, for the same-on-every-request check
+        self.written = set()          # (vault, index) of each entry whose landing, a 201, the capture shows
+        self.unreadable = []          # indexes of entries whose request or URL could not be read
+        self.authenticated = 0        # requests to an authenticated endpoint
+        self.mailboxes = {}           # mailbox id -> the entry that adds the device whose HPKE key derives it
 
     # -- phase 1: each request on its own ----------------------------------------------------------------------
     def run_all(self):
         for r in self.reqs:
+            if r.url_problem:
+                self.unreadable.append(r.idx)
+                self.rep.skip("clear-fields", "a HAR entry with no request, or a URL that does not parse, so its host is "
+                                              "unknown and nothing of it was judged")
+                continue
             if r.origin != self.origin:
-                self.skipped[r.origin or "(no host)"] += 1
+                self.skipped[r.origin] += 1
                 continue
             self.judged.append(r)
         for r in self.judged:
             self.one(r)
         self.build_logs()
+        self.mailboxes = {mailbox_id(e.added[2]): e for log in self.logs.values() for e in log.entries.values() if e.added}
         for r in self.judged:
             self.by_value(r)
+        self.ties()
         self.randomness()
+        self.authenticated = sum(1 for r in self.judged if r.ep is not None and r.ep.auth is not None)
         return self.rep
 
     def one(self, r):
@@ -977,6 +1065,8 @@ class Inspection:
         if ok:
             rep.ok("clear-fields")
             rep.ok("by-value: numbers and counts")
+        if e.kind == 1 and e.new_sign != ZERO32 and not any(c == "by-value: vault id" for c, _ in errs):
+            rep.ok("by-value: vault id")
         # X25519 keys: every slot's encapsulated key, the added device's HPKE key and the new code's.
         for label, enc, _ in e.slots:
             check_key(rep, "%s (%s)" % (ref, where), "the slot of %s: encapsulated key" % label.hex(), enc)
@@ -1029,16 +1119,14 @@ class Inspection:
         rep.ok("clear-fields")
         r.pairs = pairs
         for d, n in pairs:
-            rep.judge("by-value: numbers and counts", ref, n >= 1 and d != ZERO16, "a lookup of batch number 0, or of a zero device id")
+            rep.judge("by-value: numbers and counts", ref, n >= 1, "a lookup of batch number 0")
 
     def pairing_request(self, r, ep, body):
         rep, ref = self.rep, r.ref()
-        # 32 bytes of encapsulated key, then the sealed message. The sealed message holds at least a change entry that
-        # adds a device to a vault of two (772 bytes), the version, a u16, the name length and the 64-byte name, and
-        # a 16-byte tag; and SPEC 7 allows at most 4096.
-        lo = 32 + 1 + 2 + 772 + 1 + 64 + 16
-        rep.judge("clear-fields", ref, lo <= len(body) <= 4096,
-                  "the pairing message is %d bytes, SPEC 7 gives %d to 4096" % (len(body), lo))
+        # 32 bytes of encapsulated key, then the sealed message. Its exact length is the add entry's plus 116 (SPEC 7), which
+        # needs that entry, so it is judged by value, in phase 3; here only the bound SPEC 13.3 gives a PUT.
+        rep.judge("clear-fields", ref, 32 + TAG < len(body) <= PAIRING_MAX,
+                  "the pairing message is %d bytes, SPEC 7 and 13.3 give an encapsulated key, a tag and at most %d" % (len(body), PAIRING_MAX))
         check_key(rep, ref, "the pairing message's encapsulated key", body[:32])
         if len(body) > 32:
             self.samples.append((ref, "pairing message ciphertext", body[32:], r))
@@ -1054,6 +1142,7 @@ class Inspection:
                 e = self.entry_errs.get(r.body)
                 if e:
                     landed.append((e, "sent by #%d" % r.idx))
+                    self.written.add((e.vault, e.index))
                 if r.ep.name == "log-write" and e and r.resp_body is not None and len(r.resp_body) == 8:
                     rep.judge("by-value: numbers and counts", r.ref(), struct.unpack(">Q", r.resp_body)[0] == e.index,
                               "the 201 answers index %d, the entry holds %d" % (struct.unpack(">Q", r.resp_body)[0], e.index))
@@ -1125,6 +1214,22 @@ class Inspection:
                 g = log.max_generation()
                 rep.judge("by-value: numbers and counts", ref, env["gen"] <= g,
                           "the envelope names generation %d; the log reaches %d" % (env["gen"], g))
+        if ep.name in ("mailbox-put", "mailbox-get"):
+            owner = self.mailboxes.get(ep.ident)
+            if owner is None:
+                why = ("no entry in the capture adds a device whose HPKE key derives this mailbox id: the capture may start "
+                       "after that entry, or the pairing was never completed")
+                rep.skip("by-value: mailbox id", why)
+                if ep.name == "mailbox-put" and r.body:
+                    rep.skip("clear-fields", "the pairing message's exact length needs the entry that adds the device, which "
+                                             "the capture does not hold")
+            else:
+                rep.ok("by-value: mailbox id")
+                if ep.name == "mailbox-put" and r.body:
+                    want = len(owner.raw) + PAIRING_OVERHEAD
+                    rep.judge("clear-fields", ref, len(r.body) == want,
+                              "the pairing message is %d bytes; the entry that adds the device is %d, so SPEC 7 makes it exactly %d"
+                              % (len(r.body), len(owner.raw), want))
         if ep.name == "recovery":
             codes = {k: l for l in self.logs.values() for k in l.installed_codes()}
             if ep.ident in codes:
@@ -1137,6 +1242,151 @@ class Inspection:
                                                "mistyped code looks the same, and the entry that installed it may precede the "
                                                "capture" % r.status)
         self.heads(r, log)
+
+    def start_known(self, vault, who):
+        """Whether the capture shows this requester joining its vault, so that every number it names must have come
+        from a response the capture holds: a device whose adding entry landed in the capture (a 201, not a log read of
+        an old entry), or the code, when the vault's genesis did."""
+        if who is None:
+            return False
+        if who[0] == 1:
+            log = self.logs.get(vault)
+            return log is not None and any((vault, i) in self.written and e.added and e.added[0] == who[1]
+                                           for i, e in log.entries.items())
+        return (vault, 0) in self.written
+
+    def ties(self):
+        """Phase 4: what a request names, tied to what the capture shows (SPEC 13.3, "What a device names in a read"; 5.1;
+        6.4). A number a device names is judged against the responses it was given; where the capture starts too late
+        to hold them, the check is unchecked, never passed."""
+        rep = self.rep
+        N = "by-value: numbers and counts"
+        # What the capture shows the vault's devices were given, kept per vault and not per device: the capture holds one
+        # phone's traffic, so it cannot tell a cursor the device was given from one its sibling was; and a cursor one
+        # of the vault's own responses gave is a number the service chose, not one the client did.
+        given = collections.defaultdict(set)         # vault -> arrival sequences a response gave
+        held = collections.defaultdict(set)          # vault -> log indexes a response or a landed write gave
+        received = collections.defaultdict(dict)     # vault -> {author d: highest n a page gave}
+        sent = collections.defaultdict(set)          # (vault, author d) -> every n an upload names, whatever its answer
+        for r in self.judged:
+            ep = r.ep
+            if ep is None:
+                continue
+            ref = r.ref()
+            entry = self.entry_errs.get(r.body) if ep.name in ("create", "log-write") and r.body else None
+            vault = entry.vault if ep.name == "create" and entry else ep.ident if ep.name in (
+                "log-read", "log-write", "batch-write", "batch-read", "lookup") else None
+            who = self.auth.get(r.idx)
+            key = vault if who and vault is not None else None
+            known = self.start_known(vault, who)
+            if ep.name == "batch-write" and hasattr(r, "env"):
+                sent[(r.env["vault"], r.env["d"])].add(r.env["n"])
+                if key and r.status == 201 and r.resp_body is not None and len(r.resp_body) == 8:
+                    given[key].add(struct.unpack(">Q", r.resp_body)[0])
+            if ep.name == "batch-read" and key and "after" in ep.query:
+                k = ep.query["after"]
+                if k == 0 or k in given[key]:
+                    rep.ok(N)
+                elif known:
+                    rep.bad(N, ref, "after=%d is not 0 or an arrival sequence a response gave this device (SPEC 13.3)" % k)
+                else:
+                    rep.skip(N, "a cursor (after) no response in the capture gave: the capture starts after the device "
+                                "joined, so what it held is unknown")
+            if ep.name == "log-read" and key and "from" in ep.query:
+                k = ep.query["from"]
+                if k == 0 or k - 1 in held[key]:
+                    rep.ok(N)
+                elif known:
+                    rep.bad(N, ref, "from=%d is not 0 or one past a log index this device holds (SPEC 13.3)" % k)
+                else:
+                    rep.skip(N, "a cursor (from) one past no log index the capture shows the device holding: the capture "
+                                "starts after the device joined, so what it held is unknown")
+            if ep.name == "lookup" and key and hasattr(r, "pairs"):
+                for d, n in r.pairs:
+                    top = max(received[key].get(d, 0), max(sent[(vault, d)] or {0}))
+                    if n <= top:
+                        rep.ok(N)
+                    elif known:
+                        rep.bad(N, ref, "the lookup names n=%d of %s, above the highest n=%d this device has received from it "
+                                        "(SPEC 13.3)" % (n, d.hex(), top))
+                    else:
+                        rep.skip(N, "a lookup's n above any the capture shows the device receiving: the capture starts after "
+                                    "the device joined")
+            # what the response gives the requester
+            if not key or r.resp_body is None:
+                continue
+            if ep.name in ("batch-read", "lookup") and r.status == 200:
+                got, _ = parse_page(r.resp_body)
+                if got:
+                    for seq, env in got[1]:
+                        given[key].add(seq)
+                        if len(env) >= ENVELOPE_HEADER:
+                            a, n = env[22:38], struct.unpack(">Q", env[38:46])[0]
+                            received[key][a] = max(received[key].get(a, 0), n)
+            if ep.name == "log-read" and r.status == 200:
+                raws, _ = parse_entries(r.resp_body)
+                for raw in raws or []:
+                    e = self.entry_errs.get(raw)
+                    if e:
+                        held[key].add(e.index)
+            if ep.name in ("log-write", "create") and r.status == 201 and entry:
+                held[key].add(entry.index)
+        self.author_numbers(sent)
+        self.refused_entries()
+
+    def author_numbers(self, sent):
+        """An author's batch numbers run from 1 without a gap (SPEC 1.1, 5.1), every upload counted, a refused one too.
+        Numbers it sends are checked from the first it sends: a gap is a violation; a start above 1 is one only where the
+        capture shows the author joining."""
+        rep = self.rep
+        N = "by-value: numbers and counts"
+        for (vault, d), ns in sorted(sent.items()):
+            seq = sorted(ns)
+            ref = "the uploads of device %s in vault %s" % (d.hex(), b64u_encode(vault))
+            gaps = [(a + 1, b - 1) for a, b in zip(seq, seq[1:]) if b != a + 1]
+            if gaps:
+                rep.bad(N, ref, "batch numbers skip %s: an author numbers from 1 and uploads n only after n - 1 is answered "
+                                "(SPEC 5.1, 5.3)" % ", ".join("%d" % a if a == b else "%d to %d" % (a, b) for a, b in gaps[:5]))
+            if seq[0] == 1:
+                if not gaps:
+                    rep.ok(N)
+            elif self.start_known(vault, (1, d)):
+                rep.bad(N, ref, "the first batch sent is n=%d, though the capture shows the device joining: its numbers "
+                                "start at 1 (SPEC 5.1)" % seq[0])
+            else:
+                rep.skip(N, "an author whose first batch the capture does not show (it starts above n=1): the capture "
+                            "starts too late to know its numbers had no gap before")
+
+    def refused_entries(self):
+        """An entry the service refused is judged by the rules of one it took, so far as they need no state it did not
+        take: its `prev` is the hash of the entry the capture holds at index - 1 (and no other held entry), and a change or
+        an erase names the generation current there."""
+        rep = self.rep
+        for r in self.judged:
+            ep = r.ep
+            if ep is None or ep.name not in ("create", "log-write") or r.status == 201 or not r.body:
+                continue
+            e = self.entry_errs.get(r.body)
+            if e is None:
+                continue
+            ref, log = r.ref(), self.logs.get(e.vault)
+            if log is not None and any(x.raw == e.raw for x in log.entries.values()):
+                continue                                   # it did land (a 201 lost, then a resend): the log judged it
+            by_hash = {sha256(x.raw): i for i, x in log.entries.items()} if log else {}
+            if e.prev in by_hash:
+                rep.judge("by-value: log", ref, by_hash[e.prev] == e.index - 1,
+                          "a refused entry at index %d whose prev is the hash of the held entry %d" % (e.index, by_hash[e.prev]))
+            elif e.index == 0:
+                rep.judge("by-value: log", ref, e.prev == ZERO32, "a refused entry at index 0 whose prev is not zeros")
+            elif log is not None and e.index - 1 in log.entries:
+                rep.bad("by-value: log", ref, "a refused entry at index %d whose prev is not the hash of entry %d, which the "
+                                              "capture holds" % (e.index, e.index - 1))
+            else:
+                rep.skip("by-value: log", "a refused entry whose predecessor is not in the capture (chain)")
+            if e.kind in (2, 3) and log is not None and e.index - 1 in log.gen_after:
+                rep.judge("by-value: log", ref, e.gen == log.gen_after[e.index - 1],
+                          "a refused %s names generation %d; the log holds %d after entry %d"
+                          % (ENTRY_KINDS[e.kind], e.gen, log.gen_after[e.index - 1], e.index - 1))
 
     def heads(self, r, log):
         """The response bodies SPEC 13.3 names, and every head, index and sequence in them against the log."""
@@ -1249,9 +1499,13 @@ def format_report(insp, path, origin_how, show_all):
     out = []
     total = len(insp.reqs)
     out.append("capture: %s, %d requests" % (path, total))
-    out.append("vault origin: %s (%s); judged %d, skipped %d%s" % (
-        insp.origin, origin_how, len(insp.judged), sum(insp.skipped.values()),
-        "" if not insp.skipped else " (to " + ", ".join("%s: %d" % kv for kv in insp.skipped.most_common()) + ")"))
+    out.append("vault origin: %s (%s); judged %d, skipped %d" % (
+        insp.origin, origin_how, len(insp.judged), sum(insp.skipped.values())))
+    for host, k in insp.skipped.most_common():
+        out.append("  skipped, to another host: %s x%d" % (host, k))
+    if insp.unreadable:
+        out.append("  unreadable entries, neither judged nor skipped to a host: %d (#%s%s)" % (
+            len(insp.unreadable), ", #".join(str(i) for i in insp.unreadable[:10]), ", ..." if len(insp.unreadable) > 10 else ""))
     out.append("endpoints reached: " + (", ".join("%s x%d" % kv for kv in sorted(insp.coverage.items())) or "none"))
     if insp.n_tests:
         out.append("randomness: %d p-value tests, each fails below %.3g (false-alarm rate %.3g per capture)" % (
@@ -1316,6 +1570,11 @@ def main(argv=None):
     if viol:
         print("RESULT: FAIL, %d violation(s)" % viol)
         return 1
+    if not insp.authenticated:
+        print("RESULT: the check has not run: the capture holds no request to an authenticated vault endpoint (a log, a "
+              "batch, a lookup, a recovery or a vault's creation), only GET /v1/time and the mailbox, which carry no vault "
+              "data", file=sys.stderr)
+        return 2
     if unchecked and args.strict:
         print("RESULT: INCOMPLETE under --strict: %d item(s) could not be checked" % unchecked)
         return 3

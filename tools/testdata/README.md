@@ -1,35 +1,71 @@
-# Test capture
+# Test captures
 
-`capture.har` is the inspector's positive test input: real requests of real clients to the real vault service, as
-mitmproxy 12.3 wrote them. Nothing in it is a real person's: every key is a throwaway made by a test run, and every
-request went to a service on the machine that made it (`127.0.0.1`).
+Nothing in these files is a real person's: every key is a throwaway made by a test run, and every request went to a
+service on the machine that made it (`127.0.0.1`, or `localhost`).
 
-What it holds, in order (150 requests):
+## `capture.har`: the inspector's positive input
 
-1. **A scenario of two simulators**, each running the apple binding's harness: create a vault, offer, add, the pairing
-   check, remove, recover with the code, erase. It holds the pairing mailbox's `GET` and `PUT`, the recovery lookups,
-   log reads and entries of every kind.
-2. **Three vaults of the capture rig**, which runs two real capture engines and cores against the service: batch writes
-   (some in sizes above the first class), batch reads, a batch `409` (reason 2), a log `409` with its head, a mailbox
-   `409`, and a long poll the client abandoned (a request with no response).
-3. **The service's own drill client**, last: it holds the `POST /v1/batches/lookup`, `GET /v1/time` and a recovery
-   find. That client sends none of the headers the app sends, so **each of these requests carries the app's headers,
-   copied from a request of the first part**, and its body, path and `Aeyo-Auth` are as the service received them.
+Real requests of real clients to the real vault service, as mitmproxy 12.3 wrote them, in the format of Protocol
+`239dd5d` (derived ids, an added device of 97 bytes, no `limit`, `wait=30`, ascending lookups). 227 requests, in three
+parts, in order:
+
+1. **A scenario of two simulators** (22 requests), each running the apple binding's harness (`binding/apple/e2e.sh`): create a
+   vault, offer, add, the pairing check, confirm, remove, recover with the code, erase. It holds the pairing mailbox's
+   `GET` and `PUT`, the recovery lookups, log reads and entries of every kind.
+2. **Vaults of the capture rig** (188 requests; `binding/apple/rig.sh`), which runs two real capture engines and cores
+   against the service: batch writes (in the 4,096-byte class and above it), batch reads, a mailbox `409`, and a long
+   poll the client abandoned (a request with no response). A rig run holds far more than a fixture needs (the
+   five-thousand-item cost test alone is 130 MB), so only six vaults' runs are kept, each from its `POST /v1/vaults`
+   to the next.
+3. **The service's own drill client**, last (17 requests): the batch `409` (reason 2), the `POST /v1/batches/lookup`, a
+   resent genesis, `GET /v1/time` and a recovery find. That client sends none of the headers the app sends, so **each of
+   these requests carries the app's headers, copied from a request of the first part** of the same shape; its body, path
+   and `Aeyo-Auth` are as the service received them.
+
+**What it does not hold:** a log `409` with its head (no client run in this recording lost a race for the log). The tests
+make a refused entry from a landed one.
 
 Every request is retargeted to one host, `127.0.0.1:18787`, because the inspector judges one origin and the captures were
-made on three ports.
+made on three ports. `merge_capture.py` does the merge and the retargeting.
 
-**How to make a capture like it.** The service listens on a free port; `mitmdump` listens on the port the clients use,
-and forwards to it:
+**How to make a capture like it.** Each client talks to `mitmdump`, which forwards to the service on another port:
 
 ```
 mitmdump -q --mode reverse:http://127.0.0.1:<service port> --listen-port <client port> \
-         --set keep_host_header=true --set hardump=capture.har
+         --set keep_host_header=true --set hardump=part.har
 ```
 
 Stop it with SIGINT, which writes the HAR. `hardump` writes a binary request body as text, one character a byte
 (latin-1), and a binary response body as base64; the inspector accepts a body only when the length it recovers equals
-the size the HAR records, and counts any other as unchecked.
+the size the HAR records, and counts any other as unchecked. The scripts name their ports, so a copy of each, with the
+service on `<service port>` and `<client port>` where the clients dial, makes parts 1 and 2:
 
-The tests (`python3 -m unittest discover -s tools`, from the repository root) copy this file, change one request, and
-require the matching check to go red, and the unchanged file to be green.
+```
+# part 1: e2e.sh's `port` is the client port (18787); the service listens on 18790
+# part 2: rig.sh <udid> -only-testing:AeyoCaptureTests/<class> ...   (the client port 18788; the service on 18791)
+# part 3: aeyo-vault-drill http://127.0.0.1:<client port>            (built with --features drill)
+python3 merge_capture.py capture.har scenario.har rig.har drill.har 461-489 490-514 647-682 755-782 887-922 1075-1108
+```
+
+The rig was run over `CaptureRigTests`, `PairingRigTests`, `CaptureRigWaitingReadTests`, `CaptureRigFaultTests` and
+`CaptureRigJoinTests`; the ranges are the entries of the six vaults kept (0-based positions in that run's HAR).
+
+## `h2-regular.har`: a real HTTP/2 capture
+
+mitmproxy 12.3.1 in **regular proxy mode over TLS**, the way a phone is captured, with `curl --http2` as the client
+(22 requests, each answered `HTTP/2`). **mitmproxy writes an HTTP/2 request with no `host` and no `:authority`**; the
+inspector took the missing `host` for a violation on every request, until it read the host from the URL.
+
+The requests are those of part 1 above, replayed in order against a fresh service by `replay_h2.py`: a signature binds a
+request's method, target and body and not its host or HTTP version, so each is answered as it was the first time.
+
+```
+mitmdump -q --mode reverse:http://127.0.0.1:<service port> --listen-port 18796 --set keep_host_header=true   # TLS in front
+mitmdump -q --mode regular --listen-port 18797 --ssl-insecure --set hardump=h2-regular.har
+python3 replay_h2.py scenario.har http://127.0.0.1:18797 https://localhost:18796
+```
+
+## The tests
+
+`python3 -m unittest discover -s tools`, from the repository root, copies these files, changes one request, and
+requires the matching check to go red, and the unchanged file to be green.
