@@ -166,9 +166,10 @@ both bind to hardware. **The HPKE key is software:** the secret it guards is in 
 **A device's id is derived from its signing key:** `d` is the first 16 bytes of `H("aeyo-vault/1 device id" || P)`,
 where `P` is its P-256 public key in SEC1 uncompressed form. A drawn id would be 128 bits the device chooses, which no
 member, service or traffic capture could check; a derived one is checked by the service and by every member at the entry
-that adds the device (§6.4), and neither the QR code nor the entry carries it (§6.2, §7). **Every pairing attempt and
-every new vault starts with new device keys,** so a derived id, and a mailbox id derived from the HPKE key (§7), is
-never used twice; the service still refuses an id or key listed before.
+that adds the device (§6.4), and neither the QR code nor the entry carries it (§6.2, §7). **A key that a log has listed,
+or a QR code has shown, serves no later attempt or vault,** so a derived id, and a mailbox id derived from the HPKE key
+(§7), is never used twice; the service still refuses an id or key listed before. A key neither has seen, such as one
+whose genesis the service refused, may serve the next attempt.
 
 **The device's state:** its id `d` and next batch number; every batch signed and not yet sealed, and every
 write not yet answered or found (§5.3, §13.3); a record `(d, n, batch hash, prev)` of every batch it has opened (§10.2);
@@ -744,7 +745,7 @@ decides, in this order, and in one step with storing it:**
 |---|---|---|
 | 1 | **The device is current,** and the envelope's vault id and `d` are the path's and the requesting device's. | Otherwise `403` or `400`. |
 | 2 | **An identical envelope is already stored.** | `201`, with that envelope's arrival sequence. |
-| 3 | **`(d, n)` already holds another envelope.** | `409`, reason `2`. The device looks it up (§10.2): the same signed content means its own upload landed; other content means a clone (§10.3). |
+| 3 | **`(d, n)` already holds another envelope.** | `409`, reason `2`: a clone (§10.3). A device resends only the bytes it persisted (§13.3), and step 2 answers those `201`, so its own upload never reaches this step. |
 | 4 | **The header's generation is not the current one.** | `409`, reason `1`, with the head. The device applies the log, and reseals the same signed content under the current generation (§5.3). |
 | 5 | **Otherwise.** | It stores the envelope, with the next arrival sequence, and answers `201` with it. |
 
@@ -759,7 +760,7 @@ lost across a rotation, is never resealed.
 | **Fetching** | A device fetches by cursor, in the service's arrival order. Arrival sequences start at 1, so a device that joins fetches from `after = 0`, and folds every batch the vault holds. A device may hold one fetch waiting (§13.3), so that another device's batch answers it. **Each page carries the log's head,** and the device applies the log up to it before any batch in the page, so that it holds every generation a batch can name. |
 | **Accepting** | **A device accepts a batch only if** the envelope keeps §5.1's rules and opens under the generation its header names, and its signature verifies under the P-256 key the log lists for `d`, a member in that generation. A batch under a generation the device cannot reach yet, because its log stopped at an entry it does not understand (§6.5), is held as §5.1 holds an unknown format, not refused. |
 | **Applying** | It hands the batch's bytes, with `d` and `n`, to the merge layer, and records `(d, n, batch hash, prev)`. **`prev` gates nothing:** a gap never blocks applying. Whichever of `(d, n − 1)` and `(d, n)` arrives second, a `prev` of `(d, n)` other than the batch hash of `(d, n − 1)` is a clone (§10.3). A batch that fails a check is refused, and the device tells the person of a fault (§10.4). A removed device's batches are applied like any other. |
-| **Filling a gap (M5)** | A device that holds no `(d, n − 1)` fetches it by `(d, n)` through `POST /vaults/{v}/batches/lookup`, which also serves §10.1's comparison. An author uploads in order and the service serves in arrival order, so under version 1's service the routine stream has no gaps; the lookup serves the merge layer's own requests, and a stream cut short. |
+| **Filling a gap (M5)** | A device that holds no `(d, n − 1)` fetches it by `(d, n)` through `POST /vaults/{v}/batches/lookup`. An author uploads in order and the service serves in arrival order, so under version 1's service the routine stream has no gaps; the lookup serves the merge layer's own requests, and a stream cut short. |
 
 ### 10.3 Clones (M2)
 
@@ -875,13 +876,13 @@ page     = head || u16 count, then each as u64 arrival sequence || u32 length ||
   one does not. **A lookup** returns the envelope stored at each `(d, n)` it names, and nothing for one the service
   lacks.
 - **What a device names in a read:** a batch read's `after` is 0 or an arrival sequence a page gave it; a log read's
-  `from` is 0 or one past an index it holds; a lookup's `n` is at most the highest it has received from `d`, or, for its
-  own `d`, the highest it has sent (§10.1). The service cannot check these, and a capture can (§14).
+  `from` is 0 or one past an index it holds; a lookup's `n` is at most the highest it has received from `d`. The service
+  cannot check these, and a capture can (§14).
 - **A batch read may wait:** with `wait=30`, a read by a device that finds no batch after `seq` stored by another device
-  is held until another device stores one in this vault or 30 seconds pass, and then answers the page as it stands, its
-  own device's batches in it: the same body, the head read with it. A read by R is held while no batch at all is after
-  `seq`. A read with such a batch after `seq`, a read without `wait`, and a reader that may not read (`403`, `410`) are
-  answered at once. The target is signed with `wait` in it (§13.2).
+  is held until another device stores one in this vault or 30 seconds pass, and then answers the page as it stands,
+  which may hold its own device's batch: the same body, the head read with it. A read by R is held while no batch at all
+  is after `seq`. A read with such a batch after `seq`, a read without `wait`, and a reader that may not read (`403`,
+  `410`) are answered at once. The target is signed with `wait` in it (§13.2).
 - **The head in a page is read with the page,** in one step, so the log up to that head holds every entry that landed
   before any batch in the page. **`409` with the head** has the `head` structure in its body.
 
@@ -900,7 +901,8 @@ persists each write's bytes before the first send, and keeps them until the writ
 it resends exactly those bytes, and the service answers a byte-identical resend as it answered the first: `201`, with
 the original index or arrival sequence, unless its sender can no longer authenticate: a self-removal's, whose device is
 no longer current, gets `403`. After any refusal of a send that got no answer, the device looks for its bytes, by hash,
-in the log or, for an envelope, by lookup (§10.1). Found, it landed. Arrival sequences are per vault.
+in the log; found, it landed. An envelope needs no search, since step 2 of §10.1 answers a resend of stored bytes `201`.
+Arrival sequences are per vault.
 
 ## 14. Check it yourself
 
