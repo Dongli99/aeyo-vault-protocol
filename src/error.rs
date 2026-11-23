@@ -94,7 +94,7 @@ pub enum Error {
     QrTruncated,
     /// §7: a QR text that does not start with the link prefix.
     QrNoPrefix,
-    /// §7: a QR payload's text, after the prefix, longer than the 154 bytes' 206 characters.
+    /// §7: a QR payload's text, after the prefix, longer than the 122 bytes' 163 characters.
     QrTextTooLong,
     /// §7: the sealed pairing message is longer than 4096 bytes.
     PairingMessageTooLong,
@@ -124,6 +124,8 @@ pub enum Error {
     WireTooLarge,
     /// §13.3: a lookup of no pair, or of more than 64.
     WireLookupCount,
+    /// §13.3: a lookup whose pairs do not strictly ascend by `d` then `n`.
+    WireLookupOrder,
     /// §13.3: a batch's `409` whose reason is neither `1` nor `2`.
     WireReasonUnknown,
 

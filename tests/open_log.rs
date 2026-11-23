@@ -16,12 +16,12 @@ use aeyo_vault::{
 };
 use common::{
     Script,
-    vecgen::{seed, sign_raw, stream},
+    vecgen::{sign_raw, stream},
     vecgen_log::{Dev, NAME_A, NAME_B, NAME_C, NAME_D, World, build, main_specs, resign, secret, world},
 };
 
 fn me(d: &Dev) -> NewDevice {
-    NewDevice::restore(d.id, &d.p256, &d.hpke_sk).unwrap()
+    NewDevice::restore(&d.p256, &d.hpke_sk).unwrap()
 }
 
 fn reader(d: &Dev) -> Reader {
@@ -137,7 +137,7 @@ fn a_genesis_only_vault_is_opened_by_the_code() {
 fn the_genesis_writer_opens_the_codes_slot_in_the_entry_it_has_not_posted() {
     // §8.2: the writer holds c while it shows the code, and checks the slot before posting. Its anchor is the entry.
     let (a, code) = (common::vecgen_log::dev("O-A"), common::vecgen_log::code("open_log genesis code"));
-    let state = State::new_vault(&mut Script::one(&seed::<16>("open_log genesis vault")));
+    let state = State::new_vault(&code);
     let plan = Plan::genesis(&code, Added::own(&me(&a), "Ada’s iPhone".as_bytes()));
     let draws = Script::new([
         secret("g").to_vec(),

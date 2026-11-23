@@ -7,7 +7,7 @@ use aeyo_vault::{
     derive::GenerationKeys,
     ecdsa, eddsa,
     envelope::{self, Batch, Hold, Lookup, Refusal, Verdict},
-    hpke_seal, keys,
+    hpke_seal, ids, keys,
     recovery::Code,
     vectors as tools,
 };
@@ -324,37 +324,40 @@ use aeyo_vault::{
 };
 
 #[test]
-fn a_new_device_draws_its_id_then_its_hpke_seed_and_refuses_a_key_off_the_curve() {
+fn a_new_device_draws_its_hpke_seed_only_and_refuses_a_key_off_the_curve() {
     let g: [u8; 65] = common::vecgen_log::world().a.p256;
-    let (id, ikm) = ([7u8; 16], [9u8; 32]);
-    let device = NewDevice::generate(&g, &mut Script::new([id.to_vec(), ikm.to_vec()])).unwrap();
+    let ikm = [9u8; 32];
+    let device = NewDevice::generate(&g, &mut Script::one(&ikm)).unwrap();
     let (sk, pk) = hpke_seal::derive_keypair(&ikm);
-    assert_eq!((device.id(), device.p256()), (&id, &g));
+    assert_eq!(device.p256(), &g);
     assert_eq!((device.hpke_secret(), device.hpke_public()), (&sk, &pk));
+    // Its id and mailbox id are the ones its keys derive, and never drawn.
+    assert_eq!((device.id(), device.mailbox()), (&ids::device_id(&g), &ids::mailbox_id(&pk)));
     // A device that stored itself comes back as itself, its public key derived from its secret.
-    let back = NewDevice::restore(id, &g, &sk).unwrap();
-    assert_eq!((back.id(), back.hpke_public()), (&id, &pk));
+    let back = NewDevice::restore(&g, &sk).unwrap();
+    assert_eq!((back.id(), back.mailbox(), back.hpke_public()), (device.id(), device.mailbox(), &pk));
     // A key that is no point of the curve is no device's key.
     let mut off = g;
     off[64] ^= 1;
     assert_eq!(NewDevice::generate(&off, &mut Script::new([])).map(|_| ()), Err(Error::P256PointInvalid));
-    assert_eq!(NewDevice::restore(id, &off, &sk).map(|_| ()), Err(Error::P256PointInvalid));
+    assert_eq!(NewDevice::restore(&off, &sk).map(|_| ()), Err(Error::P256PointInvalid));
     let mut not_uncompressed = g;
     not_uncompressed[0] = 2;
-    assert_eq!(NewDevice::restore(id, &not_uncompressed, &sk).map(|_| ()), Err(Error::Sec1Encoding));
+    assert_eq!(NewDevice::restore(&not_uncompressed, &sk).map(|_| ()), Err(Error::Sec1Encoding));
 }
 
 #[test]
-fn an_offer_draws_s_then_m_and_the_qr_code_shows_them() {
+fn an_offer_draws_s_only_and_the_qr_code_shows_the_keys_and_s() {
     let w = common::vecgen_log::world();
-    let device = NewDevice::restore(w.x.id, &w.x.p256, &w.x.hpke_sk).unwrap();
-    let (s, m) = ([3u8; 32], [4u8; 16]);
-    let offer = Offer::draw(&mut Script::new([s.to_vec(), m.to_vec()]));
-    assert_eq!(offer.mailbox(), &m);
+    let device = NewDevice::restore(&w.x.p256, &w.x.hpke_sk).unwrap();
+    let s = [3u8; 32];
+    let offer = Offer::draw(&mut Script::one(&s));
     let qr = pairing::encode_qr(&device, &offer, "phone").unwrap();
-    assert_eq!((&qr[82..114], &qr[114..130]), (&s[..], &m[..]));
-    assert_eq!(&qr[1..17], &w.x.id);
-    assert_eq!(&qr[50..82], &w.x.hpke_pk);
+    // §7: version, the compressed P-256 key, the HPKE key, `s`, the name: no device id and no `m`.
+    assert_eq!(qr.len(), 1 + 33 + 32 + 32 + "phone".len());
+    assert_eq!(&qr[1..34], &keys::compress_p256(&w.x.p256).unwrap());
+    assert_eq!(&qr[34..66], &w.x.hpke_pk);
+    assert_eq!(&qr[66..98], &s);
 }
 
 /// §7: the new device makes its check from its own `s`, and the member from the code it scanned: the same digits for the
@@ -362,8 +365,8 @@ fn an_offer_draws_s_then_m_and_the_qr_code_shows_them() {
 #[test]
 fn the_scanned_code_and_the_offer_make_the_same_check() {
     let w = common::vecgen_log::world();
-    let device = NewDevice::restore(w.x.id, &w.x.p256, &w.x.hpke_sk).unwrap();
-    let offer = Offer::draw(&mut Script::new([vec![3u8; 32], vec![4u8; 16]]));
+    let device = NewDevice::restore(&w.x.p256, &w.x.hpke_sk).unwrap();
+    let offer = Offer::draw(&mut Script::one(&[3u8; 32]));
     let qr = pairing::parse_qr_text(&pairing::qr_text(&device, &offer, "phone").unwrap()).unwrap();
     let (entry, other) = (&w.chain.bytes[1], &w.chain.bytes[2]);
     assert_eq!(qr.check(entry), pairing::check(offer.secret(), entry));
@@ -371,10 +374,10 @@ fn the_scanned_code_and_the_offer_make_the_same_check() {
 }
 
 #[test]
-fn a_new_vault_draws_its_id_and_nothing_else() {
-    let id = [5u8; 16];
-    let st = State::new_vault(&mut Script::one(&id));
-    assert_eq!((st.vault_id(), st.entries(), st.generation()), (&id, 0, 0));
+fn a_new_vault_draws_nothing_and_its_id_is_its_codes() {
+    let code = common::vecgen_log::code("units vault code");
+    let st = State::new_vault(&code);
+    assert_eq!((st.vault_id(), st.entries(), st.generation()), (&ids::vault_id(code.r_public()), 0, 0));
 }
 
 #[test]
@@ -386,4 +389,52 @@ fn keys_of_another_vault_seal_no_batch() {
     // The generation in the clear header is the keys'.
     let sealed = rig.seal(b"x");
     assert_eq!(&sealed[18..22], &1u32.to_be_bytes());
+}
+
+// ---- §0: base64url is canonical, in every decoder the crate has ---------------------------------------------------
+
+/// A text of `n` bytes whose last character has a spare bit set: the same bytes as `encode(bytes)`, spelled another way.
+fn non_canonical(bytes: &[u8]) -> String {
+    let text = aeyo_vault::b64::encode(bytes);
+    let last = text.chars().last().unwrap();
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let spare = alphabet.find(last).unwrap() | 1;
+    format!("{}{}", &text[..text.len() - 1], alphabet.chars().nth(spare).unwrap())
+}
+
+/// Every route into `b64::decode` refuses a second spelling of the bytes it holds, and a text that the encoder wrote
+/// is read back. Each assertion goes red when the spare-bit refusal is removed from `b64::decode`.
+#[test]
+fn every_decoder_refuses_a_non_canonical_text() {
+    use aeyo_vault::{b64, pairing};
+    // A vault id or mailbox id (16 bytes) and the code's R (32 bytes): the path parameters the service decodes.
+    for bytes in [[0xa5u8; 16].as_slice(), [0xa5u8; 32].as_slice()] {
+        let (good, bad) = (b64::encode(bytes), non_canonical(bytes));
+        assert_ne!(good, bad);
+        assert_eq!(b64::decode(&good).unwrap(), bytes);
+        assert_eq!(b64::decode(&bad), Err(Error::Base64TrailingBits), "decode, {} bytes", bytes.len());
+    }
+    let (good16, bad16) = (b64::encode(&[7u8; 16]), non_canonical(&[7u8; 16]));
+    assert_eq!(b64::decode_exact::<16>(&good16), Ok([7u8; 16]));
+    assert_eq!(b64::decode_exact::<16>(&bad16), Err(Error::Base64TrailingBits), "decode_exact, a vault id");
+    let (good32, bad32) = (b64::encode(&[7u8; 32]), non_canonical(&[7u8; 32]));
+    assert_eq!(b64::decode_exact::<32>(&good32), Ok([7u8; 32]));
+    assert_eq!(b64::decode_exact::<32>(&bad32), Err(Error::Base64TrailingBits), "decode_exact, R");
+    // A QR text: the longest payload's last character has spare bits.
+    let w = common::vecgen_log::world();
+    let device = NewDevice::restore(&w.x.p256, &w.x.hpke_sk).unwrap();
+    let offer = pairing::Offer::draw(&mut Script::one(&[3u8; 32]));
+    let text = pairing::qr_text(&device, &offer, "abcdefghijklmnopqrstuvwx").unwrap();
+    assert!(pairing::parse_qr_text(&text).is_ok());
+    let prefix = pairing::QR_PREFIX.len();
+    let bad = format!("{}{}", &text[..prefix], non_canonical(&aeyo_vault::b64::decode(&text[prefix..]).unwrap()));
+    assert_eq!(pairing::parse_qr_text(&bad).map(|_| ()), Err(Error::Base64TrailingBits), "parse_qr_text");
+    // `Aeyo-Auth` is 81 bytes, a whole number of groups: it has no spare bits, and padding is its other second spelling.
+    let auth = aeyo_vault::request::Auth {
+        authoriser: aeyo_vault::request::Authoriser::Device,
+        device_id: [1; 16],
+        signature: [2; 64],
+    };
+    assert_eq!(aeyo_vault::request::Auth::parse(&auth.encode()), Ok(auth));
+    assert_eq!(aeyo_vault::request::Auth::parse(&format!("{}=", auth.encode())), Err(Error::Base64Length));
 }

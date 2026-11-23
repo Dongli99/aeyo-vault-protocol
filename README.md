@@ -23,6 +23,9 @@ repo holds the part a privacy claim cannot be checked without:
     the act that gives their keys their provenance.
   - **The crate draws every random value itself,** from one RNG argument, afresh for each object, a retry's included,
     in an order its documentation fixes. No public function takes a seed.
+  - **No id is drawn or carried beside its key.** A device's id, a pairing mailbox's id and a vault's id are each the
+    first 16 bytes of a hash of a key (`ids`): the P-256 key, the new device's HPKE key, the code's first R. A value a
+    client chose freely is a value no one else can check.
   - **`Debug` prints no secret.** No type that holds one, or the code, shows it in `{:?}`.
 
 ⚠️ **Everything in this repo is meant to be published.** The spec was accepted on 2026-10-29, and the repo becomes public when it is released.

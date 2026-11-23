@@ -1,6 +1,6 @@
 {
   "kind": "wire",
-  "about": "§13.3: the bodies the endpoints name. A 'head', 'entries', 'page', 'conflict' (a batch's 409), 'created' (a 201's number) or 'lookup' (the request) has its 'fields' and its 'body'; an encoder given the fields writes the body, and a parser given the body reads the fields. Numbers are decimal strings, since a u64 does not fit a JSON number. A '<op>_refused' vector is a body a parser refuses, with the Error variant: a body shorter than its structure, bytes after it, a lookup of no pair or of more than 64, or a conflict whose reason is neither 1 nor 2.",
+  "about": "§13.3: the bodies the endpoints name. A 'head', 'entries', 'page', 'conflict' (a batch's 409), 'created' (a 201's number) or 'lookup' (the request) has its 'fields' and its 'body'; an encoder given the fields writes the body, and a parser given the body reads the fields. Numbers are decimal strings, since a u64 does not fit a JSON number. A '<op>_refused' vector is a body a parser refuses, with the Error variant: a body shorter than its structure, bytes after it, a lookup of no pair or of more than 64, a lookup whose pairs do not strictly ascend by d then n, or a conflict whose reason is neither 1 nor 2.",
   "vectors": [
     {
       "op": "head",
@@ -576,6 +576,51 @@
       "name": "a byte after the last pair",
       "body": "021fe5ccf0a56340761e8c20be98496c9800000000000000057ac87a6a80f82ebdcb9ad3190f5d7e4cffffffffffffffff00",
       "error": "WireTrailingBytes"
+    },
+    {
+      "op": "lookup",
+      "name": "one d with two numbers, ascending: d then n is the order",
+      "fields": {
+        "pairs": [
+          {
+            "d": "1fe5ccf0a56340761e8c20be98496c98",
+            "n": "5"
+          },
+          {
+            "d": "1fe5ccf0a56340761e8c20be98496c98",
+            "n": "6"
+          },
+          {
+            "d": "7ac87a6a80f82ebdcb9ad3190f5d7e4c",
+            "n": "1"
+          }
+        ]
+      },
+      "body": "031fe5ccf0a56340761e8c20be98496c9800000000000000051fe5ccf0a56340761e8c20be98496c9800000000000000067ac87a6a80f82ebdcb9ad3190f5d7e4c0000000000000001"
+    },
+    {
+      "op": "lookup_refused",
+      "name": "the ids descend",
+      "body": "027ac87a6a80f82ebdcb9ad3190f5d7e4c00000000000000011fe5ccf0a56340761e8c20be98496c980000000000000002",
+      "error": "WireLookupOrder"
+    },
+    {
+      "op": "lookup_refused",
+      "name": "one id, the numbers descend",
+      "body": "021fe5ccf0a56340761e8c20be98496c9800000000000000061fe5ccf0a56340761e8c20be98496c980000000000000005",
+      "error": "WireLookupOrder"
+    },
+    {
+      "op": "lookup_refused",
+      "name": "a pair repeated: the order is strict",
+      "body": "021fe5ccf0a56340761e8c20be98496c9800000000000000051fe5ccf0a56340761e8c20be98496c980000000000000005",
+      "error": "WireLookupOrder"
+    },
+    {
+      "op": "lookup_refused",
+      "name": "the numbers ascend but the ids descend after them",
+      "body": "031fe5ccf0a56340761e8c20be98496c9800000000000000097ac87a6a80f82ebdcb9ad3190f5d7e4c00000000000000011fe5ccf0a56340761e8c20be98496c98000000000000000a",
+      "error": "WireLookupOrder"
     }
   ]
 }

@@ -6,7 +6,7 @@ use crate::{
     Error, b64,
     entry::{self, AddedDevice, Entry, Kind, ParseError},
     envelope::hash,
-    hpke_seal, keys,
+    hpke_seal, ids, keys,
     log::{Anchor, FoldStop, State},
     slot::{self, EntrySecrets, Reader, SecretRefusal},
 };
@@ -17,9 +17,10 @@ pub const QR_VERSION: u8 = 1;
 pub const QR_PREFIX: &str = "https://aeyo.app/p#";
 /// A device name in the QR code: 1 to 24 bytes.
 pub const QR_NAME_MAX: usize = 24;
-/// The fixed fields of the QR payload: version, id, P-256 key, HPKE key, `s`, `m`.
-const QR_FIXED: usize = 1 + 16 + 33 + 32 + 32 + 16;
-/// The longest QR payload: the fixed fields and a 24-byte name, 154 bytes.
+/// The fixed fields of the QR payload: version, P-256 key, HPKE key, `s`. The device id and `m` are not in it: a member
+/// derives both from the keys (§7).
+const QR_FIXED: usize = 1 + 33 + 32 + 32;
+/// The longest QR payload: the fixed fields and a 24-byte name, 122 bytes.
 const QR_MAX: usize = QR_FIXED + QR_NAME_MAX;
 /// §7: a pairing message is at most this many bytes sealed.
 pub const MESSAGE_MAX: usize = 4096;
@@ -34,43 +35,36 @@ pub fn cut_name(name: &str, max: usize) -> &str {
     &name[..end]
 }
 
-/// What the new device keeps while its QR code is shown: the pairing secret `s` and the mailbox id `m`, which the crate
-/// draws (§7 step 2).
+/// What the new device keeps while its QR code is shown: the pairing secret `s`, which the crate draws (§7 step 1).
+/// The mailbox id is the device's (`NewDevice::mailbox`), derived from its HPKE key.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Offer {
     pub(crate) s: [u8; 32],
-    pub(crate) m: [u8; 16],
 }
 
 impl core::fmt::Debug for Offer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Offer").field("m", &self.m).finish_non_exhaustive()
+        f.debug_struct("Offer").finish_non_exhaustive()
     }
 }
 
 impl Offer {
-    /// Draws `s`, then `m`.
+    /// Draws `s`.
     pub fn draw(rng: &mut impl CryptoRng) -> Offer {
-        let (mut s, mut m) = ([0u8; 32], [0u8; 16]);
+        let mut s = [0u8; 32];
         rng.fill_bytes(&mut s);
-        rng.fill_bytes(&mut m);
-        Offer { s, m }
+        Offer { s }
     }
 
-    /// The device as it stored its offer: `s` and the mailbox id, to `restore` itself with. §7: the new device keeps `s`,
-    /// persisted, until it opens the message or a `GET` answers `410`.
-    pub fn restore(s: &[u8; 32], m: &[u8; 16]) -> Offer {
-        Offer { s: *s, m: *m }
+    /// The device as it stored its offer: `s`, to `restore` itself with. §7: the new device keeps `s`, persisted, until
+    /// it opens the message or a `GET` answers `410`.
+    pub fn restore(s: &[u8; 32]) -> Offer {
+        Offer { s: *s }
     }
 
-    /// The pairing secret `s`, which the device stores with `mailbox()` to `restore` its offer.
+    /// The pairing secret `s`, which the device stores to `restore` its offer.
     pub fn secret(&self) -> &[u8; 32] {
         &self.s
-    }
-
-    /// The mailbox id the QR code shows, which the new device polls (§10).
-    pub fn mailbox(&self) -> &[u8; 16] {
-        &self.m
     }
 }
 
@@ -80,17 +74,15 @@ pub fn encode_qr(me: &NewDevice, offer: &Offer, name: &str) -> Result<Vec<u8>, E
     let name = cut_name(name, QR_NAME_MAX).as_bytes();
     entry::check_name_bytes(name, QR_NAME_MAX)?;
     let mut out = vec![QR_VERSION];
-    out.extend_from_slice(&me.id);
     out.extend_from_slice(&keys::compress_p256(&me.p256)?);
     out.extend_from_slice(&me.hpke_public);
     out.extend_from_slice(&offer.s);
-    out.extend_from_slice(&offer.m);
     out.extend_from_slice(name);
     Ok(out)
 }
 
 /// §7 step 2: the QR payload as text, which is what a scanner returns: `QR_PREFIX`, then base64url without padding of
-/// `encode_qr`'s bytes, at most 225 characters.
+/// `encode_qr`'s bytes, at most 182 characters.
 pub fn qr_text(me: &NewDevice, offer: &Offer, name: &str) -> Result<String, Error> {
     Ok(format!("{QR_PREFIX}{}", b64::encode(&encode_qr(me, offer, name)?)))
 }
@@ -122,7 +114,8 @@ pub fn check(s: &[u8; 32], entry_bytes: &[u8]) -> PairingCheck {
     PairingCheck(u32::try_from(n % 1_000_000).expect("under a million"))
 }
 
-/// What a member reads from a QR code it accepts. Made only by `parse_qr`, so its keys are the ones the screen showed.
+/// What a member reads from a QR code it accepts. Made only by `parse_qr`, so its keys are the ones the screen showed,
+/// and its device id and mailbox id the ones those keys derive (§4.1, §7).
 #[derive(Clone, PartialEq, Eq)]
 pub struct Qr {
     pub(crate) device_id: [u8; 16],
@@ -180,23 +173,23 @@ pub fn parse_qr(bytes: &[u8]) -> Result<Qr, Error> {
         return Err(Error::QrTruncated);
     }
     let at = |from: usize, n: usize| &bytes[from..from + n];
-    let hpke: [u8; 32] = at(50, 32).try_into().expect("32 bytes");
+    let hpke: [u8; 32] = at(34, 32).try_into().expect("32 bytes");
     keys::check_x25519_public(&hpke)?;
-    let p256 = keys::decompress_p256(at(17, 33).try_into().expect("33 bytes"))?;
+    let p256 = keys::decompress_p256(at(1, 33).try_into().expect("33 bytes"))?;
     let name = &bytes[QR_FIXED..];
     entry::check_name_bytes(name, QR_NAME_MAX)?;
     Ok(Qr {
-        device_id: at(1, 16).try_into().expect("16 bytes"),
+        device_id: ids::device_id(&p256),
         p256,
         hpke,
-        s: at(82, 32).try_into().expect("32 bytes"),
-        m: at(114, 16).try_into().expect("16 bytes"),
+        s: at(66, 32).try_into().expect("32 bytes"),
+        m: ids::mailbox_id(&hpke),
         name: String::from_utf8(name.to_vec()).expect("check_name_bytes checked UTF-8"),
     })
 }
 
 /// §7 step 3: `parse_qr` of the text a scanner returned. Refuses text that does not start with `QR_PREFIX`, text over
-/// 225 characters, padding or any character after the prefix outside base64url's alphabet, and what `parse_qr` refuses
+/// 182 characters, padding or any character after the prefix outside base64url's alphabet, and what `parse_qr` refuses
 /// of the bytes.
 pub fn parse_qr_text(text: &str) -> Result<Qr, Error> {
     let body = text.strip_prefix(QR_PREFIX).ok_or(Error::QrNoPrefix)?;
@@ -252,7 +245,7 @@ pub fn open_pairing(me: &NewDevice, offer: &Offer, message: &[u8]) -> Result<Mes
     if message.len() < 32 + crate::aead::TAG_LEN {
         return Err(Error::PairingMessageTooShort);
     }
-    let info = pairing_info(&offer.m);
+    let info = pairing_info(&me.mailbox);
     let enc: [u8; 32] = message[..32].try_into().expect("32 bytes");
     let plain = hpke_seal::open_psk(&me.hpke_secret, &enc, &info, &[], &message[32..], &offer.s, &info)?;
     // version, entry length, then (after the entry) the member name's length and 64 bytes.
@@ -275,11 +268,12 @@ pub fn open_pairing(me: &NewDevice, offer: &Offer, message: &[u8]) -> Result<Mes
     Ok(Message { entry: plain[3..name_at].to_vec(), member_name })
 }
 
-/// The new device: its id, both public keys, and the secret key of the HPKE one. Made only by `generate`, or restored
-/// from the values the device stored.
+/// The new device: its id and mailbox id, which its keys derive (§4.1, §7), both public keys, and the secret key of the
+/// HPKE one. Made only by `generate`, or restored from the values the device stored.
 #[derive(Clone)]
 pub struct NewDevice {
     pub(crate) id: [u8; 16],
+    pub(crate) mailbox: [u8; 16],
     /// SEC1 uncompressed.
     pub(crate) p256: [u8; 65],
     pub(crate) hpke_public: [u8; 32],
@@ -296,26 +290,41 @@ impl core::fmt::Debug for NewDevice {
 }
 
 impl NewDevice {
-    /// A new device around the platform's P-256 public key (SEC1 uncompressed): draws its id (16 bytes), then the
-    /// 32 bytes its HPKE key derives from (§4.4). Refuses a key that is not a point of the curve.
+    /// A new device around the platform's P-256 public key (SEC1 uncompressed): draws the 32 bytes its HPKE key derives
+    /// from (§4.4). Its id and mailbox id follow from its keys. Refuses a key that is not a point of the curve.
     pub fn generate(p256: &[u8; 65], rng: &mut impl CryptoRng) -> Result<NewDevice, Error> {
         keys::validate_p256_uncompressed(p256)?;
-        let (mut id, mut ikm) = ([0u8; 16], [0u8; 32]);
-        rng.fill_bytes(&mut id);
+        let mut ikm = [0u8; 32];
         rng.fill_bytes(&mut ikm);
         let (hpke_secret, hpke_public) = hpke_seal::derive_keypair(&ikm);
-        Ok(NewDevice { id, p256: *p256, hpke_public, hpke_secret })
+        Ok(NewDevice::from_keys(p256, hpke_public, hpke_secret))
     }
 
-    /// The device as it stored itself: its id, its P-256 public key and its HPKE secret key.
-    pub fn restore(id: [u8; 16], p256: &[u8; 65], hpke_secret: &[u8; 32]) -> Result<NewDevice, Error> {
+    /// The device as it stored itself: its P-256 public key and its HPKE secret key.
+    pub fn restore(p256: &[u8; 65], hpke_secret: &[u8; 32]) -> Result<NewDevice, Error> {
         keys::validate_p256_uncompressed(p256)?;
-        let hpke_public = hpke_seal::public_from_secret(hpke_secret)?;
-        Ok(NewDevice { id, p256: *p256, hpke_public, hpke_secret: *hpke_secret })
+        Ok(NewDevice::from_keys(p256, hpke_seal::public_from_secret(hpke_secret)?, *hpke_secret))
     }
 
+    /// The one place a device's ids are derived from its keys.
+    pub(crate) fn from_keys(p256: &[u8; 65], hpke_public: [u8; 32], hpke_secret: [u8; 32]) -> NewDevice {
+        NewDevice {
+            id: ids::device_id(p256),
+            mailbox: ids::mailbox_id(&hpke_public),
+            p256: *p256,
+            hpke_public,
+            hpke_secret,
+        }
+    }
+
+    /// The id the P-256 key derives (§4.1).
     pub fn id(&self) -> &[u8; 16] {
         &self.id
+    }
+
+    /// The mailbox id the HPKE key derives, which the QR code shows by its key and the new device polls (§7, §10).
+    pub fn mailbox(&self) -> &[u8; 16] {
+        &self.mailbox
     }
 
     pub fn p256(&self) -> &[u8; 65] {
@@ -326,7 +335,7 @@ impl NewDevice {
         &self.hpke_public
     }
 
-    /// What the device stores, with its id and P-256 key, to `restore` itself.
+    /// What the device stores, with its P-256 key, to `restore` itself.
     pub fn hpke_secret(&self) -> &[u8; 32] {
         &self.hpke_secret
     }
@@ -340,7 +349,6 @@ pub enum JoinRefusal {
     NotAChange,
     /// The entry adds no device.
     NoDeviceAdded,
-    AddedIdMismatch,
     AddedP256Mismatch,
     AddedHpkeMismatch,
     /// The fetched log does not fold up to the entry, or does not hold it at its index (§6.5).
@@ -370,18 +378,15 @@ pub struct Joined {
 /// §7 step 5: the device joins on the entry its pairing message carried. `log` is the fetched log from its first entry;
 /// the entry is the anchor the device holds, so the log is trusted only if it folds through the entry at its index,
 /// which checks that the entry's `prev` is the head before it and that a member signed it. Then the entry adds this
-/// device, with its own id and both public keys, and its slot opens and reproduces the commitment, and the previous
-/// secret and the name open, by the code a member's verdict uses. Entries of `log` after the entry are the caller's to
+/// device, with both its public keys (its id follows from its P-256 key), and its slot opens and reproduces the
+/// commitment, and the previous secret and the name open, by the code a member's verdict uses. Entries of `log` after the entry are the caller's to
 /// take through `log::member_verdict`.
 pub fn join(log: &[&[u8]], entry_bytes: &[u8], me: &NewDevice) -> Result<Joined, JoinRefusal> {
     let entry = Entry::parse(entry_bytes).map_err(JoinRefusal::EntryMalformed)?;
     if entry.head.kind != Kind::Change {
         return Err(JoinRefusal::NotAChange);
     }
-    let Some(AddedDevice { id, p256, hpke }) = entry.head.added else { return Err(JoinRefusal::NoDeviceAdded) };
-    if id != me.id {
-        return Err(JoinRefusal::AddedIdMismatch);
-    }
+    let Some(AddedDevice { p256, hpke, .. }) = entry.head.added else { return Err(JoinRefusal::NoDeviceAdded) };
     if p256 != me.p256 {
         return Err(JoinRefusal::AddedP256Mismatch);
     }

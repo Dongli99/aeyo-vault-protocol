@@ -56,13 +56,12 @@ impl rand_core::TryCryptoRng for Draws {}
 
 /// The device `d` as it holds itself.
 fn me(d: &Dev) -> NewDevice {
-    NewDevice::restore(d.id, &d.p256, &d.hpke_sk).unwrap()
+    NewDevice::restore(&d.p256, &d.hpke_sk).unwrap()
 }
 
 /// The QR code `device` shows, as the member that scans it reads it.
 fn scan(device: &NewDevice) -> Qr {
-    let offer =
-        Offer::draw(&mut Script::new([seed::<32>("writer test s").to_vec(), seed::<16>("writer test m").to_vec()]));
+    let offer = Offer::draw(&mut Script::one(&seed::<32>("writer test s")));
     pairing::parse_qr(&pairing::encode_qr(device, &offer, "Xavi’s phone").unwrap()).unwrap()
 }
 
@@ -108,7 +107,7 @@ fn assert_everyone_opens(before: &State, w: &Written, party: &Party, new_secret:
 #[test]
 fn genesis_is_written_by_the_code_for_its_first_device() {
     let (a, c) = (dev("W-A"), code("writer code"));
-    let state = State::new_vault(&mut Script::one(&seed::<16>("writer vault")));
+    let state = State::new_vault(&c);
     let plan = Plan::genesis(&c, Added::own(&me(&a), "Ada’s iPhone".as_bytes()));
     let draft = writer::write(&state, &plan, &mut fresh("g1")).unwrap();
     let w = draft.finish_code(&c).unwrap();
@@ -279,13 +278,11 @@ fn what_the_service_would_refuse_is_refused_before_anyone_signs() {
         Err(Refusal::Service(r)) => r,
         other => panic!("{:?}", other.map(|d| d.entry().head.kind)),
     };
-    // A scan of a device the log listed before: A was removed, and its id stays listed.
-    let again = NewDevice::from_fields(w.a.id, w.x.p256, w.x.hpke_pk, w.x.hpke_sk);
+    // A scan of a device the log listed before: A was removed, and its key, so the id it derives, stays listed.
+    let again = NewDevice::from_fields(w.a.p256, w.x.hpke_pk, w.x.hpke_sk);
+    assert_eq!(again.id(), &w.a.id);
     let r = refused(Plan::change(Party::Device(w.b.id), &prev).adding(Added::from_qr(&scan(&again))), st);
     assert_eq!(r, Reject::Forbidden(Forbidden::AddedIdListed));
-    let again = NewDevice::from_fields(w.x.id, w.a.p256, w.x.hpke_pk, w.x.hpke_sk);
-    let r = refused(Plan::change(Party::Device(w.b.id), &prev).adding(Added::from_qr(&scan(&again))), st);
-    assert_eq!(r, Reject::Forbidden(Forbidden::AddedKeyListed));
     // A writer that is no member, a removal of one who is none, a device that replaces the code.
     let r = refused(Plan::change(Party::Device(w.a.id), &prev), st);
     assert_eq!(r, Reject::Forbidden(Forbidden::ActorNotCurrent));
@@ -304,7 +301,7 @@ fn what_the_service_would_refuse_is_refused_before_anyone_signs() {
 fn a_sixteenth_member_has_no_slot_to_be_sealed() {
     let devs: Vec<Dev> = (0..16).map(|i| dev(&format!("W-full {i}"))).collect();
     let c = code("writer full code");
-    let mut st = State::new_vault(&mut Script::one(&seed::<16>("writer full vault")));
+    let mut st = State::new_vault(&c);
     let genesis = Plan::genesis(&c, Added::own(&me(&devs[0]), b"device 0"));
     let w = writer::write(&st, &genesis, &mut fresh("f0")).unwrap().finish_code(&c).unwrap();
     st = w.state;
@@ -343,8 +340,7 @@ fn a_member_pairs_the_device_whose_screen_it_scanned() {
     let w = world();
     let st = &w.chain.states[3];
     let x = me(&w.x);
-    let offer =
-        Offer::draw(&mut Script::new([seed::<32>("writer test s").to_vec(), seed::<16>("writer test m").to_vec()]));
+    let offer = Offer::draw(&mut Script::one(&seed::<32>("writer test s")));
     let qr = pairing::parse_qr(&pairing::encode_qr(&x, &offer, "Xavi’s phone").unwrap()).unwrap();
     let prev = keys(st, "3");
     let plan = Plan::change(Party::Device(w.a.id), &prev).adding(Added::from_qr(&qr));

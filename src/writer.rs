@@ -22,7 +22,7 @@ use crate::{
 };
 use rand_core::CryptoRng;
 
-/// A device an entry adds (§6.2): its id, both public keys and its name. Made from a QR code the member parsed
+/// A device an entry adds (§6.2): both public keys, its id they derive, and its name. Made from a QR code the member parsed
 /// (§7 step 3), or, for genesis, from the writer's own keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Added {
@@ -33,15 +33,12 @@ pub struct Added {
 impl Added {
     /// The device a scanned QR code shows, with the key it decompressed (§4.6) and its name.
     pub fn from_qr(qr: &Qr) -> Added {
-        Added {
-            device: AddedDevice { id: qr.device_id, p256: qr.p256, hpke: qr.hpke },
-            name: qr.name.as_bytes().to_vec(),
-        }
+        Added { device: AddedDevice::new(qr.p256, qr.hpke), name: qr.name.as_bytes().to_vec() }
     }
 
     /// Genesis's first device: the writer itself, with its own keys.
     pub fn own(me: &NewDevice, name: &[u8]) -> Added {
-        Added { device: AddedDevice { id: me.id, p256: me.p256, hpke: me.hpke_public }, name: name.to_vec() }
+        Added { device: AddedDevice::new(me.p256, me.hpke_public), name: name.to_vec() }
     }
 }
 

@@ -6,9 +6,9 @@
       "op": "base64url",
       "name": "a vault id: 16 bytes in 22 characters",
       "bytes": 16,
-      "text": "06t1_5WX9EAEexbo8vCq2w",
+      "text": "a0yYKwdpto5dLRzqdS4HKA",
       "result": {
-        "bytes": "d3ab75ff9597f440047b16e8f2f0aadb"
+        "bytes": "6b4c982b0769b68e5d2d1cea752e0728"
       }
     },
     {
@@ -42,7 +42,7 @@
       "op": "base64url",
       "name": "22 characters: the last carries bits no byte uses (4 of them)",
       "bytes": 16,
-      "text": "06t1_5WX9EAEexbo8vCq2x",
+      "text": "a0yYKwdpto5dLRzqdS4HKB",
       "result": {
         "error": "Base64TrailingBits"
       }
@@ -60,16 +60,16 @@
       "op": "base64url",
       "name": "22 characters: the last bits are zero in another character",
       "bytes": 16,
-      "text": "06t1_5WX9EAEexbo8vCq2w",
+      "text": "a0yYKwdpto5dLRzqdS4HKA",
       "result": {
-        "bytes": "d3ab75ff9597f440047b16e8f2f0aadb"
+        "bytes": "6b4c982b0769b68e5d2d1cea752e0728"
       }
     },
     {
       "op": "base64url",
       "name": "padded to 24 characters with ==: refused for its length",
       "bytes": 16,
-      "text": "06t1_5WX9EAEexbo8vCq2w==",
+      "text": "a0yYKwdpto5dLRzqdS4HKA==",
       "result": {
         "error": "Base64Length"
       }
@@ -78,7 +78,7 @@
       "op": "base64url",
       "name": "the last character replaced by =",
       "bytes": 16,
-      "text": "06t1_5WX9EAEexbo8vCq2=",
+      "text": "a0yYKwdpto5dLRzqdS4HK=",
       "result": {
         "error": "Base64Character"
       }
@@ -105,7 +105,7 @@
       "op": "base64url",
       "name": "a space",
       "bytes": 16,
-      "text": "06t1_5WX9EAEexbo8vCq2 ",
+      "text": "a0yYKwdpto5dLRzqdS4HK ",
       "result": {
         "error": "Base64Character"
       }
@@ -114,7 +114,7 @@
       "op": "base64url",
       "name": "a character that is not ASCII",
       "bytes": 16,
-      "text": "06t1_5WX9EAEexbo8vCq2é",
+      "text": "a0yYKwdpto5dLRzqdS4HKé",
       "result": {
         "error": "Base64Length"
       }
@@ -123,7 +123,7 @@
       "op": "base64url",
       "name": "21 characters",
       "bytes": 16,
-      "text": "06t1_5WX9EAEexbo8vCq2",
+      "text": "a0yYKwdpto5dLRzqdS4HK",
       "result": {
         "error": "Base64Length"
       }
@@ -132,7 +132,7 @@
       "op": "base64url",
       "name": "23 characters",
       "bytes": 16,
-      "text": "06t1_5WX9EAEexbo8vCq2wA",
+      "text": "a0yYKwdpto5dLRzqdS4HKAA",
       "result": {
         "error": "Base64Length"
       }
@@ -150,7 +150,7 @@
       "op": "base64url",
       "name": "a 16-byte id given where 32 bytes are asked",
       "bytes": 32,
-      "text": "06t1_5WX9EAEexbo8vCq2w",
+      "text": "a0yYKwdpto5dLRzqdS4HKA",
       "result": {
         "error": "Base64Length"
       }

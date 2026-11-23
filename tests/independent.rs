@@ -116,6 +116,30 @@ fn b(v: &Value, k: &str) -> Vec<u8> {
     unhex(s(v, k))
 }
 
+/// §4.1, §7 step 1, §6.2: the first 16 bytes of `H(label || key)`, which is every id the format derives.
+fn derived_id(label: &str, key: &[u8]) -> Vec<u8> {
+    sha256(&[label.as_bytes(), key].concat())[..16].to_vec()
+}
+
+/// RFC 4648 §5: base64url without padding. A last character's unused bits are zero, as §0 makes it canonical.
+fn base64url(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &x)| n | (u32::from(x) << (16 - 8 * i)));
+        for i in 0..=chunk.len() {
+            out.push(A[((n >> (18 - 6 * i)) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+/// §4.6: a SEC1 compressed P-256 key as the uncompressed one an entry carries.
+fn decompress(compressed: &[u8]) -> Vec<u8> {
+    use p256::elliptic_curve::sec1::ToSec1Point;
+    p256::PublicKey::from_sec1_bytes(compressed).unwrap().to_sec1_point(false).as_bytes().to_vec()
+}
+
 #[test]
 fn entries_slots_sealed_parts_and_signatures_from_the_spec_text() {
     let mut checked = 0;
@@ -146,11 +170,17 @@ fn entries_slots_sealed_parts_and_signatures_from_the_spec_text() {
         match &v["added"] {
             Value::Null => head.push(0),
             a => {
+                // §6.2: the added device is its P-256 key, then its HPKE key: 97 bytes. Its id is not carried; it is
+                // the one the key derives (§4.1).
                 head.push(1);
-                head.extend(unhex(a["id"].as_str().unwrap()));
+                assert_eq!(hex(&derived_id("aeyo-vault/1 device id", &unhex(a["p256"].as_str().unwrap()))), s(a, "id"));
                 head.extend(unhex(a["p256"].as_str().unwrap()));
                 head.extend(unhex(a["hpke"].as_str().unwrap()));
             }
+        }
+        // §6.2: a genesis names the vault its R derives.
+        if kind == 1 {
+            assert_eq!(hex(&derived_id("aeyo-vault/1 vault id", &b(v, "new_code_sign"))), hex(&vault), "vault id");
         }
         let removed = v["removed"].as_array().unwrap();
         head.push(removed.len() as u8);
@@ -313,6 +343,61 @@ fn the_pairing_message_requests_and_recovery_from_the_spec_text() {
         assert_eq!(hex(&[enc, ct].concat()), v["result"]["message"].as_str().unwrap(), "{}", s(v, "name"));
         pairing += 1;
     }
+    // §7 step 2: the QR payload is the version, the compressed P-256 key, the HPKE key, `s` and the name: at most 122
+    // bytes. The device id and `m` are not in it; the member derives them from the keys (§4.1, §7 step 1).
+    let (mut encoded, mut parsed) = (0, 0);
+    for v in load("pairing.json")["vectors"].as_array().unwrap() {
+        match s(v, "op") {
+            "qr_encode" if v["result"].get("payload").is_some() => {
+                // §7 step 2: the name is cut on a character boundary to at most 24 bytes.
+                let full = String::from_utf8(b(v, "device_name")).unwrap();
+                let mut end = full.len().min(24);
+                while !full.is_char_boundary(end) {
+                    end -= 1;
+                }
+                let payload =
+                    [&[1u8][..], &b(v, "p256_compressed"), &b(v, "hpke"), &b(v, "s"), &full.as_bytes()[..end]].concat();
+                assert!(payload.len() <= 122, "{}", s(v, "name"));
+                assert_eq!(hex(&payload), s(&v["result"], "payload"), "{}", s(v, "name"));
+                encoded += 1;
+            }
+            "qr_parse" if v["result"].get("parsed").is_some() => {
+                let payload = b(v, "payload");
+                let p = &v["result"]["parsed"];
+                let uncompressed = decompress(&payload[1..34]);
+                assert_eq!(hex(&uncompressed), s(p, "p256"), "{}", s(v, "name"));
+                assert_eq!(hex(&derived_id("aeyo-vault/1 device id", &uncompressed)), s(p, "device_id"));
+                assert_eq!(hex(&derived_id("aeyo-vault/1 mailbox", &payload[34..66])), s(p, "m"));
+                assert_eq!(hex(&payload[34..66]), s(p, "hpke"));
+                assert_eq!(hex(&payload[66..98]), s(p, "s"));
+                assert_eq!(hex(&payload[98..]), s(p, "device_name"));
+                // The id of the uncompressed form is not the id of the 33 bytes the code carries.
+                assert_ne!(hex(&derived_id("aeyo-vault/1 device id", &payload[1..34])), s(p, "device_id"));
+                parsed += 1;
+            }
+            _ => {}
+        }
+    }
+    let mut texts = 0;
+    for v in load("qr-text.json")["vectors"].as_array().unwrap() {
+        if s(v, "op") != "qr_text" {
+            continue;
+        }
+        let name = b(v, "device_name");
+        let name = &name[..name.len().min(24)];
+        let payload = [&[1u8][..], &b(v, "p256_compressed"), &b(v, "hpke"), &b(v, "s"), name].concat();
+        let text = format!("https://aeyo.app/p#{}", base64url(&payload));
+        assert_eq!(text, s(v, "text"), "{}", s(v, "name"));
+        assert!(text.len() <= 182, "version 10 at level M holds 213 bytes");
+        texts += 1;
+    }
+    assert!(encoded >= 6 && parsed >= 2 && texts >= 4, "{encoded} {parsed} {texts}");
+    // §7 step 4: the mailbox id the message goes to is the one the new device's HPKE key derives, and `info` holds it.
+    for v in load("pairing.json")["vectors"].as_array().unwrap() {
+        if v["op"] == "seal_pairing" && v["result"].get("message").is_some() {
+            assert_eq!(hex(&derived_id("aeyo-vault/1 mailbox", &b(v, "pk_r"))), s(v, "m"), "{}", s(v, "name"));
+        }
+    }
     // §7: the pairing check, from the spec's text: the first 8 bytes of H(label || s || H(e)) as a u64, modulo 10^6.
     let mut checks = 0;
     for v in load("pairing.json")["vectors"].as_array().unwrap() {
@@ -376,6 +461,38 @@ fn the_pairing_message_requests_and_recovery_from_the_spec_text() {
         recovery += 1;
     }
     assert!(pairing >= 1 && requests >= 4 && recovery >= 4, "{pairing} {requests} {recovery}");
+}
+
+/// §13.3: a lookup's pairs strictly ascend by `d` then `n`; the vectors that carry one do, and every refusal for the
+/// order carries pairs that do not.
+#[test]
+fn lookups_ascend_strictly_from_the_spec_text() {
+    let (mut ascending, mut refused) = (0, 0);
+    for v in load("wire.json")["vectors"].as_array().unwrap() {
+        let op = s(v, "op");
+        if op != "lookup" && op != "lookup_refused" {
+            continue;
+        }
+        let body = b(v, "body");
+        if op == "lookup_refused" && v["error"] != "WireLookupOrder" {
+            continue;
+        }
+        let pairs: Vec<&[u8]> = body[1..].chunks(24).collect();
+        let strictly = pairs.windows(2).all(|w| w[0] < w[1]);
+        match (op, v["error"].as_str()) {
+            ("lookup", _) => {
+                assert!(strictly, "{}", s(v, "name"));
+                ascending += 1;
+            }
+            ("lookup_refused", Some("WireLookupOrder")) => {
+                assert_eq!(body.len(), 1 + 24 * body[0] as usize, "{}", s(v, "name"));
+                assert!(!strictly, "{}", s(v, "name"));
+                refused += 1;
+            }
+            _ => {}
+        }
+    }
+    assert!(ascending >= 3 && refused >= 4, "{ascending} {refused}");
 }
 
 #[test]

@@ -38,9 +38,9 @@ fn draws() -> Script {
 fn no_type_that_holds_a_secret_prints_it() {
     let w = world();
     let st = &w.chain.states[3];
-    let x = NewDevice::restore(w.x.id, &w.x.p256, &w.x.hpke_sk).unwrap();
+    let x = NewDevice::restore(&w.x.p256, &w.x.hpke_sk).unwrap();
     let s_secret = seed::<32>("redaction s");
-    let offer = Offer::draw(&mut Script::new([s_secret.to_vec(), seed::<16>("redaction m").to_vec()]));
+    let offer = Offer::draw(&mut Script::one(&s_secret));
     let qr = pairing::parse_qr(&pairing::encode_qr(&x, &offer, "Xavi’s phone").unwrap()).unwrap();
     let (g3, g4) = (secret("3"), secret("4w"));
     let prev = GenerationKeys::from_secret(st.vault_id(), st.generation(), &g3);

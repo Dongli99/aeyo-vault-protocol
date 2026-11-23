@@ -169,9 +169,9 @@ impl GenerationKeys {
 }
 
 impl crate::pairing::NewDevice {
-    /// A device from fields, with no check that the keys belong together.
-    pub fn from_fields(id: [u8; 16], p256: [u8; 65], hpke_public: [u8; 32], hpke_secret: [u8; 32]) -> Self {
-        crate::pairing::NewDevice { id, p256, hpke_public, hpke_secret }
+    /// A device from fields, with no check that the keys belong together; its id and mailbox id follow from the keys.
+    pub fn from_fields(p256: [u8; 65], hpke_public: [u8; 32], hpke_secret: [u8; 32]) -> Self {
+        crate::pairing::NewDevice::from_keys(&p256, hpke_public, hpke_secret)
     }
 }
 
@@ -184,8 +184,8 @@ impl crate::pairing::Qr {
 
 impl Added {
     /// A device an entry adds, from fields.
-    pub fn from_fields(id: [u8; 16], p256: [u8; 65], hpke: [u8; 32], name: &[u8]) -> Added {
-        Added { device: AddedDevice { id, p256, hpke }, name: name.to_vec() }
+    pub fn from_fields(p256: [u8; 65], hpke: [u8; 32], name: &[u8]) -> Added {
+        Added { device: AddedDevice::new(p256, hpke), name: name.to_vec() }
     }
 }
 

@@ -104,10 +104,11 @@ fn entry() {
             2 => Kind::Change,
             _ => Kind::Erase,
         };
-        let added = v["added"].is_object().then(|| AddedDevice {
-            id: unhex_n(s(&v["added"], "id")),
-            p256: unhex_n(s(&v["added"], "p256")),
-            hpke: unhex_n(s(&v["added"], "hpke")),
+        let added = v["added"].is_object().then(|| {
+            let device = AddedDevice::new(unhex_n(s(&v["added"], "p256")), unhex_n(s(&v["added"], "hpke")));
+            // The entry does not carry the id; the vector gives the one the key derives.
+            assert_eq!(hex(device.id()), s(&v["added"], "id"), "{name}");
+            device
         });
         let secret: [u8; 32] = unhex_n(s(&v, "new_secret"));
         let new_generation = v["new_generation"].as_u64().unwrap() as u32;
@@ -388,9 +389,8 @@ fn pairing() {
             "qr_encode" => {
                 let device_name = String::from_utf8(unhex(s(&v, "device_name"))).unwrap();
                 let p256 = aeyo_vault::keys::decompress_p256(&unhex_n(s(&v, "p256_compressed"))).unwrap();
-                let me =
-                    pairing::NewDevice::from_fields(unhex_n(s(&v, "device_id")), p256, unhex_n(s(&v, "hpke")), [0; 32]);
-                let offer = pairing::Offer::draw(&mut Script::new([unhex(s(&v, "s")), unhex(s(&v, "m"))]));
+                let me = pairing::NewDevice::from_fields(p256, unhex_n(s(&v, "hpke")), [0; 32]);
+                let offer = pairing::Offer::draw(&mut Script::one(&unhex(s(&v, "s"))));
                 match pairing::encode_qr(&me, &offer, &device_name) {
                     Ok(b) => assert_eq!(hex(&b), s(result, "payload"), "{name}"),
                     Err(e) => error_is(e),
@@ -423,8 +423,8 @@ fn pairing() {
             },
             "seal_pairing" => {
                 // The vector gives the three things the scanned code decides; the rest of the code is no input.
-                let me = pairing::NewDevice::from_fields([0; 16], GENERATOR, unhex_n(s(&v, "pk_r")), [0; 32]);
-                let offer = pairing::Offer::draw(&mut Script::new([unhex(s(&v, "s")), unhex(s(&v, "m"))]));
+                let me = pairing::NewDevice::from_fields(GENERATOR, unhex_n(s(&v, "pk_r")), [0; 32]);
+                let offer = pairing::Offer::draw(&mut Script::one(&unhex(s(&v, "s"))));
                 let qr = pairing::parse_qr(&pairing::encode_qr(&me, &offer, "x").unwrap()).unwrap();
                 match pairing::seal_pairing(
                     &qr,
@@ -435,6 +435,7 @@ fn pairing() {
                     Ok(msg) if result["message"].is_string() => {
                         assert_eq!(hex(&msg), s(result, "message"), "{name}");
                         assert_eq!(hex(&pairing::pairing_info(&unhex_n(s(&v, "m")))), s(&v, "info"), "{name}");
+                        assert_eq!(hex(&aeyo_vault::ids::mailbox_id(&unhex_n(s(&v, "pk_r")))), s(&v, "m"), "{name}");
                     }
                     Ok(msg) => {
                         assert_eq!(msg.len() as u64, result["length"].as_u64().unwrap(), "{name}");
@@ -444,8 +445,8 @@ fn pairing() {
                 }
             }
             "open_pairing" => {
-                let me = pairing::NewDevice::from_fields([0; 16], GENERATOR, [0; 32], unhex_n(s(&v, "sk_r")));
-                let offer = pairing::Offer::draw(&mut Script::new([unhex(s(&v, "s")), unhex(s(&v, "m"))]));
+                let me = pairing::NewDevice::restore(&GENERATOR, &unhex_n(s(&v, "sk_r"))).unwrap();
+                let offer = pairing::Offer::draw(&mut Script::one(&unhex(s(&v, "s"))));
                 match pairing::open_pairing(&me, &offer, &unhex(s(&v, "message"))) {
                     Ok(o) => {
                         assert_eq!(hex(&o.entry), s(result, "entry"), "{name}");
@@ -499,8 +500,7 @@ fn anchor() {
             "join" => {
                 let m = &v["me"];
                 let p256: [u8; 65] = unhex_n(s(m, "p256"));
-                let me =
-                    pairing::NewDevice::restore(unhex_n(s(m, "id")), &p256, &unhex_n(s(m, "hpke_secret"))).unwrap();
+                let me = pairing::NewDevice::restore(&p256, &unhex_n(s(m, "hpke_secret"))).unwrap();
                 let log: Vec<Vec<u8>> =
                     v["log"].as_array().unwrap().iter().map(|e| unhex(e.as_str().unwrap())).collect();
                 let slices: Vec<&[u8]> = log.iter().map(Vec::as_slice).collect();

@@ -9,6 +9,7 @@ const CONTROL: &str = r#"
 use aeyo_vault::{
     derive::GenerationKeys,
     envelope::{self, Batch, Header},
+    ids,
     log::{self, Anchor, Party, State},
     pairing::{self, NewDevice, Offer},
     recovery::Code,
@@ -24,7 +25,7 @@ pub fn everything_a_device_does(rng: &mut impl CryptoRng, p256: &[u8; 65], keys:
     let me = NewDevice::generate(p256, rng).unwrap();
     let offer = Offer::draw(rng);
     let _qr = pairing::encode_qr(&me, &offer, "phone");
-    let state = State::new_vault(rng);
+    let state = State::new_vault(&derived);
     let plan = Plan::genesis(&derived, Added::own(&me, b"phone"));
     let _draft = writer::write(&state, &plan, rng);
     let _joined = pairing::join(&[], &[], &me);
@@ -36,7 +37,8 @@ pub fn everything_a_device_does(rng: &mut impl CryptoRng, p256: &[u8; 65], keys:
     let _headers = request::HEADERS;
     let _text = pairing::qr_text(&me, &offer, "phone").map(|text| pairing::parse_qr_text(&text));
     let _check = pairing::check(offer.secret(), &[]).to_string();
-    let _restored = Offer::restore(offer.secret(), offer.mailbox());
+    let _restored = Offer::restore(offer.secret());
+    let _ids = (me.id(), me.mailbox(), ids::vault_id(derived.r_public()));
     let _page = wire::parse_page(&[]);
     let _verdict = log::member_verdict(&state, &[], &Reader::device(&me));
     let batch = Batch { vault_id: [0; 16], d: [0; 16], n: 1, prev: [0; 32], payload: b"" };
@@ -119,7 +121,12 @@ const CLOSED: &[(&str, &str, &str)] = &[
     ("a Code from symbols", "pub fn f() { let _ = aeyo_vault::recovery::Code([0; 25]); }", "Code"),
     (
         "a NewDevice from fields",
-        "pub fn f() { let _ = aeyo_vault::pairing::NewDevice { id: [0; 16], p256: [0; 65], hpke_public: [0; 32], hpke_secret: [0; 32] }; }",
+        "pub fn f() { let _ = aeyo_vault::pairing::NewDevice { id: [0; 16], mailbox: [0; 16], p256: [0; 65], hpke_public: [0; 32], hpke_secret: [0; 32] }; }",
+        "private",
+    ),
+    (
+        "an AddedDevice from fields: its id is the one its key derives, never given",
+        "pub fn f() { let _ = aeyo_vault::entry::AddedDevice { id: [0; 16], p256: [0; 65], hpke: [0; 32] }; }",
         "private",
     ),
     ("NewDevice::from_fields", "pub fn f() { let _ = aeyo_vault::pairing::NewDevice::from_fields; }", "from_fields"),
@@ -128,11 +135,7 @@ const CLOSED: &[(&str, &str, &str)] = &[
         "pub fn f() { let _ = aeyo_vault::pairing::Qr { device_id: [0; 16], p256: [0; 65], hpke: [0; 32], s: [0; 32], m: [0; 16], name: String::new() }; }",
         "private",
     ),
-    (
-        "an Offer from fields",
-        "pub fn f() { let _ = aeyo_vault::pairing::Offer { s: [0; 32], m: [0; 16] }; }",
-        "private",
-    ),
+    ("an Offer from fields", "pub fn f() { let _ = aeyo_vault::pairing::Offer { s: [0; 32] }; }", "private"),
     ("a Derived from fields", "pub fn f(d: &aeyo_vault::recovery::Derived) -> [u8; 32] { d.sign_seed }", "sign_seed"),
     ("a Derived's secrets", "pub fn f(d: &aeyo_vault::recovery::Derived) { let _ = d.sign_seed(); }", "sign_seed"),
     (

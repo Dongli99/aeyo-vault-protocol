@@ -115,8 +115,14 @@ fn wire_bodies() {
 #[test]
 fn an_encoder_writes_only_what_its_parser_reads() {
     assert_eq!(wire::encode_lookup(&[]), Err(Error::WireLookupCount));
-    assert_eq!(wire::encode_lookup(&vec![([1; 16], 1); 65]), Err(Error::WireLookupCount));
-    assert!(wire::encode_lookup(&vec![([1; 16], 1); 64]).is_ok());
+    assert_eq!(wire::encode_lookup(&(1..=65).map(|n| ([1; 16], n)).collect::<Vec<_>>()), Err(Error::WireLookupCount));
+    assert!(wire::encode_lookup(&(1..=64).map(|n| ([1; 16], n)).collect::<Vec<_>>()).is_ok());
+    // A lookup is strictly ascending by `d` then `n`: a repeat or a descent is no lookup the service reads (§13.3).
+    for pairs in [vec![([1; 16], 2), ([1; 16], 1)], vec![([1; 16], 1), ([1; 16], 1)], vec![([2; 16], 1), ([1; 16], 9)]]
+    {
+        assert_eq!(wire::encode_lookup(&pairs), Err(Error::WireLookupOrder), "{pairs:?}");
+    }
+    assert!(wire::encode_lookup(&[([1; 16], 9), ([2; 16], 1)]).is_ok());
     let head = Head { index: 0, hash: [0; 32] };
     let rows: Vec<(u64, &[u8])> = (0..=u64::from(u16::MAX)).map(|n| (n, &[][..])).collect();
     assert_eq!(wire::encode_page(&head, &rows), Err(Error::WireTooLarge));
@@ -131,13 +137,13 @@ fn qr_text() {
         match s(&v, "op") {
             "qr_text" => {
                 let p256 = aeyo_vault::keys::decompress_p256(&unhex_n(s(&v, "p256_compressed"))).unwrap();
-                let me = NewDevice::from_fields(unhex_n(s(&v, "device_id")), p256, unhex_n(s(&v, "hpke")), [0; 32]);
-                let offer = Offer::draw(&mut Script::new([unhex(s(&v, "s")), unhex(s(&v, "m"))]));
+                let me = NewDevice::from_fields(p256, unhex_n(s(&v, "hpke")), [0; 32]);
+                let offer = Offer::draw(&mut Script::one(&unhex(s(&v, "s"))));
                 let name_text = String::from_utf8(unhex(s(&v, "device_name"))).unwrap();
                 let text = pairing::qr_text(&me, &offer, &name_text).unwrap();
                 assert_eq!(text, s(&v, "text"), "{name}");
                 assert_eq!(text.len() as u64, v["length"].as_u64().unwrap(), "{name}");
-                assert!(text.len() <= 225, "{name}: version 11-M holds 251 bytes");
+                assert!(text.len() <= 182, "{name}: version 10-M holds 213 bytes");
                 // The text is the prefix, then the payload `pairing.json` pins, in base64url.
                 assert!(text.starts_with("https://aeyo.app/p#"), "{name}");
                 assert_eq!(

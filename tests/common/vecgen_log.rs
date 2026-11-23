@@ -10,7 +10,7 @@ use aeyo_vault::{
     eddsa,
     entry::{self, Actor, AddedDevice, CODE_ID, Entry, Kind},
     envelope::hash,
-    hpke_seal,
+    hpke_seal, ids,
     log::{self, Party, State},
     pairing::{NewDevice, Offer},
     recovery::{Code, Derived},
@@ -36,7 +36,8 @@ pub struct Dev {
 pub fn dev(label: &str) -> Dev {
     let sk = p256_key(&format!("log device p256 {label}"));
     let (hpke_sk, hpke_pk) = hpke_seal::derive_keypair(&seed::<32>(&format!("log device hpke {label}")));
-    Dev { id: seed(&format!("log device id {label}")), p256: public_key(&sk), sk, hpke_sk, hpke_pk }
+    let p256 = public_key(&sk);
+    Dev { id: ids::device_id(&p256), p256, sk, hpke_sk, hpke_pk }
 }
 
 pub fn code(label: &str) -> Derived {
@@ -115,7 +116,7 @@ fn previous_of(st: &State, s: &Spec) -> Option<GenerationKeys> {
 /// What the writer is asked to write for a spec: the added device is given by its fields, as a scanned QR code or the
 /// writer's own keys would give them.
 fn plan_of<'a>(s: &Spec<'a>, previous: Option<&'a GenerationKeys>) -> Plan<'a> {
-    let added = s.added.map(|d| Added::from_fields(d.id, d.p256, d.hpke_pk, &s.name));
+    let added = s.added.map(|d| Added::from_fields(d.p256, d.hpke_pk, &s.name));
     Plan { kind: s.kind, by: s.actor.party(), added, removed: s.removed.clone(), new_code: s.new_code, previous }
 }
 
@@ -210,8 +211,9 @@ pub struct Chain {
 }
 
 impl Chain {
-    pub fn new(vault_id: [u8; 16]) -> Chain {
-        Chain { states: vec![tools::empty_state(vault_id)], entries: vec![], bytes: vec![] }
+    /// The empty log of the vault the code's R names (§6.2).
+    pub fn new(code: &Derived) -> Chain {
+        Chain { states: vec![State::new_vault(code)], entries: vec![], bytes: vec![] }
     }
 
     pub fn state(&self) -> &State {
@@ -264,8 +266,8 @@ pub const NAME_D: &str = "Dee’s phone";
 pub fn world() -> World {
     let (a, b, c, d, x) = (dev("A"), dev("B"), dev("C"), dev("D"), dev("X"));
     let (code1, code2) = (code("log code one"), code("log code two"));
-    let vault_id: [u8; 16] = seed("log vault id");
-    let mut chain = Chain::new(vault_id);
+    let mut chain = Chain::new(&code1);
+    let vault_id = *chain.state().vault_id();
     let mut s = spec(Kind::Genesis, Who::Code(&code1), "1");
     s.new_code = Some(&code1);
     s.added = Some(&a);
@@ -320,7 +322,7 @@ fn entry_json(name: &str, st: &State, s: &Spec, e: &Entry) -> Value {
         "generation": h.generation,
         "actor": match h.actor { Actor::Device(id) => json!({ "device": hex(&id) }), Actor::Code => json!("code") },
         "new_code_sign": hex(&h.new_code_sign), "new_code_hpke": hex(&h.new_code_hpke),
-        "added": h.added.map(|a| json!({ "id": hex(&a.id), "p256": hex(&a.p256), "hpke": hex(&a.hpke) })),
+        "added": h.added.map(|a| json!({ "id": hex(a.id()), "p256": hex(&a.p256), "hpke": hex(&a.hpke) })),
         "removed": h.removed.iter().map(|r| hex(r)).collect::<Vec<_>>(),
         "new_generation": new_generation,
         "new_secret": hex(&s.secret),
@@ -398,8 +400,9 @@ fn entry_vectors(w: &World) -> Value {
 /// A full vault: genesis, then 14 devices added, each by the device added before it. 15 members.
 fn full_chain() -> (Chain, Vec<Dev>, Derived, [u8; 16]) {
     let devs: Vec<Dev> = (0..15).map(|i| dev(&format!("full {i}"))).collect();
-    let (code, vault_id) = (code("log full code"), seed::<16>("log full vault id"));
-    let mut full = Chain::new(vault_id);
+    let code = code("log full code");
+    let mut full = Chain::new(&code);
+    let vault_id = *full.state().vault_id();
     let mut s = spec(Kind::Genesis, Who::Code(&code), "full 0");
     s.new_code = Some(&code);
     s.added = Some(&devs[0]);
@@ -449,6 +452,19 @@ fn log_vectors(w: &World) -> Value {
     v.push(json!({
         "name": "a log whose fourth entry has a format version this build does not know: the fold stops there, not broken",
         "vault_id": hex(&w.vault_id), "entries": unknown.iter().map(|b| hex(b)).collect::<Vec<_>>(),
+        "stop": { "at": stop.at, "reason": format!("{:?}", stop.reason) },
+    }));
+    // A genesis whose vault id is not the one its R derives (§6.2): the fold stops at it, whoever signed it.
+    let mut forged = spec(Kind::Genesis, Who::Code(&w.code1), "1");
+    forged.new_code = Some(&w.code1);
+    forged.added = Some(&w.a);
+    forged.name = NAME_A.into();
+    let forged_id = [0x77; 16];
+    let forged = build_any(&tools::empty_state(forged_id), &forged).encode();
+    let stop = tools::fold_unanchored(forged_id, &[forged.as_slice()]).unwrap_err();
+    v.push(json!({
+        "name": "a genesis whose vault id is not the one its R derives: the fold stops there, broken",
+        "vault_id": hex(&forged_id), "entries": [hex(&forged)],
         "stop": { "at": stop.at, "reason": format!("{:?}", stop.reason) },
     }));
     file(
@@ -539,7 +555,7 @@ fn service_vectors(w: &World) -> Value {
     at3(&mut k, "appended: a change by a member that adds a device", pa, &build(s3, &base).encode(), None);
     let mut rm = spec(Kind::Change, Who::Device(b), "4x");
     rm.previous = Some(secret("3"));
-    rm.removed = vec![a.id, c.id];
+    rm.removed = vec![a.id.min(c.id), a.id.max(c.id)];
     at3(
         &mut k,
         "appended: a change that removes two devices, one of them the writer's neighbour",
@@ -744,11 +760,12 @@ fn service_vectors(w: &World) -> Value {
     let mut readd = spec(Kind::Change, Who::Device(b), "5x");
     readd.previous = Some(secret("4"));
     let mut a_again = x.clone();
+    a_again.p256 = a.p256;
     a_again.id = a.id;
     readd.added = Some(&a_again);
     readd.name = b"again".to_vec();
     k.add(
-        "403: the added device's id was listed before",
+        "403: the added device's P-256 key was listed before, and so the id it derives",
         "main",
         4,
         s4,
@@ -756,19 +773,6 @@ fn service_vectors(w: &World) -> Value {
         &[],
         &build_any(s4, &readd).encode(),
         Some((403, "AddedIdListed")),
-    );
-    let mut a_key = x.clone();
-    a_key.p256 = a.p256;
-    readd.added = Some(&a_key);
-    k.add(
-        "403: the added device's P-256 key was listed before",
-        "main",
-        4,
-        s4,
-        Party::Device(b.id),
-        &[],
-        &build_any(s4, &readd).encode(),
-        Some((403, "AddedKeyListed")),
     );
     // 15 members, and a sixteenth.
     let sf = full.state();
@@ -997,7 +1001,7 @@ fn service_vectors(w: &World) -> Value {
     erase_tweak(&mut k, "400: an erase that sets code keys", "EraseSetsCodeKeys", |e| e.head.new_code_hpke[0] = 1);
     erase_tweak(&mut k, "400: an erase with a commitment", "EraseHasCommitment", |e| e.head.commitment[0] = 1);
     erase_tweak(&mut k, "400: an erase that adds a device", "EraseAddsDevice", |e| {
-        e.head.added = Some(AddedDevice { id: [1; 16], p256: [4; 65], hpke: [9; 32] });
+        e.head.added = Some(AddedDevice::new([4; 65], [9; 32]));
         e.name = Some([0; 81]);
     });
     erase_tweak(&mut k, "400: an erase that removes a device", "EraseRemovesDevices", |e| {
@@ -1066,13 +1070,6 @@ fn service_vectors(w: &World) -> Value {
         pa,
         &edited(s3, &base, |e| e.slots.swap(1, 2)),
         Some((400, "SlotLabels")),
-    );
-    at3(
-        &mut k,
-        "400: the added device's id is zero (the slot labels cannot hold either: two zeros do not ascend)",
-        pa,
-        &edited(s3, &base, |e| e.head.added.as_mut().unwrap().id = [0; 16]),
-        Some((400, "AddedIdZero")),
     );
     at3(
         &mut k,
@@ -1192,7 +1189,7 @@ fn build_over_cap(st: &State, s: &Spec) -> Entry {
     let mut fewer = s.clone();
     fewer.added = None;
     let mut e = build(st, &fewer);
-    e.head.added = s.added.map(|d| AddedDevice { id: d.id, p256: d.p256, hpke: d.hpke_pk });
+    e.head.added = s.added.map(|d| AddedDevice::new(d.p256, d.hpke_pk));
     let mut extra = e.slots[1];
     extra.label = s.added.unwrap().id;
     e.slots.push(extra);
@@ -1643,17 +1640,17 @@ fn compressed(d: &Dev) -> [u8; 33] {
 fn pairing_vectors(w: &World) -> Value {
     let mut v = vec![];
     let x = &w.x;
-    let (s, m): ([u8; 32], [u8; 16]) = (seed("pairing secret s"), seed("pairing mailbox m"));
-    let offer = Offer::draw(&mut Script::new([s.to_vec(), m.to_vec()]));
-    let nd = |d: &Dev| NewDevice::restore(d.id, &d.p256, &d.hpke_sk).unwrap();
+    let s: [u8; 32] = seed("pairing secret s");
+    let offer = Offer::draw(&mut Script::one(&s));
+    let nd = |d: &Dev| NewDevice::restore(&d.p256, &d.hpke_sk).unwrap();
     let xdev = nd(x);
 
     // QR payloads, encoded.
     let encode = |name: &str, v: &mut Vec<Value>| {
         let got = aeyo_vault::pairing::encode_qr(&xdev, &offer, name);
         v.push(json!({
-            "op": "qr_encode", "name": format!("name {name:?}"), "device_id": hex(&x.id), "p256_compressed": hex(&compressed(x)),
-            "hpke": hex(&x.hpke_pk), "s": hex(&s), "m": hex(&m), "device_name": hex(name.as_bytes()),
+            "op": "qr_encode", "name": format!("name {name:?}"), "p256_compressed": hex(&compressed(x)),
+            "hpke": hex(&x.hpke_pk), "s": hex(&s), "device_name": hex(name.as_bytes()),
             "result": match &got { Ok(b) => json!({ "payload": hex(b) }), Err(e) => json!({ "error": err_name(*e) }) },
         }));
     };
@@ -1680,7 +1677,7 @@ fn pairing_vectors(w: &World) -> Value {
         v.push(json!({ "op": "qr_parse", "name": name, "payload": hex(bytes), "result": result }));
     };
     parse("a payload as the writer makes it", &good, &mut v);
-    let mut name24 = good[..130].to_vec();
+    let mut name24 = good[..98].to_vec();
     name24.extend_from_slice(b"abcdefghijklmnopqrstuvwx");
     parse("a name of 24 bytes, the longest", &name24, &mut v);
     let edit = |f: &dyn Fn(&mut Vec<u8>)| {
@@ -1688,28 +1685,41 @@ fn pairing_vectors(w: &World) -> Value {
         f(&mut b);
         b
     };
+    // The payload before the device id and `m` left it: 154 bytes, and no layout the member reads now.
+    let old_payload: Vec<u8> = [
+        &[1u8][..],
+        &x.id,
+        &compressed(x),
+        &x.hpke_pk,
+        &s,
+        &aeyo_vault::ids::mailbox_id(&x.hpke_pk),
+        b"abcdefghijklmnopqrstuvwx",
+    ]
+    .concat();
+    assert_eq!(old_payload.len(), 154);
+    parse("the old payload of 154 bytes, with a device id and m: refused", &old_payload, &mut v);
     parse("version 2", &edit(&|b| b[0] = 2), &mut v);
-    parse("shorter than the fixed fields", &good[..129], &mut v);
+    parse("shorter than the fixed fields", &good[..97], &mut v);
     parse("empty", &[], &mut v);
-    parse("an HPKE key with its top bit set", &edit(&|b| b[81] |= 0x80), &mut v);
+    parse("an HPKE key with its top bit set", &edit(&|b| b[65] |= 0x80), &mut v);
     parse(
         "an HPKE key not below p",
         &edit(&|b| {
-            b[50] = 0xed;
-            b[51..81].fill(0xff);
-            b[81] = 0x7f;
+            b[34] = 0xed;
+            b[35..65].fill(0xff);
+            b[65] = 0x7f;
         }),
         &mut v,
     );
     parse(
         "an HPKE key of low order: u = 1",
         &edit(&|b| {
-            b[50..82].fill(0);
-            b[50] = 1;
+            b[34..66].fill(0);
+            b[34] = 1;
         }),
         &mut v,
     );
-    parse("a P-256 key whose tag byte is 04", &edit(&|b| b[17] = 4), &mut v);
+    parse("a P-256 key whose tag byte is 04", &edit(&|b| b[1] = 4), &mut v);
     let off_curve = (0u32..)
         .map(|i| {
             let mut key = [0u8; 33];
@@ -1719,19 +1729,19 @@ fn pairing_vectors(w: &World) -> Value {
         })
         .find(|key| aeyo_vault::keys::decompress_p256(key).is_err())
         .unwrap();
-    parse("a P-256 key whose x has no y", &edit(&|b| b[17..50].copy_from_slice(&off_curve)), &mut v);
-    parse("no name", &good[..130], &mut v);
-    let mut long = good[..130].to_vec();
+    parse("a P-256 key whose x has no y", &edit(&|b| b[1..34].copy_from_slice(&off_curve)), &mut v);
+    parse("no name", &good[..98], &mut v);
+    let mut long = good[..98].to_vec();
     long.extend_from_slice(&[b'n'; 25]);
     parse("a name of 25 bytes", &long, &mut v);
     parse(
         "a name that is not UTF-8",
-        &edit(&|b| b.truncate(130)).into_iter().chain([0xff, 0xfe]).collect::<Vec<_>>(),
+        &edit(&|b| b.truncate(98)).into_iter().chain([0xff, 0xfe]).collect::<Vec<_>>(),
         &mut v,
     );
     parse(
         "a name with a zero byte",
-        &edit(&|b| b.truncate(130)).into_iter().chain(*b"a\0b").collect::<Vec<_>>(),
+        &edit(&|b| b.truncate(98)).into_iter().chain(*b"a\0b").collect::<Vec<_>>(),
         &mut v,
     );
 
@@ -1744,6 +1754,7 @@ fn pairing_vectors(w: &World) -> Value {
     let qr = aeyo_vault::pairing::parse_qr(&aeyo_vault::pairing::encode_qr(&new_device_nd, &offer, NAME_B).unwrap())
         .unwrap();
     let message = aeyo_vault::pairing::seal_pairing(&qr, entry1, member_name, &mut Script::one(&ikm_e)).unwrap();
+    let m = *qr.mailbox();
     let info = aeyo_vault::pairing::pairing_info(&m);
     let mut plain = vec![1u8];
     plain.extend_from_slice(&(entry1.len() as u16).to_be_bytes());
@@ -1769,51 +1780,60 @@ fn pairing_vectors(w: &World) -> Value {
     seal_case("an entry one byte longer: refused", 3981, b"A", &mut v);
     seal_case("a member name of length 0: refused", 100, b"", &mut v);
 
-    let open = |name: &str, sk: &[u8; 32], m: &[u8; 16], s: &[u8; 32], msg: &[u8], v: &mut Vec<Value>| {
-        let me = NewDevice::restore(new_device.id, &new_device.p256, sk).unwrap();
-        let offer = Offer::draw(&mut Script::new([s.to_vec(), m.to_vec()]));
+    let open = |name: &str, sk: &[u8; 32], s: &[u8; 32], msg: &[u8], v: &mut Vec<Value>| {
+        let me = NewDevice::restore(&new_device.p256, sk).unwrap();
+        let offer = Offer::draw(&mut Script::one(s));
         let result = match aeyo_vault::pairing::open_pairing(&me, &offer, msg) {
             Ok(o) => json!({ "entry": hex(&o.entry), "member_name": hex(&o.member_name) }),
             Err(e) => json!({ "error": err_name(e) }),
         };
         v.push(json!({
-            "op": "open_pairing", "name": name, "sk_r": hex(sk), "m": hex(m), "s": hex(s), "message": hex(msg), "result": result,
+            "op": "open_pairing", "name": name, "sk_r": hex(sk), "s": hex(s), "message": hex(msg), "result": result,
         }));
     };
     let sk = &new_device.hpke_sk;
-    open("the message above, opened by the new device", sk, &m, &s, &message, &mut v);
+    open("the message above, opened by the new device", sk, &s, &message, &mut v);
     let mut other_s = s;
     other_s[0] ^= 1;
-    open("another pairing secret", sk, &m, &other_s, &message, &mut v);
-    let mut other_m = m;
-    other_m[0] ^= 1;
-    open("another mailbox id", sk, &other_m, &s, &message, &mut v);
+    open("another pairing secret", sk, &other_s, &message, &mut v);
     let mut flipped = message.clone();
     flipped[40] ^= 1;
-    open("a ciphertext byte changed", sk, &m, &s, &flipped, &mut v);
-    open("another device's HPKE key", &w.c.hpke_sk, &m, &s, &message, &mut v);
-    open("longer than 4096 bytes", sk, &m, &s, &vec![0u8; 4097], &mut v);
-    open("shorter than an encapsulated key and a tag", sk, &m, &s, &message[..47], &mut v);
+    open("a ciphertext byte changed", sk, &s, &flipped, &mut v);
+    open("another device's HPKE key", &w.c.hpke_sk, &s, &message, &mut v);
+    open("longer than 4096 bytes", sk, &s, &vec![0u8; 4097], &mut v);
+    open("shorter than an encapsulated key and a tag", sk, &s, &message[..47], &mut v);
     let sealed = |plain: &[u8]| {
         let sealed =
             tools::seal_psk(&new_device.hpke_pk, &info, &[], plain, &s, &info, &mut Script::one(&ikm_e)).unwrap();
         [sealed.enc.as_slice(), &sealed.ciphertext].concat()
     };
+    // A message sealed with another mailbox id in its info and psk_id: the new device's own `m` is the one it opens by.
+    let other_info = aeyo_vault::pairing::pairing_info(&{
+        let mut other_m = m;
+        other_m[0] ^= 1;
+        other_m
+    });
+    let other_sealed = {
+        let sealed =
+            tools::seal_psk(&new_device.hpke_pk, &other_info, &[], &plain, &s, &other_info, &mut Script::one(&ikm_e))
+                .unwrap();
+        [sealed.enc.as_slice(), &sealed.ciphertext].concat()
+    };
+    open("a message sealed with another mailbox id", sk, &s, &other_sealed, &mut v);
     let with = |f: &dyn Fn(&mut Vec<u8>)| {
         let mut p = plain.clone();
         f(&mut p);
         sealed(&p)
     };
     let name_at = plain.len() - 65;
-    open("a plaintext shorter than its fixed fields", sk, &m, &s, &sealed(&plain[..20]), &mut v);
-    open("version 2", sk, &m, &s, &with(&|p| p[0] = 2), &mut v);
-    open("an entry length that overruns the plaintext", sk, &m, &s, &with(&|p| p[2] += 1), &mut v);
-    open("a byte after the member name", sk, &m, &s, &with(&|p| p.push(0)), &mut v);
-    open("a member name of length 0", sk, &m, &s, &with(&|p| p[name_at] = 0), &mut v);
+    open("a plaintext shorter than its fixed fields", sk, &s, &sealed(&plain[..20]), &mut v);
+    open("version 2", sk, &s, &with(&|p| p[0] = 2), &mut v);
+    open("an entry length that overruns the plaintext", sk, &s, &with(&|p| p[2] += 1), &mut v);
+    open("a byte after the member name", sk, &s, &with(&|p| p.push(0)), &mut v);
+    open("a member name of length 0", sk, &s, &with(&|p| p[name_at] = 0), &mut v);
     open(
         "a member name that is not UTF-8",
         sk,
-        &m,
         &s,
         &with(&|p| {
             p[name_at] = 2;
@@ -1825,7 +1845,6 @@ fn pairing_vectors(w: &World) -> Value {
     open(
         "a member name with a zero byte",
         sk,
-        &m,
         &s,
         &with(&|p| {
             p[name_at] = 3;
@@ -1833,7 +1852,7 @@ fn pairing_vectors(w: &World) -> Value {
         }),
         &mut v,
     );
-    open("a member name whose padding is not zeros", sk, &m, &s, &with(&|p| p[name_at + 64] = 1), &mut v);
+    open("a member name whose padding is not zeros", sk, &s, &with(&|p| p[name_at + 64] = 1), &mut v);
 
     // The pairing check: six digits from s and the entry's hash.
     let check_case = |name: &str, s: &[u8; 32], entry_bytes: &[u8], v: &mut Vec<Value>| {
@@ -1880,9 +1899,11 @@ fn anchor_vectors(w: &World) -> Value {
     let code_of = |label: &str| Code::generate(&mut Script::one(&seed::<25>(label)));
     let mut v = vec![];
 
-    // A log of the service's own, under the same vault id: its genesis, then a change that adds a device it holds.
+    // A log of the service's own, under the vault id its own code derives: its genesis, then a change that adds a device
+    // it holds. Under the person's vault id it cannot have a genesis, since that id derives from the person's R.
     let svc_code = code("anchor service code");
-    let mut svc = Chain::new(w.vault_id);
+    let mut svc = Chain::new(&svc_code);
+    let svc_vault_id = *svc.state().vault_id();
     let mut g = spec(Kind::Genesis, Who::Code(&svc_code), "svc 1");
     g.new_code = Some(&svc_code);
     g.added = Some(&w.d);
@@ -1893,6 +1914,12 @@ fn anchor_vectors(w: &World) -> Value {
     c.added = Some(&w.x);
     c.name = b"service's second".to_vec();
     svc.push(&c);
+    // A fork of the real log at index 1: A adds the device X instead of B.
+    let mut f1 = spec(Kind::Change, Who::Device(&w.a), "fork 2");
+    f1.previous = Some(secret("1"));
+    f1.added = Some(&w.x);
+    f1.name = b"fork one".to_vec();
+    let fork1 = build(&st[1], &f1).encode();
     // A fork of the real log at index 2: B adds the device X instead of C.
     let mut f = spec(Kind::Change, Who::Device(&w.b), "fork 3");
     f.previous = Some(secret("2"));
@@ -1901,17 +1928,17 @@ fn anchor_vectors(w: &World) -> Value {
     let fork2 = build(&st[2], &f).encode();
 
     // A vault whose R is the service's and whose RH is the person's, which the log has made public: only R anchors.
-    let mixed = vec![edited(&tools::empty_state(w.vault_id), &g, |e| e.head.new_code_hpke = *w.code1.rh_public())];
-    let fold = |name: &str, entries: &[Vec<u8>], anchor: A, v: &mut Vec<Value>| {
+    let mixed = vec![edited(&State::new_vault(&svc_code), &g, |e| e.head.new_code_hpke = *w.code1.rh_public())];
+    let fold_in = |vault_id: [u8; 16], name: &str, entries: &[Vec<u8>], anchor: A, v: &mut Vec<Value>| {
         let slices: Vec<&[u8]> = entries.iter().map(Vec::as_slice).collect();
         let (anchor_json, got) = match anchor {
             A::Entry(index, hash) => (
                 json!({ "entry": { "index": index, "hash": hex(&hash) } }),
-                State::fold(w.vault_id, &slices, &log::Anchor::Entry { index, hash }),
+                State::fold(vault_id, &slices, &log::Anchor::Entry { index, hash }),
             ),
             A::Code(label) => (
                 json!({ "code": code_of(label).display() }),
-                State::fold(w.vault_id, &slices, &log::Anchor::Code(&code_of(label).derive())),
+                State::fold(vault_id, &slices, &log::Anchor::Code(&code_of(label).derive())),
             ),
         };
         let result = match got {
@@ -1919,10 +1946,12 @@ fn anchor_vectors(w: &World) -> Value {
             Err(stop) => json!({ "stop": { "at": stop.at, "reason": format!("{:?}", stop.reason) } }),
         };
         v.push(json!({
-            "op": "fold", "name": name, "vault_id": hex(&w.vault_id),
+            "op": "fold", "name": name, "vault_id": hex(&vault_id),
             "entries": entries.iter().map(|b| hex(b)).collect::<Vec<_>>(), "anchor": anchor_json, "result": result,
         }));
     };
+    let fold =
+        |name: &str, entries: &[Vec<u8>], anchor: A, v: &mut Vec<Value>| fold_in(w.vault_id, name, entries, anchor, v);
     let h = |i: usize| hash(&by[i]);
     fold(
         "an entry anchor, held by the log at its index: the fold is the state after it",
@@ -1934,7 +1963,7 @@ fn anchor_vectors(w: &World) -> Value {
     fold("an entry anchor at the genesis: a writer's own first entry", &by[..1], A::Entry(0, h(0)), &mut v);
     fold(
         "a log that chains to another head under the anchor's entry: the fold stops at it, broken",
-        &[svc.bytes[0].clone(), svc.bytes[1].clone(), by[2].clone()],
+        &[by[0].clone(), fork1.clone(), by[2].clone()],
         A::Entry(2, h(2)),
         &mut v,
     );
@@ -1970,13 +1999,21 @@ fn anchor_vectors(w: &World) -> Value {
         A::Code("log code one"),
         &mut v,
     );
-    fold(
-        "a code anchor: a vault the service built, with an R of its own, under the person's vault id",
+    fold_in(
+        svc_vault_id,
+        "a code anchor: a vault the service built, with an R and a vault id of its own",
         &svc.bytes,
         A::Code("log code one"),
         &mut v,
     );
     fold(
+        "a log the service built, under the person's vault id: its genesis names another vault, so the fold stops there",
+        &svc.bytes,
+        A::Code("log code one"),
+        &mut v,
+    );
+    fold_in(
+        svc_vault_id,
         "a code anchor: a vault with the service's R and the person's RH is not the person's",
         &mixed,
         A::Code("log code one"),
@@ -1985,9 +2022,8 @@ fn anchor_vectors(w: &World) -> Value {
     fold("a code anchor: an empty log installs no R", &[], A::Code("log code one"), &mut v);
 
     // What the new device does on the entry its pairing message carried: B joins on the entry A wrote, C on B's.
-    let me_json =
-        |me: &NewDevice| json!({ "id": hex(me.id()), "p256": hex(me.p256()), "hpke_secret": hex(me.hpke_secret()) });
-    let me_of = |d: &Dev| NewDevice::restore(d.id, &d.p256, &d.hpke_sk).unwrap();
+    let me_json = |me: &NewDevice| json!({ "p256": hex(me.p256()), "hpke_secret": hex(me.hpke_secret()) });
+    let me_of = |d: &Dev| NewDevice::restore(&d.p256, &d.hpke_sk).unwrap();
     let join = |name: &str, me: &NewDevice, log: &[&Vec<u8>], entry: &[u8], v: &mut Vec<Value>| {
         let slices: Vec<&[u8]> = log.iter().map(|b| b.as_slice()).collect();
         let result = match aeyo_vault::pairing::join(&slices, entry, me) {
@@ -2032,22 +2068,15 @@ fn anchor_vectors(w: &World) -> Value {
     join("a genesis, not a change", &mb, &honest, &by[0], &mut v);
     join("a change that adds no device", &mb, &honest, &by[3], &mut v);
     join(
-        "the added device has another id",
-        &NewDevice::restore(w.x.id, &w.b.p256, &w.b.hpke_sk).unwrap(),
-        &honest,
-        &by[1],
-        &mut v,
-    );
-    join(
         "the added device has another P-256 key",
-        &NewDevice::restore(w.b.id, &w.x.p256, &w.b.hpke_sk).unwrap(),
+        &NewDevice::restore(&w.x.p256, &w.b.hpke_sk).unwrap(),
         &honest,
         &by[1],
         &mut v,
     );
     join(
         "the added device has another HPKE key",
-        &NewDevice::restore(w.b.id, &w.b.p256, &w.x.hpke_sk).unwrap(),
+        &NewDevice::restore(&w.b.p256, &w.x.hpke_sk).unwrap(),
         &honest,
         &by[1],
         &mut v,
@@ -2085,9 +2114,9 @@ fn anchor_vectors(w: &World) -> Value {
     join("the name, a byte changed", &mb, &[&by[0], &tampered_name], &tampered_name, &mut v);
     // The attack the anchor stops: the service serves the real entry on top of a log of its own.
     join(
-        "a log of the service's own under the real entry: its head is not the entry's prev",
+        "a log of the service's own under the real entry: its head, a fork at index 1, is not the entry's prev",
         &mc,
-        &[&svc.bytes[0], &svc.bytes[1], &by[2]],
+        &[&by[0], &fork1, &by[2]],
         &by[2],
         &mut v,
     );
@@ -2100,7 +2129,7 @@ fn anchor_vectors(w: &World) -> Value {
 
     file(
         "anchor",
-        "§6.5, §7 step 5, §8.3 step 3: a device that holds no state of its own trusts a log only from an anchor it holds. 'fold' folds 'entries' from the first and gives the state, or where it stops and why (broken, unknown, or unanchored: every entry passes and the log does not hold the anchor). An 'entry' anchor is an index and a hash: the log must hold that entry there; a 'code' anchor is a typed code: the last R the log installs must be the one it derives. 'join' is a new device's one call on the entry its pairing message carried: it folds 'log' through the entry, which is the anchor, then checks the entry adds this device with its id and both keys, and opens its slot, the previous secret and the name; the result is the state after the entry and what it opened, or the refusal.",
+        "§6.5, §7 step 5, §8.3 step 3: a device that holds no state of its own trusts a log only from an anchor it holds. 'fold' folds 'entries' from the first and gives the state, or where it stops and why (broken, unknown, or unanchored: every entry passes and the log does not hold the anchor). An 'entry' anchor is an index and a hash: the log must hold that entry there; a 'code' anchor is a typed code: the last R the log installs must be the one it derives. 'join' is a new device's one call on the entry its pairing message carried: it folds 'log' through the entry, which is the anchor, then checks the entry adds this device with both its keys (its id follows from its P-256 key), and opens its slot, the previous secret and the name; the result is the state after the entry and what it opened, or the refusal.",
         v,
     )
 }

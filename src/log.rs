@@ -9,11 +9,10 @@ use crate::{
     ecdsa, eddsa,
     entry::{self, Actor, CODE_ID, Entry, Kind, MAX_MEMBERS, ParseError},
     envelope::hash,
-    keys,
+    ids, keys,
     recovery::Derived,
     slot::{self, Reader, SecretRefusal},
 };
-use rand_core::CryptoRng;
 use std::collections::BTreeMap;
 
 /// A device in the membership.
@@ -37,7 +36,7 @@ pub struct CodeKeys {
 /// **A device holds a log's bytes and its head's hash, never a `State`:** it persists the entries it has and the hash of
 /// the last it applied, and on a restart folds them again from that anchor (`State::fold`). A `State` is made only by
 /// an anchored fold, a member's verdict (`Outcome::Apply`), the writer's own entry (`writer::Written`), or the empty log
-/// of a vault the crate draws (`State::new_vault`); nothing builds one from fields.
+/// of a vault its code names (`State::new_vault`); nothing builds one from fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct State {
     pub(crate) vault_id: [u8; 16],
@@ -63,12 +62,10 @@ pub struct State {
 }
 
 impl State {
-    /// The empty log of a vault whose id the crate draws (§3: random, linked to nothing else): the state a genesis is
-    /// written on.
-    pub fn new_vault(rng: &mut impl CryptoRng) -> State {
-        let mut vault_id = [0u8; 16];
-        rng.fill_bytes(&mut vault_id);
-        State::new(vault_id)
+    /// The empty log of the vault the code's first R names (§6.2: the vault id is `ids::vault_id(R)`): the state a
+    /// genesis is written on.
+    pub fn new_vault(code: &Derived) -> State {
+        State::new(ids::vault_id(code.r_public()))
     }
 
     pub(crate) fn new(vault_id: [u8; 16]) -> State {
@@ -149,7 +146,7 @@ impl State {
         let mut members: Vec<Member> =
             self.members.iter().filter(|m| !entry.head.removed.contains(&m.id)).copied().collect();
         if let Some(a) = &entry.head.added {
-            members.push(Member { id: a.id, p256: a.p256, hpke: a.hpke });
+            members.push(Member { id: *a.id(), p256: a.p256, hpke: a.hpke });
         }
         members.sort_by_key(|m| m.id);
         members
@@ -177,7 +174,7 @@ impl State {
             }
         }
         if let Some(a) = &head.added {
-            next.listed_ids.push(a.id);
+            next.listed_ids.push(*a.id());
             next.listed_p256.push(a.p256);
             next.added_in.push(next.generation);
             next.removed_in.push(None);
@@ -323,10 +320,10 @@ pub enum Forbidden {
     /// The code proof does not verify under the new R.
     CodeProofInvalid,
     RemovedNotMember,
-    /// The added device's id was listed before.
+    /// The id the added device's P-256 key derives was listed before (§6.4). A key listed before gives a listed id, so
+    /// this one lookup is the rule's "id and key never listed" for both: it refuses a key again, and a different key
+    /// whose id collides.
     AddedIdListed,
-    /// The added device's P-256 key was listed before.
-    AddedKeyListed,
     TooManyMembers,
 }
 
@@ -335,6 +332,8 @@ pub enum Forbidden {
 pub enum Invalid {
     Malformed(ParseError),
     VaultMismatch,
+    /// Genesis whose vault id is not the one the R it sets derives (§6.2).
+    VaultIdNotDerived,
     /// Genesis at an index other than the first, or a change or erase as the first entry.
     KindNotExpected,
     /// The entry's generation is not the current one (`1` for genesis).
@@ -351,7 +350,6 @@ pub enum Invalid {
     RemovedNotAscending,
     /// The slot labels are not exactly the members after the entry and the code, in ascending order.
     SlotLabels,
-    AddedIdZero,
     AddedP256Invalid,
     AddedHpkeInvalid,
     /// A new RH is not a valid X25519 key (§4.4).
@@ -523,13 +521,8 @@ fn forbidden(state: &State, entry: &Entry, party: &Party, signed: bool) -> Optio
     if head.removed.iter().any(|id| !state.members.iter().any(|m| m.id == *id)) {
         return Some(Forbidden::RemovedNotMember);
     }
-    if let Some(a) = &head.added {
-        if state.listed_ids.contains(&a.id) {
-            return Some(Forbidden::AddedIdListed);
-        }
-        if state.listed_p256.contains(&a.p256) {
-            return Some(Forbidden::AddedKeyListed);
-        }
+    if head.added.as_ref().is_some_and(|a| state.listed_ids.contains(a.id())) {
+        return Some(Forbidden::AddedIdListed);
     }
     if state.members_after(entry).len() > MAX_MEMBERS {
         return Some(Forbidden::TooManyMembers);
@@ -584,10 +577,10 @@ fn invalid_entry(state: &State, entry: &Entry, code_key_held: &dyn Fn(&[u8; 32])
     if head.removed.windows(2).any(|w| w[0] >= w[1]) {
         return Some(Invalid::RemovedNotAscending);
     }
+    if head.kind == Kind::Genesis && head.vault_id != ids::vault_id(&head.new_code_sign) {
+        return Some(Invalid::VaultIdNotDerived);
+    }
     if let Some(a) = &head.added {
-        if a.id == CODE_ID {
-            return Some(Invalid::AddedIdZero);
-        }
         if keys::validate_p256_uncompressed(&a.p256).is_err() {
             return Some(Invalid::AddedP256Invalid);
         }
@@ -752,7 +745,7 @@ pub fn open_log(vault_id: [u8; 16], entries: &[&[u8]], anchor: &Anchor, reader: 
             Some(k) => Some(slot::open_name_of(entry, k).map_err(|refusal| OpenStop::Secret { at, refusal })?),
             None => None,
         };
-        devices.push(LoggedDevice { id: added.id, name, added_by: entry.head.actor });
+        devices.push(LoggedDevice { id: *added.id(), name, added_by: entry.head.actor });
     }
     Ok(OpenLog { state, keys: keys.into_values().collect(), devices })
 }

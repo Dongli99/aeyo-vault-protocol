@@ -172,7 +172,11 @@ fn wire_vectors() -> Value {
     v.push(refused("created", "nine bytes", &[0; 9], "WireTrailingBytes"));
 
     // a lookup request
-    let (d0, d1): (Vec<u8>, Vec<u8>) = (stream("wire lookup d 0", 16), stream("wire lookup d 1", 16));
+    // The pairs ascend by d then n (§13.3), so the two ids are taken in order.
+    let (mut d0, mut d1): (Vec<u8>, Vec<u8>) = (stream("wire lookup d 0", 16), stream("wire lookup d 1", 16));
+    if d0 > d1 {
+        std::mem::swap(&mut d0, &mut d1);
+    }
     let lookup = [vec![2], d0.clone(), be::<8>(5), d1.clone(), be::<8>(u64::MAX)].concat();
     v.push(positive(
         "lookup",
@@ -210,10 +214,29 @@ fn wire_vectors() -> Value {
         "WireTrailingBytes",
     ));
     v.push(refused("lookup", "a byte after the last pair", &[lookup.clone(), vec![0]].concat(), "WireTrailingBytes"));
+    v.push(positive(
+        "lookup",
+        "one d with two numbers, ascending: d then n is the order",
+        json!({ "pairs": [{ "d": hex(&d0), "n": "5" }, { "d": hex(&d0), "n": "6" }, { "d": hex(&d1), "n": "1" }] }),
+        &[vec![3], d0.clone(), be::<8>(5), d0.clone(), be::<8>(6), d1.clone(), be::<8>(1)].concat(),
+    ));
+    let order = |pairs: &[(&Vec<u8>, u64)]| {
+        [vec![pairs.len() as u8], pairs.iter().flat_map(|(d, n)| [(*d).clone(), be::<8>(*n)].concat()).collect()]
+            .concat()
+    };
+    v.push(refused("lookup", "the ids descend", &order(&[(&d1, 1), (&d0, 2)]), "WireLookupOrder"));
+    v.push(refused("lookup", "one id, the numbers descend", &order(&[(&d0, 6), (&d0, 5)]), "WireLookupOrder"));
+    v.push(refused("lookup", "a pair repeated: the order is strict", &order(&[(&d0, 5), (&d0, 5)]), "WireLookupOrder"));
+    v.push(refused(
+        "lookup",
+        "the numbers ascend but the ids descend after them",
+        &order(&[(&d0, 9), (&d1, 1), (&d0, 10)]),
+        "WireLookupOrder",
+    ));
 
     file(
         "wire",
-        "§13.3: the bodies the endpoints name. A 'head', 'entries', 'page', 'conflict' (a batch's 409), 'created' (a 201's number) or 'lookup' (the request) has its 'fields' and its 'body'; an encoder given the fields writes the body, and a parser given the body reads the fields. Numbers are decimal strings, since a u64 does not fit a JSON number. A '<op>_refused' vector is a body a parser refuses, with the Error variant: a body shorter than its structure, bytes after it, a lookup of no pair or of more than 64, or a conflict whose reason is neither 1 nor 2.",
+        "§13.3: the bodies the endpoints name. A 'head', 'entries', 'page', 'conflict' (a batch's 409), 'created' (a 201's number) or 'lookup' (the request) has its 'fields' and its 'body'; an encoder given the fields writes the body, and a parser given the body reads the fields. Numbers are decimal strings, since a u64 does not fit a JSON number. A '<op>_refused' vector is a body a parser refuses, with the Error variant: a body shorter than its structure, bytes after it, a lookup of no pair or of more than 64, a lookup whose pairs do not strictly ascend by d then n, or a conflict whose reason is neither 1 nor 2.",
         v,
     )
 }
@@ -227,25 +250,24 @@ fn compressed(d: &Dev) -> [u8; 33] {
 fn qr_text_vectors() -> Value {
     let mut v = vec![];
     let x = dev("X");
-    let nd = NewDevice::restore(x.id, &x.p256, &x.hpke_sk).unwrap();
-    let (s, m): ([u8; 32], [u8; 16]) =
-        (super::vecgen::seed("pairing secret s"), super::vecgen::seed("pairing mailbox m"));
-    let offer = Offer::draw(&mut Script::new([s.to_vec(), m.to_vec()]));
+    let nd = NewDevice::restore(&x.p256, &x.hpke_sk).unwrap();
+    let s: [u8; 32] = super::vecgen::seed("pairing secret s");
+    let offer = Offer::draw(&mut Script::one(&s));
 
     let encode = |name: &str, v: &mut Vec<Value>| {
         let text = pairing::qr_text(&nd, &offer, name).unwrap();
         v.push(json!({
-            "op": "qr_text", "name": format!("name {name:?}"), "device_id": hex(&x.id), "p256_compressed": hex(&compressed(&x)),
-            "hpke": hex(&x.hpke_pk), "s": hex(&s), "m": hex(&m), "device_name": hex(name.as_bytes()),
+            "op": "qr_text", "name": format!("name {name:?}"), "p256_compressed": hex(&compressed(&x)),
+            "hpke": hex(&x.hpke_pk), "s": hex(&s), "device_name": hex(name.as_bytes()),
             "text": text, "length": text.len(),
         }));
         text
     };
     let ordinary = encode("Xavi’s phone", &mut v);
     let longest = encode("abcdefghijklmnopqrstuvwx", &mut v);
-    assert_eq!(longest.len(), 225, "the prefix's 19 characters and 154 bytes' 206, within version 11-M's 251 bytes");
+    assert_eq!(longest.len(), 182, "the prefix's 19 characters and 122 bytes' 163, within version 10-M's 213 bytes");
     let shortest = encode("a", &mut v);
-    // A name of 3 bytes makes 133 bytes, which standard base64 pads.
+    // A name of 3 bytes makes 101 bytes, which standard base64 pads.
     let padded_name = encode("abc", &mut v);
 
     let parse = |name: &str, text: &str, v: &mut Vec<Value>| {
@@ -259,7 +281,7 @@ fn qr_text_vectors() -> Value {
         v.push(json!({ "op": "qr_text_parse", "name": name, "text": text, "result": result }));
     };
     parse("text as the writer makes it", &ordinary, &mut v);
-    parse("the longest text, 225 characters", &longest, &mut v);
+    parse("the longest text, 182 characters", &longest, &mut v);
     parse("the shortest text: a name of one byte", &shortest, &mut v);
     let replace = |text: &str, at: usize, c: char| {
         let mut chars: Vec<char> = text.chars().collect();
@@ -275,7 +297,16 @@ fn qr_text_vectors() -> Value {
         &format!("{}é{}", &ordinary[..pairing::QR_PREFIX.len() + 10], &ordinary[pairing::QR_PREFIX.len() + 12..]),
         &mut v,
     );
-    parse("226 characters, one more than a payload holds", &format!("{longest}A"), &mut v);
+    parse("183 characters, one more than a payload holds", &format!("{longest}A"), &mut v);
+    // The payload before the device id and `m` were dropped from it: 154 bytes, 225 characters.
+    let old_payload: Vec<u8> =
+        [&[1u8][..], &x.id, &compressed(&x), &x.hpke_pk, &s, &[0x4d; 16], b"abcdefghijklmnopqrstuvwx"].concat();
+    assert_eq!(old_payload.len(), 154);
+    parse(
+        "the old payload, 154 bytes with a device id and m: 225 characters",
+        &format!("{}{}", pairing::QR_PREFIX, b64::encode(&old_payload)),
+        &mut v,
+    );
     parse("a long text of the alphabet only", &format!("{}{}", pairing::QR_PREFIX, "A".repeat(1000)), &mut v);
     let body = &ordinary[pairing::QR_PREFIX.len()..];
     parse("the payload's base64url with no prefix", body, &mut v);
@@ -302,7 +333,7 @@ fn qr_text_vectors() -> Value {
 
     file(
         "qr-text",
-        "§7: the QR payload as the text a scanner returns: the prefix 'https://aeyo.app/p#' and the base64url without padding of the payload 'pairing.json' pins. 'qr_text' gives the device and the offer and the text, 'qr_text_parse' reads a text or refuses it. At most 225 characters: the prefix's 19 and a payload of 154 bytes' 206.",
+        "§7: the QR payload as the text a scanner returns: the prefix 'https://aeyo.app/p#' and the base64url without padding of the payload 'pairing.json' pins. 'qr_text' gives the device's keys and the offer and the text, 'qr_text_parse' reads a text or refuses it. At most 182 characters: the prefix's 19 and a payload of 122 bytes' 163.",
         v,
     )
 }

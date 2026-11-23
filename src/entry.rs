@@ -1,7 +1,7 @@
 //! §6.2: a membership-log entry's layout, its hash, the bytes its actor and its code proof sign, and its two sealed
 //! parts. This module only encodes and decodes. What may be written, and what a reader checks, is `log`.
 
-use crate::{Error, aead, derive, envelope::hash};
+use crate::{Error, aead, derive, envelope::hash, ids};
 
 pub const FORMAT_VERSION: u8 = 1;
 /// §6.3: at most 15 member devices, so at most 16 slots with the code's.
@@ -65,13 +65,25 @@ impl Actor {
     }
 }
 
-/// The device a change or a genesis adds.
+/// The device a change or a genesis adds. Its id is the one its P-256 key derives (§4.1) and the entry does not carry
+/// it, so the struct is made only by `new`, which derives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AddedDevice {
-    pub id: [u8; 16],
+    id: [u8; 16],
     /// SEC1 uncompressed.
     pub p256: [u8; 65],
     pub hpke: [u8; 32],
+}
+
+impl AddedDevice {
+    pub fn new(p256: [u8; 65], hpke: [u8; 32]) -> AddedDevice {
+        AddedDevice { id: ids::device_id(&p256), p256, hpke }
+    }
+
+    /// The id the P-256 key derives.
+    pub fn id(&self) -> &[u8; 16] {
+        &self.id
+    }
 }
 
 /// One HPKE seal of the new generation's secret to one recipient (§6.3).
@@ -116,7 +128,6 @@ impl Head {
             None => out.push(0),
             Some(a) => {
                 out.push(1);
-                out.extend_from_slice(&a.id);
                 out.extend_from_slice(&a.p256);
                 out.extend_from_slice(&a.hpke);
             }
@@ -217,7 +228,7 @@ impl Entry {
         let commitment = c.array()?;
         let added = match c.u8()? {
             0 => None,
-            1 => Some(AddedDevice { id: c.array()?, p256: c.array()?, hpke: c.array()? }),
+            1 => Some(AddedDevice::new(c.array()?, c.array()?)),
             _ => return Err(ParseError::AddedCountInvalid),
         };
         let removed_count = c.u8()?;

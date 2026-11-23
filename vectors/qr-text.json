@@ -1,81 +1,73 @@
 {
   "kind": "qr-text",
-  "about": "§7: the QR payload as the text a scanner returns: the prefix 'https://aeyo.app/p#' and the base64url without padding of the payload 'pairing.json' pins. 'qr_text' gives the device and the offer and the text, 'qr_text_parse' reads a text or refuses it. At most 225 characters: the prefix's 19 and a payload of 154 bytes' 206.",
+  "about": "§7: the QR payload as the text a scanner returns: the prefix 'https://aeyo.app/p#' and the base64url without padding of the payload 'pairing.json' pins. 'qr_text' gives the device's keys and the offer and the text, 'qr_text_parse' reads a text or refuses it. At most 182 characters: the prefix's 19 and a payload of 122 bytes' 163.",
   "vectors": [
     {
       "op": "qr_text",
       "name": "name \"Xavi’s phone\"",
-      "device_id": "09bd016504304e2cdb7f53bfc56ad870",
       "p256_compressed": "020ecfd858e689a1f4c40fc6516f001c44cec76e2930cd631ce4224ef3fbed7f20",
       "hpke": "63ec5a30ca1b605177c396474a46cb56ddce7c0e214c0bb3aa24e32c5e814166",
       "s": "5c0609ce4e4cb8bf97116f04853f9ef1b7627f80576ba8474e7a5cd5b64bdcdb",
-      "m": "cb2d3015de66474e1ffac6adcd04792c",
       "device_name": "58617669e28099732070686f6e65",
-      "text": "https://aeyo.app/p#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
-      "length": 211
+      "text": "https://aeyo.app/p#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NtYYXZp4oCZcyBwaG9uZQ",
+      "length": 169
     },
     {
       "op": "qr_text",
       "name": "name \"abcdefghijklmnopqrstuvwx\"",
-      "device_id": "09bd016504304e2cdb7f53bfc56ad870",
       "p256_compressed": "020ecfd858e689a1f4c40fc6516f001c44cec76e2930cd631ce4224ef3fbed7f20",
       "hpke": "63ec5a30ca1b605177c396474a46cb56ddce7c0e214c0bb3aa24e32c5e814166",
       "s": "5c0609ce4e4cb8bf97116f04853f9ef1b7627f80576ba8474e7a5cd5b64bdcdb",
-      "m": "cb2d3015de66474e1ffac6adcd04792c",
       "device_name": "6162636465666768696a6b6c6d6e6f707172737475767778",
-      "text": "https://aeyo.app/p#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eA",
-      "length": 225
+      "text": "https://aeyo.app/p#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NthYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3g",
+      "length": 182
     },
     {
       "op": "qr_text",
       "name": "name \"a\"",
-      "device_id": "09bd016504304e2cdb7f53bfc56ad870",
       "p256_compressed": "020ecfd858e689a1f4c40fc6516f001c44cec76e2930cd631ce4224ef3fbed7f20",
       "hpke": "63ec5a30ca1b605177c396474a46cb56ddce7c0e214c0bb3aa24e32c5e814166",
       "s": "5c0609ce4e4cb8bf97116f04853f9ef1b7627f80576ba8474e7a5cd5b64bdcdb",
-      "m": "cb2d3015de66474e1ffac6adcd04792c",
       "device_name": "61",
-      "text": "https://aeyo.app/p#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LGE",
-      "length": 194
+      "text": "https://aeyo.app/p#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3Nth",
+      "length": 151
     },
     {
       "op": "qr_text",
       "name": "name \"abc\"",
-      "device_id": "09bd016504304e2cdb7f53bfc56ad870",
       "p256_compressed": "020ecfd858e689a1f4c40fc6516f001c44cec76e2930cd631ce4224ef3fbed7f20",
       "hpke": "63ec5a30ca1b605177c396474a46cb56ddce7c0e214c0bb3aa24e32c5e814166",
       "s": "5c0609ce4e4cb8bf97116f04853f9ef1b7627f80576ba8474e7a5cd5b64bdcdb",
-      "m": "cb2d3015de66474e1ffac6adcd04792c",
       "device_name": "616263",
-      "text": "https://aeyo.app/p#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LGFiYw",
-      "length": 197
+      "text": "https://aeyo.app/p#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NthYmM",
+      "length": 154
     },
     {
       "op": "qr_text_parse",
       "name": "text as the writer makes it",
-      "text": "https://aeyo.app/p#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "text": "https://aeyo.app/p#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NtYYXZp4oCZcyBwaG9uZQ",
       "result": {
         "parsed": {
-          "device_id": "09bd016504304e2cdb7f53bfc56ad870",
+          "device_id": "ee5647d15e3dd9ef5ff7ef0392bc0fa0",
           "p256": "040ecfd858e689a1f4c40fc6516f001c44cec76e2930cd631ce4224ef3fbed7f20e77b8333d96c97d2dadb6ba5c833ee241d46b76fe5d6043f0639e06b3ca5bb7e",
           "hpke": "63ec5a30ca1b605177c396474a46cb56ddce7c0e214c0bb3aa24e32c5e814166",
           "s": "5c0609ce4e4cb8bf97116f04853f9ef1b7627f80576ba8474e7a5cd5b64bdcdb",
-          "m": "cb2d3015de66474e1ffac6adcd04792c",
+          "m": "997344d835a597af41b623674ad85d5d",
           "device_name": "58617669e28099732070686f6e65"
         }
       }
     },
     {
       "op": "qr_text_parse",
-      "name": "the longest text, 225 characters",
-      "text": "https://aeyo.app/p#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eA",
+      "name": "the longest text, 182 characters",
+      "text": "https://aeyo.app/p#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NthYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3g",
       "result": {
         "parsed": {
-          "device_id": "09bd016504304e2cdb7f53bfc56ad870",
+          "device_id": "ee5647d15e3dd9ef5ff7ef0392bc0fa0",
           "p256": "040ecfd858e689a1f4c40fc6516f001c44cec76e2930cd631ce4224ef3fbed7f20e77b8333d96c97d2dadb6ba5c833ee241d46b76fe5d6043f0639e06b3ca5bb7e",
           "hpke": "63ec5a30ca1b605177c396474a46cb56ddce7c0e214c0bb3aa24e32c5e814166",
           "s": "5c0609ce4e4cb8bf97116f04853f9ef1b7627f80576ba8474e7a5cd5b64bdcdb",
-          "m": "cb2d3015de66474e1ffac6adcd04792c",
+          "m": "997344d835a597af41b623674ad85d5d",
           "device_name": "6162636465666768696a6b6c6d6e6f707172737475767778"
         }
       }
@@ -83,14 +75,14 @@
     {
       "op": "qr_text_parse",
       "name": "the shortest text: a name of one byte",
-      "text": "https://aeyo.app/p#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LGE",
+      "text": "https://aeyo.app/p#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3Nth",
       "result": {
         "parsed": {
-          "device_id": "09bd016504304e2cdb7f53bfc56ad870",
+          "device_id": "ee5647d15e3dd9ef5ff7ef0392bc0fa0",
           "p256": "040ecfd858e689a1f4c40fc6516f001c44cec76e2930cd631ce4224ef3fbed7f20e77b8333d96c97d2dadb6ba5c833ee241d46b76fe5d6043f0639e06b3ca5bb7e",
           "hpke": "63ec5a30ca1b605177c396474a46cb56ddce7c0e214c0bb3aa24e32c5e814166",
           "s": "5c0609ce4e4cb8bf97116f04853f9ef1b7627f80576ba8474e7a5cd5b64bdcdb",
-          "m": "cb2d3015de66474e1ffac6adcd04792c",
+          "m": "997344d835a597af41b623674ad85d5d",
           "device_name": "61"
         }
       }
@@ -98,15 +90,15 @@
     {
       "op": "qr_text_parse",
       "name": "padding after a text that standard base64 would pad",
-      "text": "https://aeyo.app/p#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LGFiYw==",
+      "text": "https://aeyo.app/p#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NthYmM==",
       "result": {
-        "error": "Base64Character"
+        "error": "Base64Length"
       }
     },
     {
       "op": "qr_text_parse",
       "name": "a plus, which is standard base64's and not the url alphabet's",
-      "text": "https://aeyo.app/p#AQm9AWUEME+s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "text": "https://aeyo.app/p#AQIOz9hY5o+h9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NtYYXZp4oCZcyBwaG9uZQ",
       "result": {
         "error": "Base64Character"
       }
@@ -114,7 +106,7 @@
     {
       "op": "qr_text_parse",
       "name": "a slash, likewise",
-      "text": "https://aeyo.app/p#AQm9AWUEME/s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "text": "https://aeyo.app/p#AQIOz9hY5o/h9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NtYYXZp4oCZcyBwaG9uZQ",
       "result": {
         "error": "Base64Character"
       }
@@ -122,7 +114,7 @@
     {
       "op": "qr_text_parse",
       "name": "a space",
-      "text": "https://aeyo.app/p#AQm9AWUEME s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "text": "https://aeyo.app/p#AQIOz9hY5o h9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NtYYXZp4oCZcyBwaG9uZQ",
       "result": {
         "error": "Base64Character"
       }
@@ -130,15 +122,23 @@
     {
       "op": "qr_text_parse",
       "name": "a character that is not ASCII, in the same length",
-      "text": "https://aeyo.app/p#AQm9AWUEMEé239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "text": "https://aeyo.app/p#AQIOz9hY5oé9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NtYYXZp4oCZcyBwaG9uZQ",
       "result": {
         "error": "Base64Character"
       }
     },
     {
       "op": "qr_text_parse",
-      "name": "226 characters, one more than a payload holds",
-      "text": "https://aeyo.app/p#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eAA",
+      "name": "183 characters, one more than a payload holds",
+      "text": "https://aeyo.app/p#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NthYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3gA",
+      "result": {
+        "error": "QrTextTooLong"
+      }
+    },
+    {
+      "op": "qr_text_parse",
+      "name": "the old payload, 154 bytes with a device id and m: 225 characters",
+      "text": "https://aeyo.app/p#Ae5WR9FePdnvX_fvA5K8D6ACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbTU1NTU1NTU1NTU1NTU1NTWFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eA",
       "result": {
         "error": "QrTextTooLong"
       }
@@ -154,7 +154,7 @@
     {
       "op": "qr_text_parse",
       "name": "the payload's base64url with no prefix",
-      "text": "AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "text": "AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NtYYXZp4oCZcyBwaG9uZQ",
       "result": {
         "error": "QrNoPrefix"
       }
@@ -170,7 +170,7 @@
     {
       "op": "qr_text_parse",
       "name": "a prefix with no fragment marker",
-      "text": "https://aeyo.app/pAQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "text": "https://aeyo.app/pAQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NtYYXZp4oCZcyBwaG9uZQ",
       "result": {
         "error": "QrNoPrefix"
       }
@@ -178,7 +178,7 @@
     {
       "op": "qr_text_parse",
       "name": "a prefix of http",
-      "text": "http://aeyo.app/p#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "text": "http://aeyo.app/p#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NtYYXZp4oCZcyBwaG9uZQ",
       "result": {
         "error": "QrNoPrefix"
       }
@@ -186,7 +186,7 @@
     {
       "op": "qr_text_parse",
       "name": "a prefix in capitals",
-      "text": "HTTPS://AEYO.APP/P#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "text": "HTTPS://AEYO.APP/P#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NtYYXZp4oCZcyBwaG9uZQ",
       "result": {
         "error": "QrNoPrefix"
       }
@@ -194,7 +194,7 @@
     {
       "op": "qr_text_parse",
       "name": "a prefix of another host",
-      "text": "https://aeyo.ca/p#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "text": "https://aeyo.ca/p#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NtYYXZp4oCZcyBwaG9uZQ",
       "result": {
         "error": "QrNoPrefix"
       }
@@ -202,7 +202,7 @@
     {
       "op": "qr_text_parse",
       "name": "a prefix of another path",
-      "text": "https://aeyo.app/q#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "text": "https://aeyo.app/q#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NtYYXZp4oCZcyBwaG9uZQ",
       "result": {
         "error": "QrNoPrefix"
       }
@@ -210,7 +210,7 @@
     {
       "op": "qr_text_parse",
       "name": "the prefix twice",
-      "text": "https://aeyo.app/p#https://aeyo.app/p#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25l",
+      "text": "https://aeyo.app/p#https://aeyo.app/p#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NtYYXZp4oCZcyBwaG9uZQ",
       "result": {
         "error": "QrTextTooLong"
       }
@@ -218,15 +218,15 @@
     {
       "op": "qr_text_parse",
       "name": "a length one more than a multiple of 4",
-      "text": "https://aeyo.app/p#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob",
+      "text": "https://aeyo.app/p#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NtYYXZp4oCZcyBwaG9",
       "result": {
-        "error": "Base64Length"
+        "error": "Base64TrailingBits"
       }
     },
     {
       "op": "qr_text_parse",
       "name": "the last character carries a bit no byte uses",
-      "text": "https://aeyo.app/p#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eB",
+      "text": "https://aeyo.app/p#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NthYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h",
       "result": {
         "error": "Base64TrailingBits"
       }
@@ -234,7 +234,7 @@
     {
       "op": "qr_text_parse",
       "name": "a payload with a zero byte at the end of its name",
-      "text": "https://aeyo.app/p#AQm9AWUEME4s239Tv8Vq2HACDs_YWOaJofTED8ZRbwAcRM7HbikwzWMc5CJO8_vtfyBj7FowyhtgUXfDlkdKRstW3c58DiFMC7OqJOMsXoFBZlwGCc5OTLi_lxFvBIU_nvG3Yn-AV2uoR056XNW2S9zbyy0wFd5mR04f-satzQR5LFhhdmnigJlzIHBob25lAA",
+      "text": "https://aeyo.app/p#AQIOz9hY5omh9MQPxlFvABxEzsduKTDNYxzkIk7z--1_IGPsWjDKG2BRd8OWR0pGy1bdznwOIUwLs6ok4yxegUFmXAYJzk5MuL-XEW8EhT-e8bdif4BXa6hHTnpc1bZL3NtYYXZp4oCZcyBwaG9uZQA",
       "result": {
         "error": "NameHasZeroByte"
       }

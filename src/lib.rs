@@ -8,9 +8,8 @@
 //!
 //! | Function | Draws, in order |
 //! |---|---|
-//! | `log::State::new_vault` | the vault id (16) |
-//! | `pairing::NewDevice::generate` | the device id (16), the HPKE key's seed (32) |
-//! | `pairing::Offer::draw` | `s` (32), `m` (16) |
+//! | `pairing::NewDevice::generate` | the HPKE key's seed (32) |
+//! | `pairing::Offer::draw` | `s` (32) |
 //! | `recovery::Code::generate` | the 25 symbols' bytes (25) |
 //! | `writer::write` | `G_new` (32), then each slot's HPKE seed (32), the code's slot first, then the members' in ascending id; an erase draws nothing |
 //! | `pairing::seal_pairing` | the HPKE seed (32) |
@@ -49,6 +48,7 @@ pub mod error;
 pub mod hpke_seal;
 #[cfg(not(feature = "vectors"))]
 mod hpke_seal;
+pub mod ids;
 #[cfg(feature = "vectors")]
 pub mod keys;
 #[cfg(not(feature = "vectors"))]

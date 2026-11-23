@@ -83,19 +83,20 @@ fn the_headers_are_these_four_and_each_is_a_constant() {
 #[test]
 fn a_restored_offer_opens_the_message_a_drawn_one_was_sealed_for() {
     let w = world();
-    let x = NewDevice::restore(w.x.id, &w.x.p256, &w.x.hpke_sk).unwrap();
-    let drawn = Offer::draw(&mut Script::new([seed::<32>("restore s").to_vec(), seed::<16>("restore m").to_vec()]));
+    let x = NewDevice::restore(&w.x.p256, &w.x.hpke_sk).unwrap();
+    let drawn = Offer::draw(&mut Script::one(&seed::<32>("restore s")));
     let qr = pairing::parse_qr(&pairing::encode_qr(&x, &drawn, "Xavi’s phone").unwrap()).unwrap();
     let message =
         pairing::seal_pairing(&qr, &w.chain.bytes[1], b"Ada", &mut Script::one(&seed::<32>("restore ikm"))).unwrap();
 
-    // The device stored `s` and `m`, and is back after a restart.
-    let restored = Offer::restore(drawn.secret(), drawn.mailbox());
-    assert_eq!((restored.secret(), restored.mailbox()), (drawn.secret(), drawn.mailbox()));
+    // The device stored `s`, and is back after a restart; its mailbox id follows from its HPKE key.
+    let restored = Offer::restore(drawn.secret());
+    assert_eq!(restored, drawn);
+    assert_eq!(x.mailbox(), qr.mailbox());
     let opened = pairing::open_pairing(&x, &restored, &message).unwrap();
     assert_eq!((opened.entry, opened.member_name), (w.chain.bytes[1].clone(), b"Ada".to_vec()));
     // An offer with another `s` opens nothing.
-    let other = Offer::restore(&[9; 32], drawn.mailbox());
+    let other = Offer::restore(&[9; 32]);
     assert!(pairing::open_pairing(&x, &other, &message).is_err());
 }
 

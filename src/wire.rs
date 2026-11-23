@@ -172,11 +172,13 @@ pub fn parse_created(body: &[u8]) -> Result<u64, Error> {
     Ok(number)
 }
 
-/// A lookup's request body: `u8` count, 1 to 64, then that many of `d` 16 `‖ u64 n`.
+/// A lookup's request body: `u8` count, 1 to 64, then that many of `d` 16 `‖ u64 n`, strictly ascending by `d` then
+/// `n` (§13.3), so one set of pairs has one encoding.
 pub fn encode_lookup(pairs: &[([u8; 16], u64)]) -> Result<Vec<u8>, Error> {
     if !(1..=LOOKUP_MAX).contains(&pairs.len()) {
         return Err(Error::WireLookupCount);
     }
+    check_ascending(pairs)?;
     let mut out = vec![pairs.len() as u8];
     for (d, n) in pairs {
         out.extend_from_slice(d);
@@ -193,5 +195,13 @@ pub fn parse_lookup(body: &[u8]) -> Result<Vec<([u8; 16], u64)>, Error> {
     }
     let pairs = (0..count).map(|_| Ok((r.array()?, r.u64()?))).collect::<Result<Vec<_>, Error>>()?;
     r.finish()?;
+    check_ascending(&pairs)?;
     Ok(pairs)
+}
+
+fn check_ascending(pairs: &[([u8; 16], u64)]) -> Result<(), Error> {
+    if pairs.windows(2).any(|w| w[0] >= w[1]) {
+        return Err(Error::WireLookupOrder);
+    }
+    Ok(())
 }
