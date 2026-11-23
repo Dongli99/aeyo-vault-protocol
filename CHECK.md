@@ -21,8 +21,23 @@ them directly.
      On iOS, an app with its Local Network switch off goes past a proxy on your network, and shows no error.
    - They must not appear in any request to the vault service.
    - Anywhere else, they may appear only where you shared them. A shared cart's items go to the relay, by design.
-5. **Run this repo's inspector** over the vault requests. It is a standard-library Python script, published with the
-   reference implementation. It parses each request by `SPEC.md` §5, §6, §7 and §13, and checks that:
+5. **Export the vault requests as a HAR, and run this repo's inspector over it.** The inspector is
+   `tools/inspector.py`, a standard-library Python script (3.9 or later), published with the reference implementation:
+
+   ```
+   python3 tools/inspector.py capture.har
+   ```
+
+   - **The HAR export.** With mitmproxy, record while you use the app (`mitmdump -w capture.flows`, or `mitmproxy -w`),
+     then convert the recording: `mitmdump -nr capture.flows --set hardump=capture.har` (tested with mitmproxy 12.3).
+     Proxyman, Charles and a browser's developer tools export HAR too. **The inspector accepts a body only when the HAR
+     carries its bytes exactly,** which it checks against the size the HAR records; a body it cannot trust is counted as
+     unchecked, and never as passed.
+   - **It judges only the requests to the vault service's origin,** which it infers when exactly one host received
+     requests for a vault endpoint (`--origin HOST[:PORT]` names it otherwise), and it says how many other requests it
+     skipped. A capture with none to the vault service has not run the check, and the inspector exits with status 2.
+
+   It parses each request by `SPEC.md` §5, §6, §7 and §13, and checks that:
    - the clear fields are exactly those `SPEC.md` §3 lists;
    - each request carries exactly the headers `SPEC.md` §13.1 fixes, each with the same value on every install, an
      empty `Accept-Language`, and no cookie;
@@ -33,6 +48,22 @@ them directly.
    **The random fields carry nothing, and the inspector checks only their place and length:** each envelope's `r`,
    each log entry's commitment, every encapsulated key, and every signature and code proof. They look random by
    construction. Every other clear field it checks by value: ids against the log, numbers, counts, labels and sizes.
+
+   **What it prints.** Each check prints `checked N, violations M, unchecked K`, and the exit status is non-zero on any
+   violation. **`unchecked` is what it could not look at, never a pass:** a capture that starts after the log's first
+   entry cannot check device ids against the log, and a ciphertext under 32 bytes is not tested for randomness. The
+   list says why for each. A check that finds nothing in the capture to check says so.
+
+   **The randomness test, and its false-alarm rate.** Each ciphertext is tested alone, three ways: the balance of its
+   one-bits against a fair coin (Hoeffding's bound, which never understates a p-value); Pearson's chi-square on its
+   byte counts, two-sided, when it has 1,280 bytes or more; and whether zlib can save 8 bytes from it, which fewer than
+   2⁻⁵⁵ of all strings allow. With *M* p-values computed in a capture, each must fall below `0.001 / M`
+   (Bonferroni), so **an honest capture of any size raises a false alarm at most once in 1,000 captures** (`--alpha`
+   changes the rate). For a thousand envelopes, *M* is 2,000 and each p-value must fall below 5 × 10⁻⁷. The chi-square
+   p-value is the asymptotic one; against 10 million random 4,096-byte ciphertexts, and 3 million each of 1,280 and
+   8,192 bytes, it fell below 10⁻⁵ in 101, 33 and 26 of them (the rate predicts 100, 30 and 30), and below 10⁻⁶ in 8,
+   4 and 3 (10, 3 and 3). The tests find structure, such as zeros, text, a repeated block or plaintext JSON. A slight
+   bias in a short ciphertext, a 48-byte slot for one, is beyond them.
 
 ## What it proves, and what it does not
 
