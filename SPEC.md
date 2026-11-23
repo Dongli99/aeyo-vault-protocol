@@ -29,8 +29,9 @@ when they appear in capitals.
 
 **Notation.** Integers are unsigned and big-endian: `u8`, `u16`, `u32`, `u64`. `||` is concatenation, `H` is SHA-256,
 and `HKDF(salt, IKM, info, L)` is RFC 5869 HKDF with SHA-256, Extract then Expand, the same functions where written
-apart. base64url is RFC 4648 §5's, unpadded. "Zeros" are zero bytes. A label such as `"aeyo-vault/1 batch"` is its ASCII
-bytes, with no terminator.
+apart. base64url is RFC 4648 §5's, unpadded and canonical: the unused bits of its last character are zero (RFC 4648
+§3.5), and a reader refuses any other text, so no encoding carries a bit of its own. "Zeros" are zero bytes. A label
+such as `"aeyo-vault/1 batch"` is its ASCII bytes, with no terminator.
 
 ## 1. What this protocol does
 
@@ -53,7 +54,7 @@ form, and relaxes M5, M9 and M10. Each relaxed requirement is a door a later ver
 | | The merge layer requires | Version 1 |
 |---|---|---|
 | **M1** | Sealing takes a batch as opaque bytes, and opening gives them back intact or refuses them. Opening authenticates `d` as a member when the batch was written. A removed device's later batches are refused: this spec says which party refuses, and by what order. The order cannot come from inside a batch, since a removed device keeps every key it held. | **In a simpler form.** The service refuses every request of a removed device from the moment its removal lands (§10.1), so every batch of it that the service stored arrived before its removal. Members verify `d`'s signature under the key the log lists for it (§10.2). |
-| **M2** | Device ids: 16 random bytes, fixed for a device's membership and never reused, known to every member through the log. A restored or cloned install is a new device. A batch under a seen `(d, n)` that holds other bytes is reported, and this layer says what follows. | As stated (§4.1). The service refuses a second, different batch at one `(d, n)`, so a clone surfaces at upload, and the install refused pairs again (§10.3). |
+| **M2** | Device ids: 16 random bytes, fixed for a device's membership and never reused, known to every member through the log. A restored or cloned install is a new device. A batch under a seen `(d, n)` that holds other bytes is reported, and this layer says what follows. | As stated, with each id derived from its device's P-256 key (§4.1): it looks random, and the service refuses an id or key listed before. The service refuses a second, different batch at one `(d, n)`, so a clone surfaces at upload, and the install refused pairs again (§10.3). |
 | **M3** | A time in milliseconds that the service attests; how a device verifies that the service stated it and that it is fresh; and an attestation held before a device's first write. | As stated, with M10 relaxed (§9). |
 | **M4** | No key for identifiers: the merge layer needs no secret beyond what sealing uses. | As stated. |
 | **M5** | A way to fetch author `d`'s batch `n`, and a way to see that the service withheld or rolled back a batch. | **Relaxed.** A device fetches `(d, n)` (§10.2). Seeing withholding or rollback is not provided (§10.4). |
@@ -127,16 +128,16 @@ activity: which device, when, and how much. They never see what."*
 
 | It sees | Why it needs to | For how long |
 |---|---|---|
-| The vault id | To name the vault in every request. It is random, and linked to nothing else. | The vault's life, and the tombstone |
+| The vault id | To name the vault in every request. It is derived from the first code's public key, which the service holds anyway (§6.2), so it carries nothing and is linked to nothing else. | The vault's life, and the tombstone |
 | Which device made each request | To refuse a removed device the moment it is removed, and to enforce who may change the membership. | Each request |
 | When each request arrives, and what it asks for: its method, path and cursor, and any `(d, n)` it looks up | To serve it. It keeps what it stores in arrival order, so that a device resumes where it stopped and the log has one order. A cursor or a lookup shows how far a device has read. | As long as what the request stored |
-| The device list: each device's id and public keys, and when each was added or removed | To check each request's signature under its P-256 key, and to refuse a removed device. The HPKE keys are in the log because members wrap to them; the service never uses them. | The vault's life |
+| The device list: each device's id and public keys, and when each was added or removed | To check each request's signature under its P-256 key, and to refuse a removed device. Each id is derived from its device's P-256 key (§4.1), so it carries nothing of its own. The HPKE keys are in the log because members wrap to them; the service never uses them. | The vault's life |
 | When the membership changes, and whether the code acted: each log entry's clear part | It orders those changes, and checks each against who may make it. Only the code may replace the code (O2). The slots' labels let each device find its own slot. | The vault's life |
 | The code's two public keys | To accept the code's acts at any time, by R, and to find the vault at recovery. RH is in the log because members wrap to it; the service never uses it. | The vault's life |
 | Each batch's author, number and generation | The author is the device that made the request. The number lets it refuse a second, different batch at one place in an author's sequence, so a cloned install surfaces at once (§10.3), and serve a gap fill. The generation lets it refuse a batch sealed under a key a removed device holds. | Until erased |
 | How much each batch holds, as a padded size class | It stores the ciphertext. Padding to coarse classes keeps the size from telling what changed (§5.4). | Until erased |
 | Random values that carry nothing: each envelope's `r`, each entry's commitment, every encapsulated key, every signature and code proof | A device draws or computes each afresh, as a salt, a commitment, a key or a signature. The service stores them, and checks the signatures. By construction they look random, and tell nothing about content. | As long as what holds them |
-| That a pairing is under way, at a mailbox | The two devices share no other channel. It holds the sealed message for 10 minutes, then keeps the mailbox id and the message's hash, burned, for 24 hours, so that it cannot open again, and a resent message is answered as the first was (§7). | The message, 10 minutes; the id and the hash, 24 hours |
+| That a pairing is under way, at a mailbox | The two devices share no other channel. The mailbox id is derived from the new device's HPKE key (§7), so it carries nothing of its own. Once the entry that adds the device lands, the service can compute the mailbox id of every listed device, so it knows exactly which device each mailbox it still holds served, where before only the timing suggested it. It holds the sealed message for 10 minutes, then keeps the mailbox id and the message's hash, burned, for 24 hours, so that it cannot open again, and a resent message is answered as the first was (§7). | The message, 10 minutes; the id and the hash, 24 hours |
 | Recovery lookups by the code's public key | To find the vault for a code entered on a new install. A lookup that finds nothing shows a mistyped code. | Each request |
 | That a vault was erased | It drops every batch at once, and keeps the log as the tombstone, so that every device can verify the erase (§6.8). | The tombstone |
 | Each request's network address, time and headers | No request reaches it without an address. The headers are fixed, and the same for every install (§13.1). Under O5's remedy (b), it would see the relay's address instead (§11). | **The address is never written to disk** (O5, §11); the time and headers, as the request |
@@ -162,7 +163,14 @@ as neither (§6.3, §6.5). The exception is §2.3's: a removed device that lends
 **Why P-256:** it is the one curve the Secure Enclave (Apple, *Protecting keys with the Secure Enclave*) and StrongBox
 both bind to hardware. **The HPKE key is software:** the secret it guards is in memory anyway.
 
-**The device's state:** its id `d`, never zero, and next batch number; every batch signed and not yet sealed, and every
+**A device's id is derived from its signing key:** `d` is the first 16 bytes of `H("aeyo-vault/1 device id" || P)`,
+where `P` is its P-256 public key in SEC1 uncompressed form. A drawn id would be 128 bits the device chooses, which no
+member, service or traffic capture could check; a derived one is checked by the service and by every member at the entry
+that adds the device (§6.4), and neither the QR code nor the entry carries it (§6.2, §7). **Every pairing attempt and
+every new vault starts with new device keys,** so a derived id, and a mailbox id derived from the HPKE key (§7), is
+never used twice; the service still refuses an id or key listed before.
+
+**The device's state:** its id `d` and next batch number; every batch signed and not yet sealed, and every
 write not yet answered or found (§5.3, §13.3); a record `(d, n, batch hash, prev)` of every batch it has opened (§10.2);
 the envelopes it holds unapplied (§5.1); every generation's secret it holds, or derives again from its log and HPKE key;
 and its last attestation, with its monotonic instant and boot marker (§9). This state lives in storage excluded from
@@ -389,7 +397,7 @@ the actor's signature. Everything but the previous secret and the name is in the
 |---|---|---|
 | format version | 1 | `1` |
 | kind | 1 | §6.1 |
-| vault id | 16 | |
+| vault id | 16 | the first 16 bytes of `H("aeyo-vault/1 vault id" ‖ R)`, R being the code signing key genesis sets; every later entry repeats it, after the code is replaced too |
 | index | 8 | `u64`; `0` for genesis |
 | `prev` | 32 | `H` of the previous entry's full bytes; zeros for genesis |
 | generation | 4 | `u32`. For genesis, `1`. For a change, the generation it closes, `g`, so it starts `g + 1`. For an erase, the current generation. |
@@ -398,7 +406,7 @@ the actor's signature. Everything but the previous secret and the name is in the
 | new code HPKE key | 32 | the public key of RH (§8.2), under the same rule |
 | commitment | 32 | the new generation's `commit` (§4.2), in genesis and change; zeros in an erase |
 | added count | 1 | `0` or `1`; `1` in genesis; `0` in an erase |
-| added device | 113 | when the added count is 1: device id 16; P-256 public key 65 (SEC1 uncompressed); HPKE public key 32 |
+| added device | 97 | when the added count is 1: P-256 public key 65 (SEC1 uncompressed); HPKE public key 32. Its id is the one the P-256 key derives (§4.1), and is not carried |
 | removed count | 1 | `0` in genesis and erase |
 | removed devices | 16 each | device ids, in strictly ascending bytewise order |
 | slot count | 1 | in genesis and change, the members after the entry plus one, for the code; `0` in an erase |
@@ -450,7 +458,7 @@ to see (§3), so it alone is sealed, and padded so that its length tells nothing
 | **It continues the head** | Its index is the head's plus one, its `prev` is the head's hash, and its vault id is the one in the request's path. Genesis comes only through `POST /vaults`, and nothing follows an erase. |
 | **Its generation** | The current one, whoever writes it. |
 | **Its layout** | §6.2's: the counts match the fields, the fields §6.2 makes zero are zero, and in genesis and change the slot labels are exactly the members after the entry and the code's, in order. |
-| **Its keys** | The added device's id is not zero; its P-256 key is a point of the curve other than the identity, in SEC1 uncompressed form; its HPKE key and any new RH are valid X25519 keys (§4.4); a new R is held by no vault. |
+| **Its keys** | In genesis, the vault id is the one the R it sets derives (§6.2). The added device's P-256 key is a point of the curve other than the identity, in SEC1 uncompressed form; its HPKE key and any new RH are valid X25519 keys (§4.4); a new R is held by no vault. |
 | **Its actor** | The party that authenticated the request (§13.2): a current device, or the code. Its signature verifies under that device's P-256 key from the device list, or under R, by §4.5's rules; genesis's, under the R it sets. |
 | **Its authority** | Only an entry by the code sets new code keys (O2), and then sets both, with a code proof that verifies under the new R; every removed device is a member; the added device's id and P-256 key were never listed before; and at most 15 members remain. |
 
@@ -527,46 +535,48 @@ cannot be replayed, and is checked by the service and every member. **It is fina
 
 **The new device shows the code, and a member scans it.**
 
-1. **The new device generates** its signing key, HPKE key and device id (§4.1), a 32-byte pairing secret `s`, and a
-   16-byte mailbox id `m`, and opens mailbox `m` with a `GET`, which answers `204` at once.
+1. **The new device generates** its signing key, its HPKE key and a 32-byte pairing secret `s`. Its device id follows
+   from the signing key (§4.1), and its mailbox id `m` is the first 16 bytes of `H("aeyo-vault/1 mailbox" || its HPKE
+   public key)`. Each code it shows has keys never shown before, so each opens a mailbox of its own (§4.1). It opens
+   mailbox `m` with a `GET`, which answers `204` at once.
 2. **Once that answer has come, it shows a QR code,** whose payload is the text `https://aeyo.app/p#` followed by the
    base64url text of these bytes, in order:
 
    | Field | Size | Meaning |
    |---|---|---|
    | version | 1 | `1` |
-   | device id | 16 | |
    | P-256 public key | 33 | SEC1 compressed |
    | HPKE public key | 32 | X25519 |
    | `s` | 32 | |
-   | `m` | 16 | |
    | device name | 1 to 24 | UTF-8 with no zero byte, cut on a character boundary: the rest of the payload |
 
-   That is at most 154 bytes, 206 characters as base64url and 225 with the prefix, which a scanner returns whole where
-   the bytes hold zeros. **The QR code uses error-correction level M,** at which a version-11 code in byte mode holds
-   251 bytes. **The prefix makes the code a link,** so a member's own camera opens the app at the act that adds a
-   device. The bytes follow the `#`, a URL's fragment, which a browser never sends: a phone without the app that opens
-   the link sends aeyo.app none of them.
-3. **The member scans it.** It refuses a text that does not start with the prefix, a code whose HPKE key is not a
-   valid X25519 key (§4.4), whose P-256 key does not decompress to a valid point (§4.6), or whose version or name breaks
-   the table above, and tells the person the pairing failed. Otherwise it shows the device's name, asks for its owner's authentication, and writes the change entry that
-   adds the device, with the QR code's name and the uncompressed key (§6.6). If the service refuses that entry, the
-   member tells the person that the pairing failed; nothing was added, so there is nothing to undo.
-4. **Once that entry has landed, the member deposits a pairing message at mailbox `m`,** by `PUT /mailbox/{m}`, a write
-   (§13.3). A `5xx`, or no answer, is no answer, and the member resends. **Any answer but `201`** is a refusal: `409`,
-   someone else reached the mailbox first; `404`, the mailbox is closed. The member tells the person the pairing failed
-   and should be done again, and removes the device it just added, with the same confirmation as any removal (§6.7).
-   **On `201`, it shows the pairing check** (below), and offers to remove the device it added should the person find
-   that the new device shows another check, with the same confirmation.
+   That is at most 122 bytes, 163 characters as base64url and 182 with the prefix, which a scanner returns whole where
+   the bytes hold zeros. The device id and `m` are not in it: the member derives both from the keys (§4.1, step 1).
+   **The QR code uses error-correction level M,** at which a version-10 code in byte mode holds 213 bytes. **The prefix
+   makes the code a link,** so a member's own camera opens the app at the act that adds a device. The bytes follow the
+   `#`, a URL's fragment, which a browser never sends: a phone without the app that opens the link sends aeyo.app none
+   of them.
+3. **The member scans it.** It refuses a text that does not start with the prefix, a code whose HPKE key is not a valid
+   X25519 key (§4.4), whose P-256 key does not decompress to a valid point (§4.6), or whose version or name breaks the
+   table above, and tells the person the pairing failed. Otherwise it shows the device's name, asks for its owner's
+   authentication, and writes the change entry that adds the device, with the QR code's name and the uncompressed key
+   (§6.6). If the service refuses that entry, the member tells the person that the pairing
+   failed; nothing was added, so there is nothing to undo.
+4. **Once that entry has landed, the member deposits a pairing message at mailbox `m`,** which it derives from the QR
+   code's HPKE key, by `PUT /mailbox/{m}`, a write (§13.3). A `5xx`, or no answer, is no answer, and the member resends.
+   **Any answer but `201`** is a refusal: `409`, someone else reached the mailbox first; `404`, the mailbox is closed.
+   The member tells the person the pairing failed and should be done again, and removes the device it just added, with
+   the same confirmation as any removal (§6.7). **On `201`, it shows the pairing check** (below), and offers to remove
+   the device it added should the person find that the new device shows another check, with the same confirmation.
 5. **The new device collects the message from `m`, and opens it with `s`.** It opens its slot in the entry the message
    carries, checks the commitment, then opens the previous secret and the name, and checks that the entry adds it,
-   with its own id and both its public keys. It fetches the log and checks every entry through that one (§6.5): the log
+   with both its public keys. It fetches the log and checks every entry through that one (§6.5): the log
    must hold the entry at its index and hash, and the last entry before it must hash to its `prev`. **It writes, sends
    and seeds nothing yet:** it keeps the message with `s`, persisted, and shows the pairing check.
 6. **The person compares the two checks, and confirms on the new device that they match.** Only then does it join as
-   §6.6 says, and show the member's name. If the person says they differ, it discards the message, its keys and its
-   id, and pairs as a new device with a new QR code, as the entry that added it may have landed and an id is never
-   listed twice.
+   §6.6 says, and show the member's name. If the person says they differ, it discards the message and its keys, and
+   pairs as a new device with a new QR code, as the entry that added it may have landed and a key is never listed
+   twice.
 
 **The pairing check** is six decimal digits, shown as two groups of three: the first 8 bytes of
 `H("aeyo-vault/1 pairing check" || s || H(e))`, read as a `u64`, modulo 1,000,000, with leading zeros, where `e` is
@@ -594,8 +604,8 @@ minutes end, and never deletes it; one that finds none waits up to 30 seconds, t
 opens it answers at once. Then the service deletes the message, and keeps `m` burned for 24 hours, with its hash: a
 `GET` gets `410`, an identical `PUT` `201` (§13.3), any other `PUT` `404`. The new device shows its QR code, and keeps
 `s`, persisted, until the person confirms or declines the check (step 6) or a `GET` answers `410`. A `410` with no
-message held means it discards its keys and id and pairs as a new device, as the entry that added it may have landed
-and an id is never listed twice.
+message held means it discards its keys and pairs as a new device, as the entry that added it may have landed and a
+key is never listed twice.
 
 **Why the service cannot sit in the middle:** the keys came from the screen, and the message opens only with `s`, which
 only the QR code carried. The service sees neither, so it can neither slip in keys nor read or forge the message.
@@ -802,7 +812,7 @@ What these requests show the service is §3's table, which is the published clai
 | | |
 |---|---|
 | **Channel** | HTTPS, over TLS 1.3, to the vault service's origin. If O5 adopts it, each request is instead encapsulated with Oblivious HTTP (RFC 9458) and sent through the relay. The request inside is the same in both modes. |
-| **Paths and bodies** | Every path below is under `/v1`. **Path parameters** are base64url without padding: a vault id `{v}` and a mailbox id `{m}` are 22 characters, and the code's public key `{R}` is 43. **Query parameters** are decimal ASCII integers, with no sign and no leading zeros. **Bodies** are `application/octet-stream`: the binary structures of §5, §6 and §7, or the short lists below. A request with no body has an empty one. |
+| **Paths and bodies** | Every path below is under `/v1`. **Path parameters** are base64url without padding: a vault id `{v}` and a mailbox id `{m}` are 22 characters, and the code's public key `{R}` is 43. **Query parameters** are decimal ASCII integers, with no sign and no leading zeros. **A target holds no percent-encoding:** every character above is sent as itself, and the service refuses a target with a `%` (`400`). **Bodies** are `application/octet-stream`: the binary structures of §5, §6 and §7, or the short lists below. A request with no body has an empty one. |
 | **Headers** | A request carries these and no others, each with the same value on every install: `Host`; the four of the crate's `request::HEADERS`, `User-Agent: aeyo-vault/1`, `Accept: */*`, an empty `Accept-Language` and `Accept-Encoding: identity`; `Aeyo-Auth` where it is authenticated; `Content-Type: application/octet-stream` and `Content-Length` where it has a body; and the transport's own `Connection`. No cookie. Each platform adds a `User-Agent` of its own (OkHttp's names itself and its version), so the app sets it on every request. URLSession cannot omit `Accept-Language`, and an empty value says nothing. It adds `Cache-Control: no-cache` to a request whose cache policy reloads, so the app sets no cache policy and turns the cache off instead. |
 
 ### 13.2 Authenticating every request
@@ -838,12 +848,12 @@ carries** `Aeyo-Time`, the attested time in milliseconds since 1970-01-01T00:00:
 
 | Method and path | Auth | Request | Response | Errors |
 |---|---|---|---|---|
-| `POST /vaults` | the code | a genesis entry | `201` | `409`: the vault id holds another genesis. `400`: a malformed entry, or another vault holds this R. |
+| `POST /vaults` | the code | a genesis entry | `201` | `409`: the vault id holds another genesis. `400`: a malformed entry, a vault id its R does not derive, or another vault holds this R. |
 | `GET /vaults/{v}/log?from={i}` | a current device, or R; a removed device, up to the entry that removed it, also after an erase; after an erase, the devices that were members at the erase, and R | | `200`: entries from index `i` | `403`: no such vault, or no right to read it; to a device, a missing vault (§6.8) |
 | `POST /vaults/{v}/log` | the entry's actor: a current device, or R | one entry | `201`: `u64` index | `409`, with the head: does not continue the head. `403`: the actor or its authority fails. `400`: breaks another of §6.4's rules. `410`: erased. |
 | `POST /vaults/{v}/batches` | the device that is the envelope's `d` | one envelope (§5) | `201`: `u64` arrival sequence | `409`, with `u8` reason then, for reason `1`, the head: `1` the generation is not the current one, `2` `(d, n)` holds another envelope (§10.1). `403`, `400`, `410`. `413`: over the size limit. |
-| `GET /vaults/{v}/batches?after={seq}&limit={k}[&wait={s}]` | a current device, or R | | `200`: a page; with `wait`, held while it holds no news (below) | `403`, `410`. `400`: `limit` outside 1 to 256, or `wait` outside 1 to 30. |
-| `POST /vaults/{v}/batches/lookup` | a current device, or R | `u8` count, 1 to 64, then that many of `d` 16 `‖ u64 n` | `200`: a page | `403`, `410` |
+| `GET /vaults/{v}/batches?after={seq}[&wait=30]` | a current device, or R | | `200`: a page; with `wait`, held while it holds no news (below) | `403`, `410`. `400`: `wait` other than 30. |
+| `POST /vaults/{v}/batches/lookup` | a current device, or R | `u8` count, 1 to 64, then that many of `d` 16 `‖ u64 n`, strictly ascending by `d` then `n` | `200`: a page | `403`, `410`. `400`: not strictly ascending. |
 | `GET /recovery/{R}` | R | | `200`: the 16-byte vault id | `404`. `410`, with the vault id, after an erase (§6.8). |
 | `PUT /mailbox/{m}` | none | one pairing message, at most 4096 bytes (§7) | `201` | `409`: it holds another message. `404`: not open. `400`: too long. |
 | `GET /mailbox/{m}` | none | | `200`: the message, on every `GET` while open. `204`: none within 30 seconds, and at once for the `GET` that opens it. | `410`: burned (§7). |
@@ -859,14 +869,19 @@ page     = head || u16 count, then each as u64 arrival sequence || u32 length ||
 ```
 
 - **A log read** returns entries from `i` onward, as many as the service puts in one response, and at least one where
-  any exists. **A batch read** returns the batches whose arrival sequence is greater than `seq`, in ascending order,
-  at most `k`, with `k` from 1 to 256. **A lookup** returns the envelope stored at each `(d, n)` it names, and nothing
-  for one the service lacks. **A batch read may wait:** with `wait={s}`, an integer from 1 to 30 seconds, a read by a
-  device that finds no batch after `seq` stored by another device is held until another device stores one in this
-  vault or `s` seconds pass, and then answers the page as it stands, its own device's batches in it: the same body, the
-  head read with it. A read by R is held while no batch at all is after `seq`. A read with such a batch after `seq`, a
-  read without `wait`, and a reader that may not read (`403`, `410`) are answered at once. The target is signed with
-  `wait` in it (§13.2).
+  any exists. **A batch read** returns the batches whose arrival sequence is greater than `seq`, in ascending order, as
+  many as the service puts in one response, at most 256, and at least one where any exists; a read with `wait`, at most
+  one batch. The page's size is the service's, not a value the device chooses. **An empty page ends a read;** a short
+  one does not. **A lookup** returns the envelope stored at each `(d, n)` it names, and nothing for one the service
+  lacks.
+- **What a device names in a read:** a batch read's `after` is 0 or an arrival sequence a page gave it; a log read's
+  `from` is 0 or one past an index it holds; a lookup's `n` is at most the highest it has received from `d`, or, for its
+  own `d`, the highest it has sent (§10.1). The service cannot check these, and a capture can (§14).
+- **A batch read may wait:** with `wait=30`, a read by a device that finds no batch after `seq` stored by another device
+  is held until another device stores one in this vault or 30 seconds pass, and then answers the page as it stands, its
+  own device's batches in it: the same body, the head read with it. A read by R is held while no batch at all is after
+  `seq`. A read with such a batch after `seq`, a read without `wait`, and a reader that may not read (`403`, `410`) are
+  answered at once. The target is signed with `wait` in it (§13.2).
 - **The head in a page is read with the page,** in one step, so the log up to that head holds every entry that landed
   before any batch in the page. **`409` with the head** has the `head` structure in its body.
 
