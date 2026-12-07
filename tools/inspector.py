@@ -36,7 +36,9 @@ WHAT IT CHECKS, each as `checked N, violations M, unchecked K`
                   the head read around it, 6.2, in a late capture too), and the heads and numbers the service answers,
                   against the log. What a request names is tied to what the capture shows (SPEC 13.3, "What a device
                   names in a read"): an author's batch numbers run from 1 without a gap, refused uploads and refused
-                  entries included; a cursor is 0 or one a response gave; a lookup's n is at most the highest received;
+                  entries included; a cursor is 0 or one a response gave, and in a capture that starts late, below
+                  every sequence assigned after it, and a log read's from at most one past a head given after it; a
+                  lookup's n is at most the highest received;
                   a pairing message is exactly its entry's length plus 116
   markers         only with --marker: the strings you planted, searched for in every request to every host (below)
 
@@ -1899,6 +1901,21 @@ class Inspection:
         held = collections.defaultdict(set)          # vault -> log indexes a response or a landed write gave
         received = collections.defaultdict(dict)     # vault -> {author d: highest n a page gave}
         sent = collections.defaultdict(set)          # (vault, author d) -> every n an upload names, whatever its answer
+        heads = self.heads_given()
+        assigned = collections.defaultdict(list)     # vault -> [(when the upload started, the sequence its 201 gave)]
+        for x in self.judged:
+            if x.ep is not None and x.ep.name == "batch-write" and x.status == 201 and x.t0 is not None:
+                num, _ = parse_number(x.resp_body) if x.resp_body is not None else (None, "")
+                if num is not None:
+                    assigned[x.ep.ident].append((x.t0, num))
+
+        def later_seqs(vault, r):
+            """Sequences assigned to uploads that started after `r` ended: each is above any the service held then."""
+            return [q for t, q in assigned.get(vault, []) if r.t1 is not None and t >= r.t1]
+
+        def later_heads(vault, r):
+            """Heads given to requests that started after `r` ended: each is no lower than the head when `r` was read."""
+            return [i for _, t, i, exact in heads.get(vault, []) if exact and r.t1 is not None and t >= r.t1]
         for r in self.judged:
             ep = r.ep
             if ep is None:
@@ -1920,6 +1937,9 @@ class Inspection:
                     rep.ok(N)
                 elif known:
                     rep.bad(N, ref, "after=%d is not 0 or an arrival sequence a response gave this device (SPEC 13.3)" % k)
+                elif later_seqs(key, r) and k >= min(later_seqs(key, r)):
+                    rep.bad(N, ref, "after=%d, though arrival sequence %d was assigned after it: a cursor is a sequence the "
+                                    "device was given, so below every one assigned later (SPEC 13.3)" % (k, min(later_seqs(key, r))))
                 else:
                     rep.skip(N, "a cursor (after) no response in the capture gave: the capture starts after the device "
                                 "joined, so what it held is unknown")
@@ -1929,6 +1949,11 @@ class Inspection:
                     rep.ok(N)
                 elif known:
                     rep.bad(N, ref, "from=%d is not 0 or one past a log index this device holds (SPEC 13.3)" % k)
+                elif later_heads(key, r) and k > min(later_heads(key, r)) + 1:
+                    rep.bad(N, ref, "from=%d, past one more than head %d, which a request started after it was given: a log "
+                                    "read names at most one past the head (SPEC 13.3)" % (k, min(later_heads(key, r))))
+                elif later_heads(key, r) and k == min(later_heads(key, r)) + 1:
+                    rep.ok(N)                           # one past the head: the device holds the whole log
                 else:
                     rep.skip(N, "a cursor (from) one past no log index the capture shows the device holding: the capture "
                                 "starts after the device joined, so what it held is unknown")
@@ -1966,12 +1991,9 @@ class Inspection:
         self.refused_entries()
         self.generations()
 
-    def generations(self):
-        """SPEC 6.2: genesis starts generation 1 and each change the next, so after entry i the current generation is
-        i + 1 (nothing follows an erase). An accepted upload names the generation current when it landed (10.1 step 4):
-        one past the head at that moment, which lies between the newest head a response gave before the upload started and
-        the oldest one a request started after it ended was given. Where neither side bounds it, it is unchecked."""
-        rep, N = self.rep, "by-value: numbers and counts"
+    def heads_given(self):
+        """Every head a response gave, by vault: [(when the response ended, when its request started, index, exact)]. A log
+        read gives only a lower bound (its last entry), the others the head itself."""
         heads = collections.defaultdict(list)       # vault -> [(when the response ended, when its request started, index, exact)]
         for r in self.judged:
             ep = r.ep
@@ -1999,6 +2021,15 @@ class Inspection:
                 heads[vault].append((r.t1, r.t0, idx, exact))
             if ep.name == "create" and r.status == 201 and r.body in self.entry_errs and self.entry_errs[r.body]:
                 heads[self.entry_errs[r.body].vault].append((r.t1, r.t0, 0, True))
+        return heads
+
+    def generations(self):
+        """SPEC 6.2: genesis starts generation 1 and each change the next, so after entry i the current generation is
+        i + 1 (nothing follows an erase). An accepted upload names the generation current when it landed (10.1 step 4):
+        one past the head at that moment, which lies between the newest head a response gave before the upload started and
+        the oldest one a request started after it ended was given. Where neither side bounds it, it is unchecked."""
+        rep, N = self.rep, "by-value: numbers and counts"
+        heads = self.heads_given()
         for r in self.judged:
             env = getattr(r, "env", None)
             if r.ep is None or r.ep.name != "batch-write" or env is None or r.status != 201:

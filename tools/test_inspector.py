@@ -1002,6 +1002,35 @@ class NumbersTests(unittest.TestCase):
         rep = self.red(h)
         self.assertIn("one past the head", " ".join(rep.violations["by-value: numbers and counts"]))
 
+    def test_a_late_log_cursor_past_any_head_given_after_it_d17(self):
+        # A log read's from is at most one past the head; a head given to a request that started after it is no lower.
+        h = LateCaptureTests.late()
+        es = entries_of(h)
+        vault = lambda x: url_of(x).split("/vaults/")[1].split("/")[0] if "/vaults/" in url_of(x) else None
+        read = next(x for x in entries_of(load_capture()) if "/log?from=" in url_of(x) and "from=0" not in url_of(x)
+                    and any(vault(y) == vault(x) and "/batches?after=" in url_of(y) and y["response"]["status"] == 200
+                            and y["startedDateTime"] > x["startedDateTime"] for y in es))
+        e = copy.deepcopy(read)
+        e["request"]["url"] = e["request"]["url"].split("from=")[0] + "from=4000000"
+        es.append(e)
+        rep = self.red(h)
+        self.assertIn("past one more than", " ".join(rep.violations["by-value: numbers and counts"]))
+
+    def test_a_late_batch_cursor_at_or_past_a_sequence_assigned_after_it_d18(self):
+        # A batch read's after is a sequence it was given, so it is below every sequence assigned after the read ended.
+        h = LateCaptureTests.late()
+        es = entries_of(h)
+        vault = lambda x: url_of(x).split("/vaults/")[1].split("/")[0]
+        pairs = [(x, u) for u in es if is_post_to(u, "/batches") and u["response"]["status"] == 201
+                 for x in es if "/batches?after=" in url_of(x) and vault(x) == vault(u)
+                 and x["startedDateTime"] < u["startedDateTime"] and x["time"] < 1000]
+        e, up = pairs[0]
+        seq = struct.unpack(">Q", resp_bytes(up))[0]
+        e["request"]["url"] = e["request"]["url"].split("after=")[0] + "after=%d" % (seq + 1000) + (
+            "&wait=30" if "&wait=30" in url_of(e) else "")
+        rep = self.red(h)
+        self.assertIn("assigned after it", " ".join(rep.violations["by-value: numbers and counts"]))
+
     def test_an_honest_refused_entry_is_green(self):
         h = self.mutant()
         refused_copy(h)
