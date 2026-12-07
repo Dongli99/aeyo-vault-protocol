@@ -438,3 +438,21 @@ fn every_decoder_refuses_a_non_canonical_text() {
     assert_eq!(aeyo_vault::request::Auth::parse(&auth.encode()), Ok(auth));
     assert_eq!(aeyo_vault::request::Auth::parse(&format!("{}=", auth.encode())), Err(Error::Base64Length));
 }
+
+#[test]
+fn a_device_auth_is_low_s_whatever_the_platform_signed() {
+    use aeyo_vault::request;
+    let n_minus_1: [u8; 32] = {
+        let mut n = [0xffu8; 32];
+        n[4..8].copy_from_slice(&[0, 0, 0, 0]);
+        n[16..].copy_from_slice(&[0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x50]);
+        n
+    };
+    let mut high = [7u8; 64];
+    high[32..].copy_from_slice(&n_minus_1);
+    assert!(!ecdsa::is_low_s(&high));
+    let auth = request::device_auth([9; 16], &high);
+    assert!(ecdsa::is_low_s(&auth.signature));
+    assert_eq!(auth.signature, ecdsa::normalize_low_s(&high));
+    assert_eq!((auth.authoriser, auth.device_id), (request::Authoriser::Device, [9; 16]));
+}

@@ -89,6 +89,13 @@ pub fn signed_bytes(
     Ok(out)
 }
 
+/// §13.2: a device's `Aeyo-Auth`, from the signature its platform made over `signed_bytes` (a Secure Enclave or a
+/// keystore signs; this crate holds no device key). The signature is made low-S (§4.5): either encoding verifies under
+/// FIPS 186-5, so the device carries no bit of its own choosing, and `verify` refuses the high one.
+pub fn device_auth(device_id: [u8; 16], platform_signature: &[u8; 64]) -> Auth {
+    Auth { authoriser: Authoriser::Device, device_id, signature: ecdsa::normalize_low_s(platform_signature) }
+}
+
 /// §13.2: signs a request as the code: authoriser `2`, a device id of zeros, and the signature of `signed_bytes` by R.
 /// `vault_id` is the path's, zeros for `GET /recovery/…`, and the genesis entry's for `POST /vaults`.
 pub fn sign_code(code: &Derived, method: &str, target: &str, vault_id: &[u8; 16], body: &[u8]) -> Result<Auth, Error> {
