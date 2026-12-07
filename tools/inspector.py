@@ -58,7 +58,9 @@ from before the capture, a code signature whose key is not in the capture, an en
 does not parse, are each counted. `--strict` makes any unchecked item a failure.
 
 --marker STRING (repeatable, at least 6 characters) searches every request, to every host, in its URL (as sent and
-decoded), its headers and its body bytes as the HAR carries them, for the string in UTF-8, UTF-16LE and UTF-16BE, each as
+decoded), its headers and its body bytes as the HAR carries them and form-decoded, for the string and the forms a client
+that normalises text leaves it in: NFC and NFD, lower and upper case, accents stripped, spaces as -, _, +, %20 or none,
+and JSON-escaped. Each form is searched in UTF-8, UTF-16LE and UTF-16BE, and its UTF-8 as SHA-256, SHA-1 and MD5, each as
 itself, as hex in both cases, and as base64 and base64url at all three alignments (a string in the middle of a base64
 field is not the base64 of the string alone). A hit in a request to the vault origin is a violation; a hit to any other
 host is listed and not judged, since a person may have shared that item.
@@ -106,6 +108,7 @@ import math
 import re
 import struct
 import sys
+import unicodedata
 import zlib
 from urllib.parse import unquote_plus, urlsplit
 
@@ -1495,20 +1498,55 @@ def _b64_inside(data, alphabet):
     return out
 
 
-def marker_patterns(marker):
-    """-> {description: bytes}: the marker as UTF-8, UTF-16LE and UTF-16BE, each as itself, as hex in both cases, and as
-    base64 and base64url at all three alignments (the base64 of a string in the middle of a longer one differs from the
-    base64 of the string alone, except in the characters whose bits all lie inside it)."""
+def marker_forms(marker):
+    """-> {description: text}: the marker as typed, and the forms a client that normalises text into a key leaves it in:
+    NFC and NFD, lower and upper case, accents stripped, spaces as '-', '_', '+', '%20' or none, and JSON-escaped. Only
+    forms of at least MIN_MARKER characters, so that none meets unrelated bytes."""
+    nfd = unicodedata.normalize("NFD", marker)
+    plain = unicodedata.normalize("NFC", "".join(c for c in nfd if unicodedata.category(c) != "Mn"))
+    bases = {"as typed": marker, "NFC": unicodedata.normalize("NFC", marker), "NFD": nfd, "lower-case": marker.lower(),
+             "upper-case": marker.upper(), "accents stripped": plain, "accents stripped, lower-case": plain.lower(),
+             "accents stripped, upper-case": plain.upper(), "NFD, lower-case": nfd.lower()}
     out = {}
-    for enc, name in (("utf-8", "UTF-8"), ("utf-16-le", "UTF-16LE"), ("utf-16-be", "UTF-16BE")):
-        raw = marker.encode(enc, "surrogatepass")
-        out["%s" % name] = raw
-        out["%s as lower-case hex" % name] = raw.hex().encode("ascii")
-        out["%s as upper-case hex" % name] = raw.hex().upper().encode("ascii")
-        for label, alphabet in (("base64", "+/"), ("base64url", "-_")):
-            for k, text in _b64_inside(raw, alphabet).items():
-                if len(text) >= 4:
-                    out["%s as %s, alignment %d" % (name, label, k)] = text
+    for name, text in bases.items():
+        for sep, how in (((None, ""), (" -", ", spaces as -"), (" _", ", spaces as _"), (" +", ", spaces as +"),
+                          (" %20", ", spaces as %20"), (" ", ", no spaces"))):
+            if sep is None:
+                form = text
+            else:
+                form = re.sub(r"\s+", sep[1:], text)
+            out.setdefault(form, name + how)
+            esc = json.dumps(form)[1:-1]
+            if esc != form:
+                out.setdefault(esc, name + how + ", JSON-escaped")
+                out.setdefault(re.sub(r"\\u([0-9a-f]{4})", lambda m: "\\u" + m.group(1).upper(), esc),
+                               name + how + ", JSON-escaped in upper case")
+    return {desc: form for form, desc in out.items() if len(form) >= MIN_MARKER}
+
+
+def _encoded(raw, name):
+    """{description: bytes}: `raw` as itself, as hex in both cases, and as base64 and base64url at all three alignments."""
+    out = {name: raw, "%s as lower-case hex" % name: raw.hex().encode("ascii"),
+           "%s as upper-case hex" % name: raw.hex().upper().encode("ascii")}
+    for label, alphabet in (("base64", "+/"), ("base64url", "-_")):
+        for k, text in _b64_inside(raw, alphabet).items():
+            if len(text) >= 4:
+                out["%s as %s, alignment %d" % (name, label, k)] = text
+    return out
+
+
+def marker_patterns(marker):
+    """-> {description: bytes}: each of the marker's forms (marker_forms) as UTF-8, UTF-16LE and UTF-16BE, and the SHA-256,
+    SHA-1 and MD5 of its UTF-8, each as itself, as hex in both cases, and as base64 and base64url at all three alignments
+    (the base64 of a string in the middle of a longer one differs from the base64 of the string alone, except in the
+    characters whose bits all lie inside it)."""
+    out = {}
+    for desc, form in marker_forms(marker).items():
+        for enc, name in (("utf-8", "UTF-8"), ("utf-16-le", "UTF-16LE"), ("utf-16-be", "UTF-16BE")):
+            out.update(_encoded(form.encode(enc, "surrogatepass"), "%s, %s" % (desc, name)))
+        raw = form.encode("utf-8", "surrogatepass")
+        for h in ("sha256", "sha1", "md5"):
+            out.update(_encoded(hashlib.new(h, raw).digest(), "%s, its %s" % (desc, h.upper().replace("SHA", "SHA-"))))
     return out
 
 
@@ -1527,6 +1565,7 @@ def request_haystacks(r):
             hs.append(("the body text, one character a byte", r.post_text.encode("latin-1")))
         except UnicodeEncodeError:
             pass
+        hs.append(("the body text, form-decoded", unquote_plus(r.post_text).encode("utf-8", "surrogatepass")))
     if r.post_params:
         hs.append(("the form parameters", "\n".join("%s=%s" % kv for kv in r.post_params).encode("utf-8", "surrogatepass")))
     if r.body:
@@ -2497,8 +2536,8 @@ def format_report(insp, path, origin_how, show_all):
         out.append("randomness: %d p-value tests, each fails below %.3g (false-alarm rate %.3g per capture)" % (
             insp.n_tests, insp.threshold, insp.alpha))
     if insp.markers:
-        out.append("markers: %d searched for, in every request to every host (UTF-8, UTF-16LE and BE, hex, base64 and "
-                   "base64url at three alignments)" % len(insp.markers))
+        out.append("markers: %d searched for, in every request to every host, with their case, accent, space and JSON forms "
+                   "and hashes (UTF-8, UTF-16LE and BE, hex, base64 and base64url at three alignments)" % len(insp.markers))
     out.append("")
     checks = CHECKS + ([MARKERS] if insp.markers else [])
     for c in checks:
@@ -2539,8 +2578,9 @@ def main(argv=None):
                                      "received requests for a vault endpoint")
     ap.add_argument("--alpha", type=float, default=DEFAULT_ALPHA, help="the randomness test's false-alarm rate per capture")
     ap.add_argument("--marker", action="append", default=[], metavar="STRING",
-                    help="a string you planted (CHECK.md step 2), searched for in every request to every host in UTF-8, "
-                         "UTF-16LE and BE, hex in both cases, and base64 and base64url at all three alignments; a hit in a "
+                    help="a string you planted (CHECK.md step 2), searched for in every request to every host, with its "
+                         "case, accent, space and JSON forms and their hashes, in UTF-8, UTF-16LE and BE, hex in both "
+                         "cases, and base64 and base64url at all three alignments; a hit in a "
                          "request to the vault origin is a violation, a hit elsewhere is listed. Repeatable; at least %d "
                          "characters" % MIN_MARKER)
     ap.add_argument("--strict", action="store_true", help="exit 3 when nothing is wrong but something went unchecked")

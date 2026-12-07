@@ -2196,6 +2196,66 @@ class LateCaptureTests(unittest.TestCase):
         self.assertTrue(any("names vaults" in v for v in rep.violations["by-value: device id"]), rep.violations)
 
 
+class MarkerFormTests(unittest.TestCase):
+    """A client that normalises the person's text into a key (case, accents, spaces) and leaks the key, or hashes it, leaks
+    the text in a form the marker as typed never meets (F6). Each form goes into a request to the vault origin, inside an
+    envelope's ciphertext, where only the marker search can see 16 bytes of it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.har = load_capture()
+
+    def plant(self, data, where="ciphertext"):
+        h = copy.deepcopy(self.har)
+        e = next(x for x in entries_of(h) if is_post_to(x, "/batches") and x["response"]["status"] == 201)
+        b = bytearray(get_body(e))
+        at = 46 if where == "r" else 200
+        b[at:at + len(data)] = data
+        set_body(e, bytes(b))
+        return h
+
+    def found(self, h, marker):
+        reqs = I.reqs_from_har(h)
+        hosts = I.infer_origin(reqs)
+        insp = I.Inspection(reqs, max(hosts, key=hosts.get), markers=[marker])
+        insp.run_all()
+        return [v for v in insp.rep.violations[I.MARKERS]]
+
+    def test_the_honest_capture_holds_no_form_of_any_marker(self):
+        for m in ("Zebra Q7xk Store", "Café Zébra Q7"):
+            self.assertEqual(self.found(self.har, m), [], m)
+
+    def test_each_normalised_form_is_found(self):
+        import unicodedata
+        cases = [("Zebra Q7xk Store", b"zebra q7xk store"), ("Zebra Q7xk Store", b"ZEBRA Q7XK STORE"),
+                 ("Zebra Q7xk Store", b"zebra-q7xk-store"), ("Zebra Q7xk Store", b"zebra_q7xk_store"),
+                 ("Zebra Q7xk Store", b"Zebra+Q7xk+Store"), ("Zebra Q7xk Store", b"zebraq7xkstore"),
+                 ("Café Zébra Q7", unicodedata.normalize("NFD", "Café Zébra Q7").encode()),
+                 ("Café Zébra Q7", json.dumps("Café Zébra Q7").strip('"').encode()),
+                 ("Café Zébra Q7", b"cafe zebra q7")]
+        for marker, form in cases:
+            self.assertTrue(self.found(self.plant(form), marker), "%r not found as %r" % (marker, form))
+
+    def test_a_hash_of_the_marker_is_found_m09(self):
+        m = "Zebra Q7xk Store"
+        self.assertTrue(self.found(self.plant(hashlib.sha256(m.encode()).digest(), "r"), m))
+        self.assertTrue(self.found(self.plant(hashlib.sha256(m.lower().encode()).hexdigest().encode()), m))
+
+    def test_a_form_encoded_body_to_another_host_is_listed_o01(self):
+        h = copy.deepcopy(self.har)
+        e = copy.deepcopy(entries_of(h)[0])
+        e["request"]["url"] = "https://tracker.example/collect"
+        e["request"]["method"] = "POST"
+        e["request"]["postData"] = {"mimeType": "application/x-www-form-urlencoded", "text": "note=my+long+note+text&x=1"}
+        e["request"]["bodySize"] = len(e["request"]["postData"]["text"])
+        entries_of(h).append(e)
+        reqs = I.reqs_from_har(h)
+        hosts = I.infer_origin(reqs)
+        insp = I.Inspection(reqs, max(hosts, key=hosts.get), markers=["my long note text"])
+        insp.run_all()
+        self.assertTrue(insp.marker_notes, "the form-encoded note was not listed")
+
+
 class CheckMdTests(unittest.TestCase):
     """CHECK.md says what the tool does, and not more. (Its messages name the phrase, never the file.)"""
 
