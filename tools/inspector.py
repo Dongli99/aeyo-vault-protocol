@@ -24,8 +24,10 @@ WHAT IT CHECKS, each as `checked N, violations M, unchecked K`
   signatures      every signature the capture lets it verify: each request's Aeyo-Auth (13.2: a device's ECDSA P-256 under
                   the key the log lists for it, no low-S rule; the code's Ed25519 under R, by 4.5's one rule), each log
                   entry's signature (ECDSA with low-S, or Ed25519), and each code proof. A signature that does not verify
-                  is a violation; one whose key the capture does not hold is `unchecked`, and its 64 bytes go to the
-                  structure tests instead. A signature that verifies still carries what grinding its nonce buys, about
+                  is a violation. A device's key no entry in the capture lists is recovered from its signature (SEC 1
+                  4.1.6): one of at most four keys must derive the id beside it (4.1), or the signature is a violation;
+                  a device id names one vault (4.1). A code signature whose key the capture does not hold is
+                  `unchecked`, and its 64 bytes go to the structure tests instead. A signature that verifies still carries what grinding its nonce buys, about
                   10 bits a request per 1,000 signatures: stated, and not caught.
   by-value        ids against the log (a device id is derived from its P-256 key, a vault id from its code key and a
                   mailbox id from its HPKE key, SPEC 4.1, 6.2 and 7, so each is checked against the key the capture
@@ -45,10 +47,11 @@ authority the user installed, and the metadata the client chooses and SPEC.md 3 
 order of headers, an HTTP/1.1 header name's case).
 
 WHAT IT CANNOT CHECK, IT SAYS SO. A check it could not run on an item counts as `unchecked`, with its reason, and
-never as passed. A capture that starts after the log's first entry cannot check device ids against the log; a ciphertext
+never as passed. A capture that starts after the log's first entry cannot follow membership in the log (a device id is
+still checked against the key its signature recovers); a ciphertext
 too short for a test is not tested by it; a mailbox id no entry in the capture derives (a pairing message PUT to one
 is a violation where the capture holds every vault it names from its genesis), a cursor or a first batch number
-from before the capture, a signature whose key is not in the capture, an entry with no headers, and an entry whose URL
+from before the capture, a code signature whose key is not in the capture, an entry with no headers, and an entry whose URL
 does not parse, are each counted. `--strict` makes any unchecked item a failure.
 
 --marker STRING (repeatable, at least 6 characters) searches every request, to every host, in its URL (as sent and
@@ -685,6 +688,35 @@ def _ecdsa_p256_verify(pub, msg, sig, low_s):
     if pt is None or pt[0] % P256_N != r:
         return "the signature does not verify under the key"
     return None
+
+
+def p256_recover(msg, sig):
+    """SEC 1 4.1.6: the public keys under which the 64-byte signature r || s verifies over `msg`, as SEC1 uncompressed
+    keys; at most four (x = r or r + n, each y). FIPS 186-5 lets either s verify, so no low-S rule here."""
+    return _memo(("p256-recover", bytes(msg), bytes(sig)), lambda: _p256_recover(msg, sig))
+
+
+def _p256_recover(msg, sig):
+    if len(sig) != 64:
+        return []
+    r, s = int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")
+    if not (0 < r < P256_N and 0 < s < P256_N):
+        return []
+    e = int.from_bytes(sha256(msg), "big")
+    rinv = pow(r, -1, P256_N)
+    out = []
+    for x in (r, r + P256_N):
+        if x >= P256_P:
+            continue
+        rhs = (x * x * x - 3 * x + P256_B) % P256_P
+        y = pow(rhs, (P256_P + 1) // 4, P256_P)          # p = 3 mod 4
+        if y * y % P256_P != rhs:
+            continue
+        for yy in (y, P256_P - y):
+            q = _p256_add(_p256_mul(s * rinv % P256_N, (x, yy)), _p256_mul((-e * rinv) % P256_N, P256_G))
+            if q is not None:
+                out.append(b"\x04" + q[0].to_bytes(32, "big") + q[1].to_bytes(32, "big"))
+    return out
 
 
 ED_P = 2 ** 255 - 19
@@ -1520,6 +1552,9 @@ class Inspection:
         self.authenticated = 0        # requests to an authenticated endpoint
         self.mailboxes = {}           # mailbox id -> the entry that adds the device whose HPKE key derives it
         self.fresh = {}               # (what, value) -> {container hash: where}: each value the SPEC draws fresh
+        self.devkeys = {}             # device id -> P-256 key, as an entry in the capture lists it
+        self.recovered = {}           # device id -> P-256 key, recovered from a signature and deriving that id
+        self.unrecoverable = {}       # request idx -> why its signature recovers to no key deriving its id
 
     # -- phase 1: each request on its own ----------------------------------------------------------------------
     def run_all(self):
@@ -1537,8 +1572,10 @@ class Inspection:
             self.guarded("clear-fields", "request %s" % r.ref(), self.one, r)
         self.guarded("by-value: log", "the log", self.build_logs)
         self.mailboxes = {mailbox_id(e.added[2]): e for log in self.logs.values() for e in log.entries.values() if e.added}
+        self.guarded("signatures", "the keys recovered from signatures", self.recover_keys)
         for r in self.judged:
             self.guarded("by-value: numbers and counts", "request %s" % r.ref(), self.by_value, r)
+        self.guarded("by-value: device id", "one vault per device", self.one_vault_per_device)
         self.guarded("by-value: numbers and counts", "what requests name, against the responses", self.ties)
         self.guarded("signatures", "the signatures", self.signatures)
         self.guarded("randomness", "the fresh values", self.fresh_values)
@@ -1759,12 +1796,14 @@ class Inspection:
             else:
                 rep.ok("by-value: vault id")
         who = self.auth.get(r.idx)
-        if who and who[0] == 1:
+        if who and who[0] == 1 and who[1] not in self.devkeys and who[1] in self.recovered:
+            rep.ok("by-value: device id")              # derived from the key that signs the request (SPEC 4.1)
+        elif who and who[0] == 1:
             if log is None:
                 rep.skip("by-value: device id", "no log of this vault is in the capture")
             elif who[1] in log.ever_added():
                 rep.ok("by-value: device id")
-            elif log.contiguous_from_zero() > 0 and log.complete_to(max(log.entries)):
+            elif log.contiguous_from_zero() > 0 and log.complete_to(max(log.entries)) and log.entries:
                 rep.bad("by-value: device id", ref, "device %s is in no entry of the log" % who[1].hex())
             else:
                 rep.skip("by-value: device id", "the capture does not hold the log from its first entry, so a device "
@@ -1924,10 +1963,7 @@ class Inspection:
         the entry that installs it, or, for a recovery lookup, in the URL. A signature whose key the capture does not hold
         is unchecked, never passed, and its 64 bytes then go to the structure tests as a random field."""
         rep, S = self.rep, "signatures"
-        devkeys = {}
-        for e in self.entry_errs.values():
-            if e is not None and e.added and p256_problem(e.added[1]) is None:
-                devkeys[e.added[0]] = e.added[1]
+        devkeys = self.devkeys
 
         def code_keys(vault, below):
             """The code keys the capture's log of `vault` installs at an index under `below`, newest first, and whether the
@@ -1965,29 +2001,22 @@ class Inspection:
             parsed = parse_auth(hdr) if hdr is not None else None
             if parsed is None:
                 continue
-            body = r.body if (ep.has_body or r.body is not None) else b""
-            if body is None:
-                rep.skip(S, "a request whose body bytes the HAR cannot give exactly: its signature covers a hash of them")
+            msg, why = self.request_message(r, parsed)
+            if msg is None:
+                rep.skip(S, why)
                 continue
-            if ep.name == "create":
-                g = self.entry_errs.get(body)
-                if g is None:
-                    rep.skip(S, "a creation whose genesis entry did not parse, so its vault id is unknown")
-                    continue
-                vault = g.vault
-            elif ep.name == "recovery":
-                vault = ZERO16
-            else:
-                vault = ep.ident
-            msg = (b"aeyo-vault/1 request" + struct.pack(">H", len(r.method)) + r.method.encode("ascii", "replace") +
-                   struct.pack(">H", len(r.target.encode())) + r.target.encode() + vault + bytes([parsed[0]]) + parsed[1] +
-                   sha256(body))
+            g = self.entry_errs.get(r.body) if ep.name == "create" else None
+            vault = g.vault if g is not None else ZERO16 if ep.name == "recovery" else ep.ident
             self.nonce(("device %s" % parsed[1].hex()) if parsed[0] == 1 else "the code", parsed[2][:32], sha256(msg), ref)
             if parsed[0] == 1:
                 key = devkeys.get(parsed[1])
+                if key is None and r.idx in self.unrecoverable:
+                    rep.bad(S, ref, self.unrecoverable[r.idx])
+                    continue
                 if key is None:
-                    rep.skip(S, "a device's request whose key no entry in the capture lists: the entry that adds the device "
-                                "is not in it")
+                    key = self.recovered.get(parsed[1])
+                if key is None:
+                    rep.skip(S, "a device's request whose key no entry in the capture lists, and no signature recovers")
                     self.sample(ref, "the request's unverified signature", parsed[2], r, False)
                     continue
                 bad = ecdsa_p256_verify(key, msg, parsed[2])
@@ -2013,8 +2042,12 @@ class Inspection:
             if e.actor_t in (1, 2):
                 self.nonce(("device %s" % e.actor_id.hex()) if e.actor_t == 1 else "the code", sig[:32], sha256(msg), ref)
             if e.actor_t == 1:
-                key = devkeys.get(e.actor_id)
-                if key is None:
+                key = devkeys.get(e.actor_id) or self.recover(msg, sig, e.actor_id)
+                if key is None and e.actor_id not in devkeys and p256_recover(msg, sig):
+                    rep.bad(S, ref, "the entry's signature verifies under no key whose id is its actor's, device %s (SPEC 4.1, "
+                                    "4.5): key recovery" % e.actor_id.hex())
+                    done = True
+                elif key is None:
                     rep.skip(S, "a log entry by a device whose key no entry in the capture lists")
                     done = False
                 else:
@@ -2037,6 +2070,71 @@ class Inspection:
             if e.has_proof:
                 bad = ed25519_verify(e.new_sign, b"aeyo-vault/1 code proof" + raw[:-128], e.proof)
                 rep.judge(S, ref, bad is None, "the code proof, by the new R the entry sets: %s" % bad)
+
+    def request_message(self, r, parsed):
+        """SPEC 13.2's signed bytes for a request, or (None, why) when the capture cannot give them."""
+        ep = r.ep
+        body = r.body if (ep.has_body or r.body is not None) else b""
+        if body is None:
+            return None, "a request whose body bytes the HAR cannot give exactly: its signature covers a hash of them"
+        if ep.name == "create":
+            g = self.entry_errs.get(body)
+            if g is None:
+                return None, "a creation whose genesis entry did not parse, so its vault id is unknown"
+            vault = g.vault
+        elif ep.name == "recovery":
+            vault = ZERO16
+        else:
+            vault = ep.ident
+        return (b"aeyo-vault/1 request" + struct.pack(">H", len(r.method)) + r.method.encode("ascii", "replace") +
+                struct.pack(">H", len(r.target.encode())) + r.target.encode() + vault + bytes([parsed[0]]) + parsed[1] +
+                sha256(body)), ""
+
+    def recover(self, msg, sig, dev):
+        """The key a signature recovers to whose id is `dev` (SPEC 4.1), remembered for the device; or None."""
+        for key in p256_recover(msg, sig):
+            if device_id(key) == dev:
+                self.recovered.setdefault(dev, key)
+                return key
+        return None
+
+    def recover_keys(self):
+        """Before the by-value checks: the key behind each device's request whose key no entry in the capture lists. An
+        honest signature recovers to the key that signed it, which derives the header's id; one that recovers to no such
+        key was not made by any key with that id."""
+        for e in self.entry_errs.values():
+            if e is not None and e.added and p256_problem(e.added[1]) is None:
+                self.devkeys[e.added[0]] = e.added[1]
+        for r in self.judged:
+            who = self.auth.get(r.idx)
+            if r.ep is None or not r.ep.auth or who is None or who[0] != 1 or who[1] in self.devkeys:
+                continue
+            hdr = next((v for n, v in r.headers if n.lower() == "aeyo-auth"), None)
+            parsed = parse_auth(hdr) if hdr is not None else None
+            if parsed is None:
+                continue
+            msg, _ = self.request_message(r, parsed)
+            if msg is not None and self.recover(msg, parsed[2], parsed[1]) is None:
+                self.unrecoverable[r.idx] = ("the Aeyo-Auth signature verifies under no key whose id is the header's, device "
+                                             "%s (SPEC 4.1, 13.2): key recovery finds none" % parsed[1].hex())
+
+    def one_vault_per_device(self):
+        """SPEC 4.1: a key a log has listed serves no later vault, so a device id names one vault in a capture."""
+        names = collections.defaultdict(dict)        # device id -> {vault: first request}
+        for r in self.judged:
+            who = self.auth.get(r.idx)
+            if r.ep is None or who is None or who[0] != 1 or r.ep.ident is None or r.ep.name == "recovery":
+                continue
+            if r.ep.name in ("mailbox-put", "mailbox-get"):
+                continue
+            names[who[1]].setdefault(r.ep.ident, r.ref())
+        for dev, vaults in names.items():
+            if len(vaults) > 1:
+                refs = list(vaults.values())
+                self.rep.bad("by-value: device id", refs[1], "device %s names vaults %s: a device's key serves one vault "
+                                                            "(SPEC 4.1)" % (dev.hex(), ", ".join(b64u_encode(v) for v in vaults)))
+            else:
+                self.rep.ok("by-value: device id")
 
     # -- phase 5b: values drawn fresh (SPEC 4.3, 4.4, 4.5, 6.3) -------------------------------------------------------
     def drawn(self, what, value, container, where):

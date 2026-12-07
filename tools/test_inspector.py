@@ -627,8 +627,11 @@ class CaptureTests(unittest.TestCase):
         self.assertTrue(h["log"]["entries"])
         rep = run(h)
         self.assertEqual(sum(len(v) for v in rep.violations.values()), 0)
-        self.assertGreater(rep.n["by-value: device id"][2], 0)
-        self.assertIn("first entry", " ".join(rep.unchecked_why["by-value: device id"]))
+        # A device's id is checked against the key its signature recovers (SPEC 4.1); its membership, and the log below the
+        # capture, are not, and say so.
+        self.assertEqual(rep.n["by-value: device id"][2], 0)
+        self.assertGreater(rep.n["by-value: log"][2], 0)
+        self.assertIn("first entry", " ".join(rep.unchecked_why["by-value: log"]))
 
     def test_a_capture_with_no_vault_request_has_not_run(self):
         h = self.mutant()
@@ -1447,8 +1450,9 @@ class SignatureTests(unittest.TestCase):
         self.red(h, needle="the entry's signature, by device")
 
     # -- what the capture cannot settle -------------------------------------------------------------------------------
-    def test_a_capture_that_holds_no_key_leaves_its_signatures_unchecked_not_passed(self):
-        """Every entry cut out of the capture, so that no device's key is in it: nothing verifies, nothing is red."""
+    def test_a_capture_that_holds_no_key_still_verifies_its_device_signatures_by_recovery(self):
+        """Every entry cut out of the capture, so that no entry lists a device's key: each device signature recovers to the
+        key that derives its id (SPEC 4.1), so every one is checked and none is red."""
         h = self.mutant()
         keep = []
         for e in entries_of(h):
@@ -1459,8 +1463,8 @@ class SignatureTests(unittest.TestCase):
         h["log"]["entries"] = keep
         rep = run(h)
         self.assertEqual(rep.n["signatures"][1], 0)
-        self.assertGreater(rep.n["signatures"][2], 10)
-        self.assertEqual(rep.n["signatures"][0], 0)
+        self.assertGreater(rep.n["signatures"][0], 10)
+        self.assertEqual(rep.n["signatures"][2], sum(1 for e in keep if auth_raw(e)[0] == 2))   # the code's: no R in it
 
     def test_unchecked_signatures_are_exit_0_and_exit_3_under_strict(self):
         h = self.mutant()
@@ -1471,8 +1475,9 @@ class SignatureTests(unittest.TestCase):
         self.assertEqual(code, 3, out)
         self.assertIn("UNCHECKED [signatures]", out)
 
-    def test_an_unverifiable_signature_is_tested_as_a_random_field(self):
-        """A signature the capture cannot verify is still 64 bytes the SPEC says are random: ASCII there is seen."""
+    def test_text_as_a_signature_whose_key_no_entry_lists_is_a_violation(self):
+        """A device signature whose key no entry lists still recovers to a key, which must derive the header's id: 64 bytes of
+        text recover to no such key."""
         h = self.mutant()
         keep = [e for e in entries_of(h) if e["request"]["method"] == "GET" and "/batches" in e["request"]["url"]
                 and auth_raw(e)[0] == 1]
@@ -1482,9 +1487,8 @@ class SignatureTests(unittest.TestCase):
         set_auth(e, raw)
         h["log"]["entries"] = keep
         rep = run(h)
-        self.assertEqual(rep.n["signatures"][1], 0)
-        self.assertGreater(rep.n["randomness"][1], 0, "an ASCII signature the capture cannot verify passed")
-        self.assertIn("unverified signature", " ".join(rep.violations["randomness"]))
+        self.assertEqual(rep.n["signatures"][1], 1)
+        self.assertIn("no key whose id is the header's", " ".join(rep.violations["signatures"]))
 
     def test_an_unverifiable_entry_signature_is_tested_as_a_random_field(self):
         """An entry a device sent, whose actor's key is not in the capture, still has 64 signature bytes the SPEC calls random."""
@@ -2079,6 +2083,64 @@ class ReuseTests(unittest.TestCase):
         b[17:49] = a[17:49]
         set_auth(reqs[1], b)
         self.reused(h, "signature's r")
+
+
+class LateCaptureTests(unittest.TestCase):
+    """A capture that starts after the device joined holds no entry listing its key. An ECDSA signature gives up its
+    public key (at most four candidates, SEC 1 4.1.6), and an id is the hash of its key (SPEC 4.1), so every device
+    signature, and the id beside it, is still checked: an honest one recovers to a key that derives its id, and 64 chosen
+    bytes recover to such a key with probability 2^-128."""
+
+    @classmethod
+    def setUpClass(cls):
+        h = load_capture()
+        # no creation and no entry write: no key is listed anywhere in the capture
+        h["log"]["entries"] = [e for e in entries_of(h) if not (is_post_to(e, "/v1/vaults") or is_post_to(e, "/log"))
+                               and "/log?from=" not in url_of(e)]
+        cls.har = h
+
+    def mutant(self):
+        return copy.deepcopy(self.har)
+
+    def test_the_honest_late_capture_verifies_every_device_signature(self):
+        rep = run(self.har)
+        self.assertEqual({c: rep.violations[c] for c in I.CHECKS if rep.violations[c]}, {})
+        self.assertGreater(rep.n["signatures"][0], 50)
+        self.assertNotIn("whose key no entry in the capture lists", " ".join(rep.unchecked_why["signatures"]))
+        self.assertGreater(rep.n["by-value: device id"][0], 50)
+
+    def test_chosen_bytes_in_a_late_signature_d01(self):
+        h = self.mutant()
+        e = [x for x in authed(h, 1, "?") if "/batches?after=" in url_of(x)][3]
+        a = bytearray(auth_raw(e))
+        a[17:81] = b"zebra-q7xk-marker" * 3 + b"0123456789abc"
+        set_auth(e, a)
+        rep = run(h)
+        self.assertTrue(any("no key whose id" in v for v in rep.violations["signatures"]), rep.violations["signatures"])
+
+    def test_another_device_id_beside_a_valid_late_signature(self):
+        h = self.mutant()
+        e = [x for x in authed(h, 1, "?") if "/batches?after=" in url_of(x)][3]
+        a = bytearray(auth_raw(e))
+        a[1:17] = bytes(16)
+        a[1] = 7
+        set_auth(e, a)
+        rep = run(h)
+        self.assertTrue(any("no key whose id" in v for v in rep.violations["signatures"]), rep.violations["signatures"])
+
+    def test_one_device_names_two_vaults(self):
+        # SPEC 4.1: a key a log has listed serves no later vault, so one device id names one vault in a capture.
+        h = self.mutant()
+        reads = [x for x in authed(h, 1, "?") if "/batches?after=" in url_of(x)]
+        by = {}
+        for x in reads:
+            by.setdefault(auth_raw(x)[1:17], set()).add(url_of(x).split("/vaults/")[1].split("/")[0])
+        dev, vaults = next((d, v) for d, v in by.items())
+        other = next(v for d2, vs in by.items() for v in vs if v not in vaults)
+        e = next(x for x in reads if auth_raw(x)[1:17] == dev)
+        e["request"]["url"] = e["request"]["url"].replace(next(iter(vaults)), other)
+        rep = run(h)
+        self.assertTrue(any("names vaults" in v for v in rep.violations["by-value: device id"]), rep.violations)
 
 
 class CheckMdTests(unittest.TestCase):
