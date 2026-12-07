@@ -106,8 +106,8 @@ pub enum VerifyKey {
     Code([u8; 32]),
 }
 
-/// §13.2: verifies the request. A device's signature is FIPS 186-5's, with no low-S rule (§4.5 binds log entries);
-/// the code's is §4.5's one Ed25519 rule. `vault_id` is the path's, zeros for `GET /recovery/…`, and the genesis
+/// §13.2: verifies the request. A device's signature is FIPS 186-5's and low-S (§4.5), so it carries no bit the device
+/// chooses; the code's is §4.5's one Ed25519 rule. `vault_id` is the path's, zeros for `GET /recovery/…`, and the genesis
 /// entry's for `POST /vaults` (see `genesis_signer`).
 pub fn verify(
     auth: &Auth,
@@ -119,7 +119,7 @@ pub fn verify(
 ) -> Result<(), Error> {
     let message = signed_bytes(method, target, vault_id, auth.authoriser, &auth.device_id, body)?;
     match (auth.authoriser, key) {
-        (Authoriser::Device, VerifyKey::Device(k)) => ecdsa::verify_p256(k, &message, &auth.signature),
+        (Authoriser::Device, VerifyKey::Device(k)) => ecdsa::verify_p256_low_s(k, &message, &auth.signature),
         (Authoriser::Code, VerifyKey::Code(r)) => eddsa::verify(r, &message, &auth.signature),
         _ => Err(Error::AuthoriserKeyMismatch),
     }

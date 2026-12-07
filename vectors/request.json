@@ -38,7 +38,7 @@
     },
     {
       "op": "verify",
-      "name": "a device's signature with s above n/2 verifies: the low-S rule binds log entries, not requests",
+      "name": "a device's signature with s above n/2 is refused: §4.5's low-S rule binds requests, as it binds log entries",
       "method": "POST",
       "target": "/v1/vaults/a0yYKwdpto5dLRzqdS4HKA/batches",
       "vault_id": "6b4c982b0769b68e5d2d1cea752e0728",
@@ -51,7 +51,9 @@
       "signed_bytes": "6165796f2d7661756c742f3120726571756573740004504f535400292f76312f7661756c74732f613079594b776470746f35644c527a71645334484b412f626174636865736b4c982b0769b68e5d2d1cea752e072801f56b9c0cec4f1887c56d331de857af769fd7d884c01e2fbe40cc165ddcea9398d5ba65a700faf178429d28d9cd69bef4",
       "signature": "6e57f6f8a5d8382e25fcae5357d83f386e50b47c1ccf2acc2f8292619b3a3484a7a16634f063fce9237e13091aa5b8b57228e78b5563ae455dfd6b181666089c",
       "aeyo_auth": "AfVrnAzsTxiHxW0zHehXr3ZuV_b4pdg4LiX8rlNX2D84blC0fBzPKswvgpJhmzo0hKehZjTwY_zpI34TCRqluLVyKOeLVWOuRV39axgWZgic",
-      "result": "ok"
+      "result": {
+        "error": "EcdsaHighS"
+      }
     },
     {
       "op": "verify",

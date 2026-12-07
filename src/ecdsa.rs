@@ -49,7 +49,7 @@ pub fn normalize_low_s(signature: &[u8; 64]) -> [u8; 64] {
     out
 }
 
-/// §4.5, in a log entry: the signature MUST be low-S, then it verifies.
+/// §4.5, in a log entry and in a request (§13.2): the signature MUST be low-S, then it verifies.
 pub fn verify_p256_low_s(public_key: &[u8; 65], message: &[u8], signature: &[u8; 64]) -> Result<(), Error> {
     if !is_low_s(signature) {
         return Err(Error::EcdsaHighS);

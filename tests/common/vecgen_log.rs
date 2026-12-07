@@ -2347,7 +2347,7 @@ fn request_vectors(w: &World) -> Value {
     push(&post, &mut v);
     push(
         &device_req(
-            "a device's signature with s above n/2 verifies: the low-S rule binds log entries, not requests",
+            "a device's signature with s above n/2 is refused: §4.5's low-S rule binds requests, as it binds log entries",
             "POST",
             format!("/v1/vaults/{vault_b64}/batches"),
             body.clone(),

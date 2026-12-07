@@ -243,9 +243,10 @@ Every member holds the same secret for a generation (§4.2), so every member rea
 ### 4.5 Signatures
 
 **A device's signature** is ECDSA on P-256 with SHA-256, verified by FIPS 186-5's procedure, under the key the log
-lists for that device. **In a log entry it MUST be low-S,** `s ≤ n/2` for the group order `n`: a signer replaces `s`
-with `n − s` when it has to, and a verifier refuses a high-S signature. An entry's hash covers its signature, so this
-gives an entry exactly one valid encoding. A batch's hash covers no signature (§5.2), so batches need no such rule.
+lists for that device. **In a log entry and in a request (§13.2) it MUST be low-S,** `s ≤ n/2` for the group order
+`n`: a signer replaces `s` with `n − s` when it has to, and a verifier refuses a high-S signature. An entry's hash
+covers its signature, so this gives an entry exactly one valid encoding; a request's signature then holds no bit the
+device chooses. A batch's hash covers no signature (§5.2), so batches need no such rule.
 
 **Every Ed25519 signature,** the code's on an entry and on a request (§13.2), is verified by one rule, at the service
 and at members alike. With `A` the public key, `R` and `S` the signature's halves, and `k` as RFC 8032 §5.1.7 computes
@@ -813,8 +814,8 @@ What these requests show the service is §3's table, which is the published clai
 | | |
 |---|---|
 | **Channel** | HTTPS, over TLS 1.3, to the vault service's origin. If O5 adopts it, each request is instead encapsulated with Oblivious HTTP (RFC 9458) and sent through the relay. The request inside is the same in both modes. |
-| **Paths and bodies** | Every path below is under `/v1`. **Path parameters** are base64url without padding: a vault id `{v}` and a mailbox id `{m}` are 22 characters, and the code's public key `{R}` is 43. **Query parameters** are decimal ASCII integers, with no sign and no leading zeros. **A target holds no percent-encoding:** every character above is sent as itself, and the service refuses a target with a `%` (`400`). **Bodies** are `application/octet-stream`: the binary structures of §5, §6 and §7, or the short lists below. A request with no body has an empty one. |
-| **Headers** | A request carries these and no others, each with the same value on every install: `Host`; the four of the crate's `request::HEADERS`, `User-Agent: aeyo-vault/1`, `Accept: */*`, an empty `Accept-Language` and `Accept-Encoding: identity`; `Aeyo-Auth` where it is authenticated; `Content-Type: application/octet-stream` and `Content-Length` where it has a body; and the transport's own `Connection`. No cookie. Each platform adds a `User-Agent` of its own (OkHttp's names itself and its version), so the app sets it on every request. URLSession cannot omit `Accept-Language`, and an empty value says nothing. It adds `Cache-Control: no-cache` to a request whose cache policy reloads, so the app sets no cache policy and turns the cache off instead. |
+| **Paths and bodies** | Every path below is under `/v1`. **Path parameters** are base64url without padding: a vault id `{v}` and a mailbox id `{m}` are 22 characters, and the code's public key `{R}` is 43. **Query parameters** are decimal ASCII integers, with no sign and no leading zeros, in the order §13.3 writes them. **A target holds no percent-encoding:** every character above is sent as itself, and the service refuses a target with a `%` (`400`). **Bodies** are `application/octet-stream`: the binary structures of §5, §6 and §7, or the short lists below. A request with no body has an empty one. |
+| **Headers** | A request carries these and no others, each with the same value on every install: `Host`; the four of the crate's `request::HEADERS`, `User-Agent: aeyo-vault/1`, `Accept: */*`, an empty `Accept-Language` and `Accept-Encoding: identity`; `Aeyo-Auth` where it is authenticated; `Content-Type: application/octet-stream` and `Content-Length` where it has a body; and the transport's own `Connection`, with one value, or none, on every request of one HTTP version. No cookie. Each platform adds a `User-Agent` of its own (OkHttp's names itself and its version), so the app sets it on every request. URLSession cannot omit `Accept-Language`, and an empty value says nothing. It adds `Cache-Control: no-cache` to a request whose cache policy reloads, so the app sets no cache policy and turns the cache off instead. |
 
 ### 13.2 Authenticating every request
 
@@ -834,8 +835,8 @@ signed bytes = "aeyo-vault/1 request"
   form, `/v1/` included, with `?` and the query string where there is one; under Oblivious HTTP, the encapsulated
   request's own. `H(body)` is SHA-256 of the body's bytes, and of zero bytes when there is none.
 - **Authoriser `1`, a device:** `device id` is its id, and the signature is its ECDSA P-256 `r ‖ s`, verified under
-  the key the device list holds for it (§4.5), with no low-S rule, which binds log entries. The service refuses a
-  device that is not current, with the one exception of §6.4.
+  the key the device list holds for it, low-S (§4.5). The service refuses a high-S signature, and a device that is
+  not current, with the one exception of §6.4.
 - **Authoriser `2`, the code:** `device id` is 16 zero bytes, and the signature is Ed25519 by R, verified by §4.5's
   rule. For `GET /recovery/…`, where the vault id is not yet known, `vault_id` is 16 zero bytes. For `POST /vaults`
   it is the genesis entry's, and the signature verifies under the R that genesis sets.
@@ -853,8 +854,8 @@ carries** `Aeyo-Time`, the attested time in milliseconds since 1970-01-01T00:00:
 | `GET /vaults/{v}/log?from={i}` | a current device, or R; a removed device, up to the entry that removed it, also after an erase; after an erase, the devices that were members at the erase, and R | | `200`: entries from index `i` | `403`: no such vault, or no right to read it; to a device, a missing vault (§6.8) |
 | `POST /vaults/{v}/log` | the entry's actor: a current device, or R | one entry | `201`: `u64` index | `409`, with the head: does not continue the head. `403`: the actor or its authority fails. `400`: breaks another of §6.4's rules. `410`: erased. |
 | `POST /vaults/{v}/batches` | the device that is the envelope's `d` | one envelope (§5) | `201`: `u64` arrival sequence | `409`, with `u8` reason then, for reason `1`, the head: `1` the generation is not the current one, `2` `(d, n)` holds another envelope (§10.1). `403`, `400`, `410`. `413`: over the size limit. |
-| `GET /vaults/{v}/batches?after={seq}[&wait=30]` | a current device, or R | | `200`: a page; with `wait`, held while it holds no news (below) | `403`, `410`. `400`: `wait` other than 30. |
-| `POST /vaults/{v}/batches/lookup` | a current device, or R | `u8` count, 1 to 64, then that many of `d` 16 `‖ u64 n`, strictly ascending by `d` then `n` | `200`: a page | `403`, `410`. `400`: not strictly ascending. |
+| `GET /vaults/{v}/batches?after={seq}[&wait=30]` | a current device | | `200`: a page; with `wait`, held while it holds no news (below) | `403`, `410`. `400`: `wait` other than 30. |
+| `POST /vaults/{v}/batches/lookup` | a current device | `u8` count, 1 to 64, then that many of `d` 16 `‖ u64 n`, strictly ascending by `d` then `n` | `200`: a page | `403`, `410`. `400`: not strictly ascending. |
 | `GET /recovery/{R}` | R | | `200`: the 16-byte vault id | `404`. `410`, with the vault id, after an erase (§6.8). |
 | `PUT /mailbox/{m}` | none | one pairing message, at most 4096 bytes (§7) | `201` | `409`: it holds another message. `404`: not open. `400`: too long. |
 | `GET /mailbox/{m}` | none | | `200`: the message, on every `GET` while open. `204`: none within 30 seconds, and at once for the `GET` that opens it. | `410`: burned (§7). |
@@ -875,13 +876,16 @@ page     = head || u16 count, then each as u64 arrival sequence || u32 length ||
   one batch. The page's size is the service's, not a value the device chooses. **An empty page ends a read;** a short
   one does not. **A lookup** returns the envelope stored at each `(d, n)` it names, and nothing for one the service
   lacks.
-- **What a device names in a read:** a batch read's `after` is 0 or an arrival sequence a page gave it; a log read's
-  `from` is 0 or one past an index it holds; a lookup's `n` is at most the highest it has received from `d`. The service
-  cannot check these, and a capture can (§14).
+- **What a device names.** Each value a device names is the one its state fixes, so that none is a choice:
+  - a batch read names the device's **fetch position**, the last arrival sequence of the pages it has applied, or 0
+    before any; a read whose page it could not apply yet (its head is past the device's log) is sent again as it was;
+  - a log read's `from` is one past the highest index the device holds, or 0 where it holds none;
+  - a lookup names only `(d, n)` the device does not hold, each `n` at most the highest it has received from `d`.
+
+  The service cannot check these, and a capture can (§14).
 - **A batch read may wait:** with `wait=30`, a read by a device that finds no batch after `seq` stored by another device
   is held until another device stores one in this vault or 30 seconds pass, and then answers the page as it stands,
-  which may hold its own device's batch: the same body, the head read with it. A read by R is held while no batch at all
-  is after `seq`. A read with such a batch after `seq`, a read without `wait`, and a reader that may not read (`403`,
+  which may hold its own device's batch: the same body, the head read with it. A read with such a batch after `seq`, a read without `wait`, and a reader that may not read (`403`,
   `410`) are answered at once. The target is signed with `wait` in it (§13.2).
 - **The head in a page is read with the page,** in one step, so the log up to that head holds every entry that landed
   before any batch in the page. **`409` with the head** has the `head` structure in its body.

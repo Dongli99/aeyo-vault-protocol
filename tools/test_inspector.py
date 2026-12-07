@@ -1305,7 +1305,7 @@ class VerifierVectorTests(unittest.TestCase):
             with self.subTest(v["name"]):
                 msg, sig = hx(v["signed_bytes"]), hx(v["signature"])
                 if "p256" in v["key"]:
-                    bad = I.ecdsa_p256_verify(hx(v["key"]["p256"]), msg, sig)
+                    bad = I.ecdsa_p256_verify(hx(v["key"]["p256"]), msg, sig, low_s=True)      # SPEC 4.5, 13.2
                 else:
                     bad = I.ed25519_verify(hx(v["key"]["r"]), msg, sig)
                 self.assertEqual(bad is None, v["result"] == "ok", (v["result"], bad))
