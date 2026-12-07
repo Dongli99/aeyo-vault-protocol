@@ -17,7 +17,10 @@ mistake. It cannot rule out an app built to leak.
      Privacy & Security, Local Network;
    - on Android, install it as a user certificate.
 2. **Plant markers.** In a private list, add items with strings nobody else would use, such as `zebra-q7xk-marker`, a
-   long note, and an unusual store name. Give a device an unusual name. A marker needs at least 6 characters.
+   long note, and an unusual store name. Give a device an unusual name. A marker needs at least 6 characters. **Make
+   one of them lower-case ASCII letters and digits only, with no spaces,** such as `zebraq7xk`: the inspector also
+   searches each marker in the forms a client that normalises text leaves it in, and a plain one is the form every one
+   of them meets.
 3. **Use the app normally.** Let it sync. Pair a second device if you have one.
 4. **Export the capture as a HAR, every host in it, and search it for the markers with the inspector's `--marker`.**
    With mitmproxy, record while you use the app (`mitmdump -w capture.flows`, or `mitmproxy -w`), then convert the
@@ -32,9 +35,10 @@ mistake. It cannot rule out an app built to leak.
    byte between letters, which a HAR writes as the escape `\u0000`), as hex, or inside a longer base64 or base64url
    string, where it is not the base64 of the marker alone, but a different text at each of three alignments. A search
    for the marker in any of those forms finds nothing in a capture that holds it. `--marker` searches each request, to
-   every host, in its URL (as sent and decoded), its headers, and its body bytes as the HAR carries them, for the
-   marker as UTF-8, UTF-16LE and UTF-16BE, each as itself, as hex in both cases, and as base64 and base64url at all
-   three alignments.
+   every host, in its URL (as sent and decoded), its headers, and its body bytes as the HAR carries them and
+   form-decoded, for the marker and its forms: NFC and NFD, lower and upper case, accents stripped, spaces as `-`, `_`,
+   `+`, `%20` or none, and JSON-escaped. Each form is searched as UTF-8, UTF-16LE and UTF-16BE, and its UTF-8 as
+   SHA-256, SHA-1 and MD5, each as itself, as hex in both cases, and as base64 and base64url at all three alignments.
    - **If you captured no request to the vault service, the check has not run,** and finding no marker means nothing.
      On iOS, an app with its Local Network switch off goes past a proxy on your network, and shows no error. The
      inspector exits with status 2 when the capture holds no request to the vault service, or none to an
@@ -53,11 +57,20 @@ mistake. It cannot rule out an app built to leak.
      that every item was checked: each check prints `checked N, violations M, unchecked K`, and `unchecked` is what
      it could not look at, never a pass. **Add `--strict` when nothing may be left unchecked:** the inspector then
      exits with status 3 when it found no violation and left an item unchecked. Exit status 1 is a violation; 2 is a
-     check that did not run.
+     check that did not run. A case the inspector does not handle is counted as `unchecked`, with its reason, and
+     never ends the run.
+   - **Two honest acts leave an item `unchecked`:** a recovery lookup with a mistyped code (answered `404`), and a
+     pairing code shown and never scanned (a mailbox `GET` no entry derives). Under `--strict` either makes the
+     inspector exit 3; read the reason.
+   - **A capture that starts after this device joined** cannot follow its membership in the log, or a cursor and a
+     generation from before it. The inspector recovers each device's key from its signatures, and checks every
+     signature and device id under it. To leave nothing unchecked, start recording before the device creates its vault
+     or pairs, for instance by removing it and pairing it again.
    - **The HAR export.** The inspector accepts a body only when the HAR carries its bytes exactly, which it checks
      against the size the HAR records; a body it cannot trust is counted as unchecked, and never as passed. **The
-     exporter tested is mitmproxy 12.3,** over HTTP/1.1 and over HTTP/2 with TLS, in regular proxy mode, the way a
-     phone is captured. Proxyman and Charles are not tested. **A browser's developer tools** write a binary body as
+     exporter tested is mitmproxy 12.3,** in regular proxy mode: over HTTP/1.1 from an iPhone, the way a phone is
+     captured, and over HTTP/2 with TLS from `curl`. A phone's HTTP/2 capture is not yet tested. Proxyman and Charles
+     are not tested. The inspector reads the entries in the order they started, as HAR 1.2 asks. **A browser's developer tools** write a binary body as
      text, which loses bytes, so most of the vault's requests (every body is binary) come out `unchecked` and the
      check proves little; use mitmproxy.
    - **Python 3.9 or later**, nothing else: `tools/inspector.py` uses only the standard library.
@@ -66,7 +79,11 @@ mistake. It cannot rule out an app built to leak.
 
 It parses each request by `SPEC.md` §5, §6, §7 and §13, and checks that:
 
-- the clear fields are exactly those `SPEC.md` §3 lists;
+- the clear fields are exactly those `SPEC.md` §3 lists, each with the value `SPEC.md` §13.3 fixes where it fixes one:
+  a cursor and a lookup by the device's state, who may sign, the query's order, one `Connection`;
+- no value the spec has a device draw fresh is used twice (an envelope's `r`, an encapsulated key, a commitment, a
+  signature's `r` under one key), unless the same bytes are resent: one `r` in two envelopes is one key and one
+  keystream, and the two XOR to their plaintexts;
 - each request carries exactly the headers `SPEC.md` §13.1 fixes, each with the same value on every install, and an
   empty `Accept-Language`;
 - every encapsulated key, in a slot or a pairing message, is a valid X25519 public key (`SPEC.md` §4.4). **This is a
@@ -81,9 +98,9 @@ It parses each request by `SPEC.md` §5, §6, §7 and §13, and checks that:
 - every other clear field matches by value: ids against the log, numbers, counts, labels, sizes, and what a request
   names against what the capture shows the device was given.
 
-**What it prints.** `unchecked` says why for each: a capture that starts after the log's first entry cannot check
-device ids against the log, a device whose adding entry is not in the capture has no key to verify its signatures
-against, and a ciphertext under 32 bytes is not tested. A check that finds nothing in the capture to check says so.
+**What it prints.** `unchecked` says why for each: a capture that starts after the log's first entry cannot follow
+membership in the log, a code key the capture does not hold cannot verify the code's signatures, and a ciphertext under
+32 bytes is not tested. A check that finds nothing in the capture to check says so.
 
 ### The structure tests, and their false-alarm rate
 
@@ -153,8 +170,9 @@ plaintext compressed at a ciphertext's head, a marker where a signature goes. Th
 - **text shorter than the run test's reach,** which is the numbers above: under about 35 contiguous bytes inside a
   ciphertext, 26 in a 32-byte field. Text broken into pieces shorter than that is not seen;
 - **fields under 32 bytes:** a ciphertext of fewer than 32 bytes is not tested at all, and counts as unchecked;
-- what a verified signature can carry: a client that tries a thousand nonces for each signature can choose about ten
-  bits of it, and every signature it sends is valid;
+- what a verified signature can carry: a client that tries a thousand nonces for each signature chooses about ten bits
+  of it; one that shares its signing key with the operator carries 256 bits in every signature's nonce, and a capture
+  cannot tell a shared key from a hardware one;
 - a slight bias in a short ciphertext, such as a 48-byte slot.
 
 ## What it shows, and what it does not
@@ -163,7 +181,7 @@ plaintext compressed at a ciphertext's head, a marker where a signature goes. Th
   leave: no plaintext, text or compressed text where the spec says a field is random, no marker, and every signature
   it could check valid. It carried only the metadata `SPEC.md` §3 lists, as far as a capture shows.
 - **It rules out an app that leaks by mistake, and not one built to leak.** An app built to leak can mix its data with
-  a keyless stream, or choose among valid values (a signature's nonce, a key it generates, the order of its lookups),
+  a keyless stream, or choose among valid values (a signature's nonce, a key it generates, when it sends),
   and a traffic capture cannot tell that from honest traffic. The published sealing code and its independent audit
   cover what a traffic capture cannot, including which key a ciphertext is sealed under: data sealed under a key a
   capture cannot see also looks random.
@@ -175,6 +193,6 @@ plaintext compressed at a ciphertext's head, a marker where a signature goes. Th
     Android allows, and sends something else then. The four rules above bind the app not to pin and to accept the
     proxy; nothing a capture holds shows that it sends the same without one;
   - **the metadata the client chooses, which `SPEC.md` §3 lists:** a batch's size class, how many requests it makes,
-    their timing, the order of its headers, and the case of an HTTP/1.1 header name. The inspector does not judge
+    their timing, whether a batch read waits, the order of its headers, and the case of an HTTP/1.1 header name. The inspector does not judge
     them, and each can carry a few bits.
 - **The check is a snapshot of one device on one day.** Run it again after an update.

@@ -836,9 +836,8 @@ class FormatCaptureTests(unittest.TestCase):
     def test_a_lookup_ascends_by_device_then_number(self):
         h = self.mutant()
         e = find(h, "POST", "/batches/lookup", 0)
-        b = get_body(e)
-        self.assertEqual(b[0], 2)
-        set_body(e, b[:1] + b[25:49] + b[1:25])                            # the two items, swapped
+        me = auth_raw(e)[1:17]
+        set_body(e, bytes([2]) + me + struct.pack(">Q", 2) + me + struct.pack(">Q", 1))   # two items, descending
         self.red(h, "by-value: numbers and counts")
         h = self.mutant()
         e = find(h, "POST", "/batches/lookup", 0)
@@ -1397,16 +1396,17 @@ class SignatureTests(unittest.TestCase):
         set_auth(e, raw)
         self.red(h, needle="Aeyo-Auth signature of device")
 
-    def test_a_request_signature_may_be_high_s(self):
-        """13.2: a device's request has no low-S rule, which binds entries. A verifier that applied it to requests would
-        refuse an honest client's half of all signatures."""
+    def test_a_high_s_request_signature_is_a_violation(self):
+        """4.5, 13.2: a device's request signature is low-S, as an entry's is, so s or n - s is no bit the device chooses
+        (Sonnet's F3: the phone sent 41 high of 90 before the rule). The flipped signature still verifies."""
         h = self.mutant()
         e = authed(h, 1, "/log?from=")[0]
         raw = bytearray(auth_raw(e))
+        self.assertLessEqual(int.from_bytes(raw[49:81], "big"), I.P256_N // 2, "the fixture's signature is low-S")
         raw[17:] = s_high(bytes(raw[17:]))
         set_auth(e, raw)
-        rep = run(h)
-        self.assertEqual(rep.n["signatures"][1], 0, rep.violations["signatures"])
+        rep = self.red(h, needle="high-S")
+        self.assertEqual(len(rep.violations["signatures"]), 1)
 
     # -- the code's request, and the one rule of 4.5 -----------------------------------------------------------------
     def test_a_flipped_bit_in_the_codes_recovery_signature(self):
@@ -1515,14 +1515,15 @@ class SignatureTests(unittest.TestCase):
         self.assertGreater(rep.n["signatures"][0], 10)
         self.assertEqual(rep.n["signatures"][2], sum(1 for e in keep if auth_raw(e)[0] == 2))   # the code's: no R in it
 
-    def test_unchecked_signatures_are_exit_0_and_exit_3_under_strict(self):
+    def test_unchecked_items_are_exit_0_and_exit_3_under_strict(self):
+        # Batch reads alone: every device signature recovers, so nothing is red; the log they name is not in the capture.
         h = self.mutant()
         h["log"]["entries"] = [e for e in entries_of(h) if e["request"]["method"] == "GET" and "/batches" in e["request"]["url"]]
         with WrittenHar(h) as w:
             self.assertEqual(w.main()[0], 0)
             code, out, err = w.main("--strict")
         self.assertEqual(code, 3, out)
-        self.assertIn("UNCHECKED [signatures]", out)
+        self.assertIn("UNCHECKED [by-value: vault id]", out)
 
     def test_text_as_a_signature_whose_key_no_entry_lists_is_a_violation(self):
         """A device signature whose key no entry lists still recovers to a key, which must derive the header's id: 64 bytes of
@@ -2048,7 +2049,7 @@ class MarkerTests(unittest.TestCase):
             code, out, err = w.main("--marker", self.MARK, "--marker", "another-marker")
             self.assertEqual(code, 0, out)
             self.assertIn("markers", out)
-            self.assertIn("checked 454", out.split("markers   ")[1] if "markers   " in out else out)
+            self.assertIn("checked %d" % (2 * len(entries_of(self.har))), out.split("markers   ")[1] if "markers   " in out else out)
 
     def test_a_marker_too_short_to_search_is_refused(self):
         with WrittenHar(self.har) as w:
@@ -2065,7 +2066,7 @@ class MarkerTests(unittest.TestCase):
         self.assertGreaterEqual(insp.rep.n["markers"][2], 1)
         self.assertEqual(insp.rep.n["markers"][1], 0)
         self.assertTrue(insp.marker_notes)
-        self.assertEqual(insp.rep.n["markers"][0], 227)          # the request of unknown host was not counted as passed
+        self.assertEqual(insp.rep.n["markers"][0], len(entries_of(self.har)))   # the request of unknown host was not counted as passed
 
     def test_no_marker_given_adds_nothing_to_the_report(self):
         insp = self.inspect(self.har, markers=())
@@ -2254,6 +2255,98 @@ class MarkerFormTests(unittest.TestCase):
         insp = I.Inspection(reqs, max(hosts, key=hosts.get), markers=["my long note text"])
         insp.run_all()
         self.assertTrue(insp.marker_notes, "the form-encoded note was not listed")
+
+
+class StateRuleTests(unittest.TestCase):
+    """SPEC 13.1 and 13.3 as frozen: each value a device names is the one its state fixes, a batch read and a lookup are a
+    device's own, the query keeps 13.3's order and Connection has one value per HTTP version. Each mutant changes one
+    request of the fixture; where it changes a signed byte the signature check goes red too, and the test reads the
+    rule's own check."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.har = load_capture()
+
+    def mutant(self):
+        return copy.deepcopy(self.har)
+
+    def red(self, h, check, needle):
+        rep = run(h)
+        self.assertTrue(any(needle in v for v in rep.violations[check]), "%s: %s" % (check, rep.violations[check]))
+        return rep
+
+    def device_reads(self, h):
+        """{device id: [its batch reads without wait, in order]}."""
+        out = {}
+        for e in entries_of(h):
+            if "/batches?after=" in url_of(e) and "&wait=" not in url_of(e) and auth_raw(e)[0] == 1:
+                out.setdefault(auth_raw(e)[1:17], []).append(e)
+        return out
+
+    def test_the_real_capture_keeps_every_rule(self):
+        rep = run(self.har)
+        self.assertEqual({c: rep.violations[c] for c in I.CHECKS if rep.violations[c]}, {})
+        self.assertEqual(sum(rep.n[c][2] for c in I.CHECKS), 0, {c: dict(rep.unchecked_why[c]) for c in I.CHECKS})
+
+    def test_one_connection_value_per_http_version(self):
+        h = self.mutant()
+        e = authed(h, 1, "/log?from=")[1]
+        set_header(e, "Connection", "close")
+        self.red(h, "headers", "one value")
+        h = self.mutant()
+        drop_header(authed(h, 1, "/log?from=")[1], "Connection")
+        self.red(h, "headers", "one value")
+
+    def test_the_query_in_the_order_13_3_writes_it(self):
+        h = self.mutant()
+        e = next(x for x in entries_of(h) if "&wait=30" in url_of(x))
+        path, query = e["request"]["url"].split("?")
+        a, w = query.split("&")
+        e["request"]["url"] = path + "?" + w + "&" + a
+        self.red(h, "clear-fields", "order")
+
+    def test_r_reads_no_batch(self):
+        h = self.mutant()
+        e = next(x for x in entries_of(h) if "/batches?after=" in url_of(x))
+        set_auth(e, bytes([2]) + bytes(16) + auth_raw(e)[17:])
+        self.red(h, "headers", "authoriser 2")
+
+    def test_a_batch_cursor_other_than_the_fetch_position(self):
+        h = self.mutant()
+        dev, reads = next((d, rs) for d, rs in self.device_reads(h).items() if len(rs) >= 3)
+        e = reads[2]
+        k = int(url_of(e).split("after=")[1])
+        e["request"]["url"] = e["request"]["url"].split("after=")[0] + "after=%d" % (k + 7)
+        self.red(h, "by-value: numbers and counts", "fetch position")
+
+    def test_a_read_from_the_start_the_spec_does_not_name_is_unchecked(self):
+        h = self.mutant()
+        at = lambda x: int(url_of(x).split("after=")[1])
+        # a read that continues past a page that gave something: its predecessor named more than 0 and was moved past
+        e = next(c for rs in self.device_reads(h).values() for p, c in zip(rs, rs[1:]) if 0 < at(p) < at(c))
+        e["request"]["url"] = e["request"]["url"].split("after=")[0] + "after=0"
+        rep = run(h)
+        self.assertIn("a re-read from the start", " ".join(rep.unchecked_why["by-value: numbers and counts"]))
+
+    def test_a_log_cursor_other_than_one_past_what_it_holds(self):
+        h = self.mutant()
+        e = next(x for x in authed(h, 1, "/log?from=") if int(url_of(x).split("from=")[1]) >= 2)
+        k = int(url_of(e).split("from=")[1])
+        e["request"]["url"] = e["request"]["url"].split("from=")[0] + "from=%d" % (k - 1)
+        self.red(h, "by-value: numbers and counts", "one past the highest index")
+
+    def test_the_code_reads_the_log_from_0(self):
+        h = self.mutant()
+        e = next(x for x in authed(h, 2, "/log?from=0"))
+        e["request"]["url"] = e["request"]["url"].replace("from=0", "from=1")
+        self.red(h, "by-value: numbers and counts", "by the code")
+
+    def test_a_lookup_of_a_batch_the_device_holds(self):
+        h = self.mutant()
+        e = find(h, "POST", "/batches/lookup", 0)
+        me = auth_raw(e)[1:17]
+        set_body(e, bytes([1]) + me + struct.pack(">Q", 1))
+        self.red(h, "by-value: numbers and counts", "holding")
 
 
 class CheckMdTests(unittest.TestCase):

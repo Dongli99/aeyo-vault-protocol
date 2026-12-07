@@ -11,8 +11,11 @@ and HTTP/3 a Content-Length is optional, and checked against the body where pres
 
 WHAT IT CHECKS, each as `checked N, violations M, unchecked K`
   clear-fields    every request's path, query and body parse by SPEC.md 5, 6.2, 7 and 13.3 into exactly the fields
-                  section 3 lists: no extra field, no byte left over, every field that must be zero is zero
-  headers         exactly the headers 13.1 fixes, each with its fixed value, an empty Accept-Language, no cookie
+                  section 3 lists: no extra field, no byte left over, every field that must be zero is zero; the
+                  query in the order 13.3 writes it
+  headers         exactly the headers 13.1 fixes, each with its fixed value, an empty Accept-Language, no cookie, one
+                  Connection value (or none) on every request of one HTTP version, and who may sign each endpoint
+                  (13.3: a batch read and a lookup are a current device's, never R's)
   x25519-keys     every encapsulated key (a slot's, a pairing message's) and every HPKE key in an entry is a valid
                   X25519 public key (4.4): top bit 0, below p, not of low order. A validity check, not a privacy one:
                   a valid key can still carry a message.
@@ -22,20 +25,26 @@ WHAT IT CHECKS, each as `checked N, violations M, unchecked K`
                   One r in two envelopes is one key and one keystream (4.3), so they XOR to their plaintexts
   size-class      each envelope's length is a size class (5.4)
   signatures      every signature the capture lets it verify: each request's Aeyo-Auth (13.2: a device's ECDSA P-256 under
-                  the key the log lists for it, no low-S rule; the code's Ed25519 under R, by 4.5's one rule), each log
+                  the key the log lists for it, low-S; the code's Ed25519 under R, by 4.5's one rule), each log
                   entry's signature (ECDSA with low-S, or Ed25519), and each code proof. A signature that does not verify
                   is a violation. A device's key no entry in the capture lists is recovered from its signature (SEC 1
                   4.1.6): one of at most four keys must derive the id beside it (4.1), or the signature is a violation;
                   a device id names one vault (4.1). A code signature whose key the capture does not hold is
-                  `unchecked`, and its 64 bytes go to the structure tests instead. A signature that verifies still carries what grinding its nonce buys, about
-                  10 bits a request per 1,000 signatures: stated, and not caught.
+                  `unchecked`, and its 64 bytes go to the structure tests instead. A signature that verifies still
+                  carries what grinding its nonce buys, about 10 bits a request per 1,000 signatures, and 256 bits a
+                  signature to an operator that holds the key: stated, and not caught.
   by-value        ids against the log (a device id is derived from its P-256 key, a vault id from its code key and a
                   mailbox id from its HPKE key, SPEC 4.1, 6.2 and 7, so each is checked against the key the capture
                   holds), the envelope's author against the request's authoriser, numbers and counts against their
                   fields, the log's chain, generations and slot labels (an accepted upload's generation is one past
                   the head read around it, 6.2, in a late capture too), and the heads and numbers the service answers,
-                  against the log. What a request names is tied to what the capture shows (SPEC 13.3, "What a device
-                  names in a read"): an author's batch numbers run from 1 without a gap, refused uploads and refused
+                  against the log. What a request names is the value the device's state fixes (SPEC 13.3, "What a
+                  device names"), judged per device: a batch read names its fetch position (its previous read's after
+                  again, or that page's last sequence; 0 at first, or after an empty page to read from the start, and
+                  then the position it had), a waiting read the position its reads have reached, a log read one past
+                  the highest index it has read (0 while it is joining), and a lookup only what it does not hold; a
+                  read from the start the SPEC does not name is unchecked. An author's batch numbers run from 1 without
+                  a gap, refused uploads and refused
                   entries included; a cursor is 0 or one a response gave, and in a capture that starts late, below
                   every sequence assigned after it, and a log read's from at most one past a head given after it; a
                   lookup's n is at most the highest received;
@@ -426,8 +435,8 @@ ENDPOINTS = [
     ("log-read",     "GET",  r"/v1/vaults/%s/log" % SEG_V,               {1, 2}, False, (("from",), ())),
     ("log-write",    "POST", r"/v1/vaults/%s/log" % SEG_V,               {1, 2}, True,  ((), ())),
     ("batch-write",  "POST", r"/v1/vaults/%s/batches" % SEG_V,           {1},    True,  ((), ())),
-    ("batch-read",   "GET",  r"/v1/vaults/%s/batches" % SEG_V,           {1, 2}, False, (("after",), ("wait",))),
-    ("lookup",       "POST", r"/v1/vaults/%s/batches/lookup" % SEG_V,    {1, 2}, True,  ((), ())),
+    ("batch-read",   "GET",  r"/v1/vaults/%s/batches" % SEG_V,           {1},    False, (("after",), ("wait",))),
+    ("lookup",       "POST", r"/v1/vaults/%s/batches/lookup" % SEG_V,    {1},    True,  ((), ())),
     ("recovery",     "GET",  r"/v1/recovery/([A-Za-z0-9_-]{43})",        {2},    False, ((), ())),
     ("mailbox-put",  "PUT",  r"/v1/mailbox/%s" % SEG_V,                  None,   True,  ((), ())),
     ("mailbox-get",  "GET",  r"/v1/mailbox/%s" % SEG_V,                  None,   False, ((), ())),
@@ -513,6 +522,11 @@ def match_endpoint(r, rep):
             rep.bad("clear-fields", ref, "the query lacks %r" % k)
             ok = False
     if not ok:
+        return None
+    order = [k for k in required + optional if k in seen]
+    if list(seen) != order:
+        rep.bad("clear-fields", ref, "query parameters in the order %s; SPEC 13.1 sends them in the order 13.3 writes them, %s"
+                % ("&".join(seen), "&".join(order)))
         return None
     ep.query = seen
     if "wait" in seen:
@@ -692,7 +706,7 @@ def _ecdsa_p256_verify(pub, msg, sig, low_s):
     if not (0 < r < P256_N and 0 < s < P256_N):
         return "r or s is not in 1 .. n - 1"
     if low_s and s > P256_N // 2:
-        return "s is above n/2: SPEC 4.5 makes a log entry's signature low-S"
+        return "s is above n/2: SPEC 4.5 makes a log entry's and a request's signature low-S"
     e = int.from_bytes(sha256(msg), "big")
     w = pow(s, -1, P256_N)
     q = (int.from_bytes(pub[1:33], "big"), int.from_bytes(pub[33:], "big"))
@@ -1651,6 +1665,13 @@ class Inspection:
             return
         self.coverage[ENDPOINT_TEXT[ep.name]] += 1
         h = check_headers(r, ep, rep, self.auth)
+        if not r.no_headers:
+            conn = h.get("connection")
+            first = self.consts.setdefault(("connection", r.h2), (conn, ref))
+            rep.judge("headers", ref, conn == first[0],
+                      "Connection %s, but %s had %s: the transport's own Connection has one value, or none, on every request "
+                      "of one HTTP version (SPEC 13.1)" % (repr(conn) if conn is not None else "absent", first[1],
+                                                           repr(first[0]) if first[0] is not None else "none"))
         if "host" in h:
             first = self.consts.setdefault("host", (h["host"], ref))
             rep.judge("headers", ref, h["host"] == first[0],
@@ -2029,6 +2050,127 @@ class Inspection:
         self.author_numbers(sent)
         self.refused_entries()
         self.generations()
+        self.named_by_state()
+
+    def named_by_state(self):
+        """SPEC 13.3, "What a device names": each value is the one the device's state fixes, judged per device, in the
+        order the requests started. A batch read names the fetch position: the device's previous read's after again (its
+        page not applied yet, or no page came), the last sequence of that read's page, or 0 where it has read nothing; a
+        waiting read names the position its reads without wait have reached. A read naming 0 again after an empty page
+        starts over from the start, and the next read after that one ends may name the position it had. A log read names
+        one past the highest index the device has read (or written), or 0 while it is not yet a member. A lookup names
+        only (d, n) the device does not hold. A read the SPEC does not name, from the start, is unchecked."""
+        rep, N = self.rep, "by-value: numbers and counts"
+        ZERO_AGAIN = "a re-read from the start, which the SPEC does not name"
+        reads = collections.defaultdict(list)       # (vault, device) -> [(start, end, after, last or None or "?")]
+        prev = {}                                   # (vault, device) -> the latest read without wait
+        saved = {}                                  # (vault, device) -> the position before a read from the start
+        log_read = collections.defaultdict(set)     # (vault, device) -> log indexes its reads were given
+        log_written = collections.defaultdict(set)  # (vault, device) -> indexes of entries it landed
+        member = set()                              # (vault, device) that has acted as a member
+        holds = collections.defaultdict(set)        # (vault, device) -> (d, n) it was given or uploaded
+
+        def page_of(r):
+            """-> (the page's last sequence or None when empty, [(d, n)]), or ("?", []) when its bytes are not there."""
+            if r.status != 200:
+                return None, []
+            if r.resp_body is None:
+                return "?", []
+            got, _ = parse_page(r.resp_body)
+            if not got:
+                return "?", []
+            pairs = [(env[22:38], struct.unpack(">Q", env[38:46])[0]) for _, env in got[1] if len(env) >= ENVELOPE_HEADER]
+            return (got[1][-1][0] if got[1] else None), pairs
+
+        for r in self.judged:
+            ep, who = r.ep, self.auth.get(r.idx)
+            if ep is None or who is None or ep.ident is None or ep.name not in (
+                    "log-read", "log-write", "batch-write", "batch-read", "lookup"):
+                continue
+            dev, ref = (ep.ident, who), r.ref()
+            if ep.name in ("batch-write", "batch-read", "lookup", "log-write") and who[0] == 1:
+                member.add(dev)
+            if ep.name == "batch-write" and hasattr(r, "env"):
+                holds[dev].add((r.env["d"], r.env["n"]))
+            if ep.name == "log-write" and r.status == 201 and r.body in self.entry_errs and self.entry_errs[r.body]:
+                log_written[dev].add(self.entry_errs[r.body].index)
+            if ep.name == "lookup" and hasattr(r, "pairs"):
+                for d, n in r.pairs:
+                    if (d, n) in holds[dev]:
+                        rep.bad(N, ref, "the lookup names (%s, %d), which the capture shows this device holding: a lookup "
+                                        "names only what it does not hold (SPEC 13.3)" % (d.hex(), n))
+                    else:
+                        rep.ok(N)
+                holds[dev].update(page_of(r)[1])
+            if ep.name == "log-read" and "from" in ep.query:
+                k = ep.query["from"]
+                had = log_read[dev] | log_written[dev]
+                if who[0] == 2:
+                    rep.judge(N, ref, k == 0, "from=%d in a log read by the code: an install that reads as the code holds "
+                                              "no log, so it reads from 0 (SPEC 13.3)" % k)
+                elif k == 0 and (not log_read[dev] or dev not in member):
+                    rep.ok(N)                           # it holds none, or is joining and keeps none yet
+                elif k == 0:
+                    rep.skip(N, ZERO_AGAIN)
+                elif log_read[dev]:
+                    ok = k in (max(log_read[dev]) + 1, max(had) + 1)
+                    rep.judge(N, ref, ok, "from=%d, though this device has read through index %d: a log read names one past "
+                                          "the highest index it holds (SPEC 13.3)" % (k, max(log_read[dev])))
+                if r.status == 200 and r.resp_body is not None:
+                    for raw in parse_entries(r.resp_body)[0] or []:
+                        e = self.entry_errs.get(raw)
+                        if e:
+                            log_read[dev].add(e.index)
+            if ep.name != "batch-read" or "after" not in ep.query or who[0] != 1:
+                continue
+            k, last = ep.query["after"], page_of(r)[0]
+            holds[dev].update(page_of(r)[1])
+            if "wait" in ep.query:
+                sent_before = [x for x in reads[dev] if r.t0 is not None and x[0] is not None and x[0] <= r.t0]
+                done_before = [x for x in sent_before if x[1] is not None and x[1] <= r.t0 and x[3] not in (None, "?")]
+                if not sent_before and not self.start_known(ep.ident, who):
+                    continue                            # a position from before the capture: the membership check says so
+                allowed = {sent_before[-1][2]} if sent_before else {0}
+                if done_before:
+                    allowed.add(done_before[-1][3])
+                if dev in saved:
+                    allowed.add(saved[dev])
+                if k in allowed:
+                    rep.ok(N)
+                elif any(x[3] == "?" for x in sent_before[-2:]):
+                    rep.skip(N, "a waiting read after a page whose bytes the capture does not hold")
+                else:
+                    rep.bad(N, ref, "after=%d in a waiting read, where the device's reads had reached %s: a read names the "
+                                    "fetch position (SPEC 13.3)" % (k, " or ".join(str(a) for a in sorted(allowed))))
+                continue
+            p = prev.get(dev)
+            if p is None:
+                if k == 0:
+                    rep.ok(N)
+                elif self.start_known(ep.ident, who):
+                    rep.bad(N, ref, "after=%d in the first batch read of a device the capture shows joining: it reads from 0 "
+                                    "(SPEC 13.3)" % k)
+            else:
+                after_p, last_p = p
+                allowed = {after_p} | ({last_p} if last_p not in (None, "?") else set())
+                if last_p is None and dev in saved:
+                    allowed.add(saved[dev])             # a read from the start has ended: back to the position it had
+                if k in allowed:
+                    rep.ok(N)
+                    if last_p is None and k == saved.get(dev) and k != after_p:
+                        del saved[dev]
+                elif k == 0 and last_p is None:
+                    rep.ok(N)                           # from the start again, after an empty page
+                    saved.setdefault(dev, after_p)
+                elif k == 0:
+                    rep.skip(N, ZERO_AGAIN)
+                elif last_p == "?":
+                    rep.skip(N, "a batch read after a page whose bytes the capture does not hold")
+                else:
+                    rep.bad(N, ref, "after=%d, where the device's previous read named %d and its page ended at %s: a read "
+                                    "names the fetch position (SPEC 13.3)" % (k, after_p, last_p if last_p is not None else "nothing"))
+            prev[dev] = (k, last)
+            reads[dev].append((r.t0, r.t1, k, last))
 
     def heads_given(self):
         """Every head a response gave, by vault: [(when the response ended, when its request started, index, exact)]. A log
@@ -2143,6 +2285,10 @@ class Inspection:
             g = self.entry_errs.get(r.body) if ep.name == "create" else None
             vault = g.vault if g is not None else ZERO16 if ep.name == "recovery" else ep.ident
             self.nonce(("device %s" % parsed[1].hex()) if parsed[0] == 1 else "the code", parsed[2][:32], sha256(msg), ref)
+            if parsed[0] == 1 and int.from_bytes(parsed[2][32:], "big") > P256_N // 2:
+                rep.bad(S, ref, "the Aeyo-Auth signature of device %s is high-S: SPEC 4.5 and 13.2 make a request's "
+                                "signature low-S, so s or n - s is no choice the device makes" % parsed[1].hex())
+                continue
             if parsed[0] == 1:
                 key = devkeys.get(parsed[1])
                 if key is None and r.idx in self.unrecoverable:
@@ -2154,7 +2300,7 @@ class Inspection:
                     rep.skip(S, "a device's request whose key no entry in the capture lists, and no signature recovers")
                     self.sample(ref, "the request's unverified signature", parsed[2], r, False)
                     continue
-                bad = ecdsa_p256_verify(key, msg, parsed[2])
+                bad = ecdsa_p256_verify(key, msg, parsed[2], low_s=True)
                 rep.judge(S, ref, bad is None, "the Aeyo-Auth signature of device %s: %s" % (parsed[1].hex(), bad))
                 continue
             if ep.name == "recovery":
