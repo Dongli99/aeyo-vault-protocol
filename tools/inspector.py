@@ -16,7 +16,10 @@ WHAT IT CHECKS, each as `checked N, violations M, unchecked K`
   x25519-keys     every encapsulated key (a slot's, a pairing message's) and every HPKE key in an entry is a valid
                   X25519 public key (4.4): top bit 0, below p, not of low order. A validity check, not a privacy one:
                   a valid key can still carry a message.
-  randomness      the structure tests on every field the SPEC makes random (below)
+  randomness      the structure tests on every field the SPEC makes random (below), and that no value drawn fresh is
+                  reused: an envelope's r, an encapsulated key (a slot's, a pairing message's), a commitment, and a
+                  signature's r under one key, each in two places whose bytes differ (a resend, byte for byte, is one).
+                  One r in two envelopes is one key and one keystream (4.3), so they XOR to their plaintexts
   size-class      each envelope's length is a size class (5.4)
   signatures      every signature the capture lets it verify: each request's Aeyo-Auth (13.2: a device's ECDSA P-256 under
                   the key the log lists for it, no low-S rule; the code's Ed25519 under R, by 4.5's one rule), each log
@@ -1516,6 +1519,7 @@ class Inspection:
         self.unreadable = []          # indexes of entries whose request or URL could not be read
         self.authenticated = 0        # requests to an authenticated endpoint
         self.mailboxes = {}           # mailbox id -> the entry that adds the device whose HPKE key derives it
+        self.fresh = {}               # (what, value) -> {container hash: where}: each value the SPEC draws fresh
 
     # -- phase 1: each request on its own ----------------------------------------------------------------------
     def run_all(self):
@@ -1537,6 +1541,7 @@ class Inspection:
             self.guarded("by-value: numbers and counts", "request %s" % r.ref(), self.by_value, r)
         self.guarded("by-value: numbers and counts", "what requests name, against the responses", self.ties)
         self.guarded("signatures", "the signatures", self.signatures)
+        self.guarded("randomness", "the fresh values", self.fresh_values)
         self.guarded("randomness", "the structure tests", self.randomness)
         self.guarded(MARKERS, "the marker search", self.search_markers)
         self.authenticated = sum(1 for r in self.judged if r.ep is not None and r.ep.auth is not None)
@@ -1977,6 +1982,7 @@ class Inspection:
             msg = (b"aeyo-vault/1 request" + struct.pack(">H", len(r.method)) + r.method.encode("ascii", "replace") +
                    struct.pack(">H", len(r.target.encode())) + r.target.encode() + vault + bytes([parsed[0]]) + parsed[1] +
                    sha256(body))
+            self.nonce(("device %s" % parsed[1].hex()) if parsed[0] == 1 else "the code", parsed[2][:32], sha256(msg), ref)
             if parsed[0] == 1:
                 key = devkeys.get(parsed[1])
                 if key is None:
@@ -2004,6 +2010,8 @@ class Inspection:
             ref = self.entry_ref.get(raw, "an entry")
             sent = self.sent_entry.get(raw)
             msg, sig = b"aeyo-vault/1 log" + raw[:-64], raw[-64:]
+            if e.actor_t in (1, 2):
+                self.nonce(("device %s" % e.actor_id.hex()) if e.actor_t == 1 else "the code", sig[:32], sha256(msg), ref)
             if e.actor_t == 1:
                 key = devkeys.get(e.actor_id)
                 if key is None:
@@ -2029,6 +2037,51 @@ class Inspection:
             if e.has_proof:
                 bad = ed25519_verify(e.new_sign, b"aeyo-vault/1 code proof" + raw[:-128], e.proof)
                 rep.judge(S, ref, bad is None, "the code proof, by the new R the entry sets: %s" % bad)
+
+    # -- phase 5b: values drawn fresh (SPEC 4.3, 4.4, 4.5, 6.3) -------------------------------------------------------
+    def drawn(self, what, value, container, where):
+        """A value the SPEC has a device draw afresh, seen in a container (the bytes it sits in)."""
+        self.fresh.setdefault((what, bytes(value)), {}).setdefault(sha256(container), where)
+
+    def nonce(self, signer, r, message_hash, where):
+        """A signature's r half: ECDSA's is its nonce's point, Ed25519's (R) is fixed by the key and the message. Under one
+        key, one r for two messages gives up the key (ECDSA) or shows a nonce that is not the message's (Ed25519)."""
+        self.drawn("signature's r, by %s," % signer, r, message_hash, where)
+
+    def fresh_values(self):
+        """Every value drawn fresh, against every other: one in two containers whose bytes differ is reused. A resend, byte
+        for byte, is one container. An envelope's r with one generation is one object key and one keystream (SPEC 4.3), so
+        two envelopes under it XOR to their plaintexts; an encapsulated key, a commitment and a signature's r are each
+        drawn per use (4.4, 6.3, 4.5)."""
+        rep = self.rep
+        for e in self.entry_errs.values():
+            if e is None:
+                continue
+            where = self.entry_ref.get(e.raw, "an entry")
+            for i, (_, enc, _) in enumerate(e.slots):
+                self.drawn("encapsulated key", enc, e.raw + struct.pack(">I", i), where)
+            if e.commit != ZERO32:
+                self.drawn("commitment", e.commit, e.raw, where)
+        for r in self.judged:
+            ep = r.ep
+            if ep is None:
+                continue
+            if ep.name == "mailbox-put" and r.body and len(r.body) > 32:
+                self.drawn("encapsulated key", r.body[:32], r.body, r.ref())
+            envs = [r.body] if ep.name == "batch-write" and r.body else []
+            if ep.name in ("batch-read", "lookup") and r.status == 200 and r.resp_body is not None:
+                got, _ = parse_page(r.resp_body)
+                envs += [env for _, env in (got[1] if got else [])]
+            for env in envs:
+                if len(env) >= ENVELOPE_HEADER:
+                    self.drawn("envelope's r", env[46:78], env, r.ref())
+        for (what, value), seen in self.fresh.items():
+            if len(seen) == 1:
+                rep.ok("randomness")
+                continue
+            places = list(seen.values())
+            rep.bad("randomness", places[0], "the %s %s... is reused in %d places whose bytes differ (%s): a value the SPEC "
+                                             "draws fresh for each use" % (what, value[:8].hex(), len(seen), "; ".join(places[1:4])))
 
     def author_numbers(self, sent):
         """An author's batch numbers run from 1 without a gap (SPEC 1.1, 5.1), every upload counted, a refused one too.

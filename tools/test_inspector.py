@@ -983,9 +983,13 @@ class NumbersTests(unittest.TestCase):
         h = self.mutant()
         refused_copy(h)
         rep = run(h)
-        # The copy is not a refusal an honest client signed: its last byte changed, so its signatures cannot verify, and
-        # that is the one thing the inspector finds. Everything the chain and the generation judge is green.
-        self.assertEqual({c: len(rep.violations[c]) for c in I.CHECKS if rep.violations[c]}, {"signatures": 2})
+        # The copy is not a refusal an honest client signed: its last byte changed, so its signatures cannot verify, and it
+        # keeps the original's slots, commitment and signature nonce, where an honest loser draws its own; those are the
+        # things the inspector finds. Everything the chain and the generation judge is green.
+        found = {c: len(rep.violations[c]) for c in I.CHECKS if rep.violations[c]}
+        self.assertEqual(found.pop("signatures"), 2)
+        self.assertEqual(set(found), {"randomness"})
+        self.assertTrue(all("reused" in v for v in rep.violations["randomness"]))
         self.assertGreater(rep.n["by-value: log"][0], run(self.har).n["by-value: log"][0])
 
     def test_a_refused_entry_whose_prev_is_data(self):
@@ -2014,6 +2018,67 @@ class MarkerTests(unittest.TestCase):
         insp = self.inspect(self.har, markers=())
         text = I.format_report(insp, "x.har", "given", False)[0]
         self.assertNotIn("markers", text)
+
+
+class ReuseTests(unittest.TestCase):
+    """A value the SPEC makes random and fresh, seen in two containers whose bytes differ: a broken RNG's mark, and a
+    catastrophe for the first (SPEC 4.3: one r and one generation give one object key and one keystream)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.har = load_capture()
+
+    def mutant(self):
+        return copy.deepcopy(self.har)
+
+    def reused(self, h, needle):
+        rep = run(h)
+        hits = [v for v in rep.violations["randomness"] if "reused" in v]
+        self.assertTrue(any(needle in v for v in hits), "no reuse found; randomness violations: %s" % rep.violations["randomness"])
+        return rep
+
+    def test_the_real_capture_reuses_nothing(self):
+        rep = run(self.har)
+        self.assertEqual([v for v in rep.violations["randomness"] if "reused" in v], [])
+
+    def test_one_r_in_two_envelopes_f1(self):
+        h = self.mutant()
+        ups = [e for e in entries_of(h) if is_post_to(e, "/batches") and e["response"]["status"] == 201]
+        a, b = bytearray(get_body(ups[0])), bytearray(get_body(ups[1]))
+        b[46:78] = a[46:78]
+        set_body(ups[1], bytes(b))
+        self.reused(h, "envelope's r")
+
+    def test_a_resent_envelope_is_not_a_reuse(self):
+        h = self.mutant()
+        ups = [e for e in entries_of(h) if is_post_to(e, "/batches") and e["response"]["status"] == 201]
+        again = copy.deepcopy(ups[0])
+        h["log"]["entries"].insert(h["log"]["entries"].index(ups[0]) + 1, again)
+        rep = run(h)
+        self.assertEqual([v for v in rep.violations["randomness"] if "reused" in v], [])
+
+    def test_one_encapsulated_key_in_two_slots(self):
+        h = self.mutant()
+        e = posts_with(h, lambda x: len(x.slots) >= 2)[0]
+        ent, _ = I.parse_entry(get_body(e))
+        raw = bytearray(get_body(e))
+        first, second = ent.slots[0][1], ent.slots[1][1]
+        at = raw.index(second)
+        raw[at:at + 32] = first
+        set_body(e, bytes(raw))
+        self.reused(h, "encapsulated key")
+
+    def test_one_signature_r_under_one_device_key_for_two_messages(self):
+        # ECDSA with one nonce for two messages gives up the private key.
+        h = self.mutant()
+        reqs = [e for e in authed(h, 1, "?") if "/batches?after=" in url_of(e)]
+        first = reqs[0]
+        second = next(e for e in reqs[1:] if auth_raw(e)[1:17] == auth_raw(first)[1:17] and url_of(e) != url_of(first))
+        a, b = auth_raw(first), bytearray(auth_raw(second))
+        reqs = [first, second]
+        b[17:49] = a[17:49]
+        set_auth(reqs[1], b)
+        self.reused(h, "signature's r")
 
 
 class CheckMdTests(unittest.TestCase):
