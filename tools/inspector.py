@@ -32,7 +32,8 @@ WHAT IT CHECKS, each as `checked N, violations M, unchecked K`
   by-value        ids against the log (a device id is derived from its P-256 key, a vault id from its code key and a
                   mailbox id from its HPKE key, SPEC 4.1, 6.2 and 7, so each is checked against the key the capture
                   holds), the envelope's author against the request's authoriser, numbers and counts against their
-                  fields, the log's chain, generations and slot labels, and the heads and numbers the service answers,
+                  fields, the log's chain, generations and slot labels (an accepted upload's generation is one past
+                  the head read around it, 6.2, in a late capture too), and the heads and numbers the service answers,
                   against the log. What a request names is tied to what the capture shows (SPEC 13.3, "What a device
                   names in a read"): an author's batch numbers run from 1 without a gap, refused uploads and refused
                   entries included; a cursor is 0 or one a response gave; a lookup's n is at most the highest received;
@@ -239,6 +240,8 @@ class Req:
         self.har_headers = []      # every header as the HAR lists it, pseudo-headers too: what a marker search reads
         self.post_text = None      # the body text as the HAR carries it, or None
         self.post_params = []      # a form body's parameters, as the HAR lists them
+        self.t0 = None             # when it started, in microseconds since 1970, or None
+        self.t1 = None             # when its response ended (startedDateTime + time), or None
 
     def ref(self):
         return "#%d %s %s" % (self.idx, self.method, self.target or self.url)
@@ -328,6 +331,10 @@ def reqs_from_har(har):
         e = entries[i]
         r = Req(i)
         reqs.append(r)
+        r.t0 = started_at(e)
+        took = e.get("time") if isinstance(e, dict) else None
+        if r.t0 is not None and isinstance(took, (int, float)) and took >= 0:
+            r.t1 = r.t0 + int(took * 1000)
         q = e.get("request") if isinstance(e, dict) else None
         if not isinstance(q, dict):
             r.url_problem = "the entry holds no request"
@@ -1820,7 +1827,9 @@ class Inspection:
                     rep.skip("by-value: device id", "the capture does not hold the log from its first entry")
         env = getattr(r, "env", None)
         if env is not None:
-            if log is None:
+            if log is None and r.status == 201:
+                pass                                    # judged against the heads around it (generations)
+            elif log is None:
                 rep.skip("by-value: numbers and counts", "no log of this vault is in the capture (generation)")
             else:
                 g = log.max_generation()
@@ -1955,6 +1964,62 @@ class Inspection:
                 held[key].add(entry.index)
         self.author_numbers(sent)
         self.refused_entries()
+        self.generations()
+
+    def generations(self):
+        """SPEC 6.2: genesis starts generation 1 and each change the next, so after entry i the current generation is
+        i + 1 (nothing follows an erase). An accepted upload names the generation current when it landed (10.1 step 4):
+        one past the head at that moment, which lies between the newest head a response gave before the upload started and
+        the oldest one a request started after it ended was given. Where neither side bounds it, it is unchecked."""
+        rep, N = self.rep, "by-value: numbers and counts"
+        heads = collections.defaultdict(list)       # vault -> [(when the response ended, when its request started, index, exact)]
+        for r in self.judged:
+            ep = r.ep
+            if ep is None or r.resp_body is None or r.t1 is None:
+                continue
+            idx, exact = None, True
+            if ep.name in ("batch-read", "lookup") and r.status == 200:
+                got, _ = parse_page(r.resp_body)
+                idx = got[0][0] if got and got[0] else None
+            elif ep.name == "log-write" and r.status == 409:
+                head, _ = parse_head(r.resp_body)
+                idx = head[0] if head else None
+            elif ep.name == "batch-write" and r.status == 409:
+                got, _ = parse_conflict(r.resp_body)
+                idx = got[1][0] if got and got[1] else None
+            elif ep.name == "log-write" and r.status == 201:
+                num, _ = parse_number(r.resp_body)
+                idx = num
+            elif ep.name == "log-read" and r.status == 200:
+                raws, _ = parse_entries(r.resp_body)
+                found = [self.entry_errs.get(x) for x in raws or []]
+                idx, exact = max([x.index for x in found if x] or [None], key=lambda v: -1 if v is None else v), False
+            vault = ep.ident if ep.name != "create" else None
+            if idx is not None and vault is not None:
+                heads[vault].append((r.t1, r.t0, idx, exact))
+            if ep.name == "create" and r.status == 201 and r.body in self.entry_errs and self.entry_errs[r.body]:
+                heads[self.entry_errs[r.body].vault].append((r.t1, r.t0, 0, True))
+        for r in self.judged:
+            env = getattr(r, "env", None)
+            if r.ep is None or r.ep.name != "batch-write" or env is None or r.status != 201:
+                continue
+            if r.t0 is None or r.t1 is None:
+                rep.skip(N, "an accepted upload whose capture times are missing, so no head brackets its generation")
+                continue
+            hs = heads.get(env["vault"], [])
+            before = [i for end, _, i, _ in hs if end <= r.t0]
+            after = [i for _, start, i, exact in hs if exact and start >= r.t1]
+            lo = max(before) if before else None
+            hi = min(after) if after else None
+            g = env["gen"] - 1                          # the head index this generation follows
+            if (lo is not None and g < lo) or (hi is not None and g > hi):
+                rep.bad(N, r.ref(), "generation %d, where one past the head read around the upload is %s (SPEC 6.2, 10.1)"
+                        % (env["gen"], "%d" % (lo + 1) if lo == hi or hi is None else "%d to %d" % ((lo or 0) + 1, hi + 1)))
+            elif (lo is not None and g == lo) or (lo is not None and hi is not None):
+                rep.ok(N)
+            else:
+                rep.skip(N, "an accepted upload's generation with no head before it and none after it in the capture to "
+                            "bracket it")
 
     # -- phase 5: signatures (SPEC 4.5, 13.2) -----------------------------------------------------------------------
     def signatures(self):

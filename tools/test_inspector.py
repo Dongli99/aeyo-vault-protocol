@@ -982,6 +982,26 @@ class NumbersTests(unittest.TestCase):
         self.red(h)
 
     # -- an entry the service refused (b06, b07, a45, s07) ----------------------------------------------------------
+    def test_an_accepted_generation_is_one_past_the_head_read_around_it(self):
+        # SPEC 6.2: genesis starts generation 1 and every change the next, so the generation current after entry i is
+        # i + 1, and an accepted upload names the one current when it landed: one past the head read around it.
+        h = self.mutant()
+        e = next(x for _, x, d in uploads(h) if d["gen"] == 2 and x["response"]["status"] == 201)
+        b = bytearray(get_body(e))
+        b[18:22] = struct.pack(">I", 1)
+        set_body(e, bytes(b))
+        rep = self.red(h)
+        self.assertIn("one past the head", " ".join(rep.violations["by-value: numbers and counts"]))
+
+    def test_a_late_capture_judges_a_generation_by_the_heads_d10(self):
+        h = copy.deepcopy(LateCaptureTests.late())
+        e = next(x for _, x, d in uploads(h) if d["gen"] == 2 and x["response"]["status"] == 201)
+        b = bytearray(get_body(e))
+        b[18:22] = struct.pack(">I", 77)
+        set_body(e, bytes(b))
+        rep = self.red(h)
+        self.assertIn("one past the head", " ".join(rep.violations["by-value: numbers and counts"]))
+
     def test_an_honest_refused_entry_is_green(self):
         h = self.mutant()
         refused_copy(h)
@@ -2091,13 +2111,17 @@ class LateCaptureTests(unittest.TestCase):
     signature, and the id beside it, is still checked: an honest one recovers to a key that derives its id, and 64 chosen
     bytes recover to such a key with probability 2^-128."""
 
-    @classmethod
-    def setUpClass(cls):
+    @staticmethod
+    def late():
         h = load_capture()
         # no creation and no entry write: no key is listed anywhere in the capture
         h["log"]["entries"] = [e for e in entries_of(h) if not (is_post_to(e, "/v1/vaults") or is_post_to(e, "/log"))
                                and "/log?from=" not in url_of(e)]
-        cls.har = h
+        return h
+
+    @classmethod
+    def setUpClass(cls):
+        cls.har = cls.late()
 
     def mutant(self):
         return copy.deepcopy(self.har)
