@@ -88,6 +88,7 @@ search); 3 with --strict, no violation but an unchecked item. Exit 0 says the ch
 import argparse
 import base64
 import collections
+import datetime
 import hashlib
 import json
 import math
@@ -281,10 +282,42 @@ def _http_is_h2_or_h3(version):
     return not v.startswith("http/1") and not v.startswith("http/0")
 
 
+_STARTED = re.compile(r"^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d+))?(Z|[+-]\d\d:?\d\d)?$")
+
+
+def started_at(e):
+    """An entry's startedDateTime (ISO 8601) as microseconds since 1970, or None when it has none that parses."""
+    m = _STARTED.match(str(e.get("startedDateTime", "")).strip()) if isinstance(e, dict) else None
+    if not m:
+        return None
+    y, mo, d, h, mi, s, frac, tz = m.groups()
+    try:
+        t = datetime.datetime(int(y), int(mo), int(d), int(h), int(mi), int(s), tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+    us = int(((frac or "") + "000000")[:6])
+    off = 0
+    if tz and tz != "Z":
+        sign = -1 if tz[0] == "-" else 1
+        hh, mm = tz[1:3], tz[-2:]
+        off = sign * (int(hh) * 3600 + int(mm) * 60)
+    return int((t - datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)).total_seconds() - off) * 1000000 + us
+
+
 def reqs_from_har(har):
+    """The requests, in the order they started: HAR 1.2 asks a reader to sort by startedDateTime, and an exporter may
+    write them newest first. An entry with no time keeps its place after the one before it. Each keeps its index in
+    the file, which is how the report names it."""
     entries = har["log"]["entries"]
     reqs = []
+    order = []
+    last = None
     for i, e in enumerate(entries):
+        t = started_at(e)
+        last = t if t is not None else last
+        order.append((last if last is not None else -1, i))
+    for _, i in sorted(order):
+        e = entries[i]
         r = Req(i)
         reqs.append(r)
         q = e.get("request") if isinstance(e, dict) else None

@@ -336,6 +336,14 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual({c: rep.violations[c] for c in I.CHECKS if rep.violations[c]}, {})
         self.assertGreater(rep.n["headers"][0], 100)
 
+    def test_entries_are_read_in_the_order_they_started_not_the_files(self):
+        # HAR 1.2 asks a reader to sort by startedDateTime; an exporter may write the newest first.
+        h = self.mutant()
+        h["log"]["entries"].reverse()
+        rep = run(h)
+        self.assertEqual({c: rep.violations[c] for c in I.CHECKS if rep.violations[c]}, {})
+        self.assertEqual(rep.totals(), run(self.har).totals())
+
     def test_it_holds_every_kind_of_body_the_checks_need(self):
         urls = [(e["request"]["method"], e["request"]["url"]) for e in self.har["log"]["entries"]]
         for method, part in (("POST", "/v1/vaults"), ("GET", "/log?from="), ("POST", "/log"), ("POST", "/batches"),
