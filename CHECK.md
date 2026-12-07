@@ -111,7 +111,8 @@ encapsulated and HPKE key, R and RH, each coordinate of a P-256 key, and any sig
   run of bytes below `0x80` (text, JSON, ASCII) or of bytes from `0x80` up (UTF-8 text in most scripts). Among *n*
   random bytes a run of *r* or more has probability at most (*n* − *r* + 2)·2⁻ʳ. It sees text that fills a small
   part of a field: in a capture of a thousand envelopes, 35 contiguous bytes of it in a 4 KB ciphertext, 29 in an
-  81-byte sealed name, 26 in a 32-byte key (32, 26 and 23 in a small capture). An X25519 key is tested without its
+  81-byte sealed name, 26 in a 32-byte key (32, 26 and 23 in a capture of about 600 p-values; 29, 23 and 21 in one of
+  about 130, a phone's few minutes). An X25519 key is tested without its
   last byte, whose top bit `SPEC.md` §4.4 fixes at 0.
 - **On every ciphertext, three more:** the balance of its one-bits against a fair coin (Hoeffding's bound, which never
   understates a p-value); Pearson's chi-square on its byte counts, two-sided, when it has 1,280 bytes or more; and

@@ -78,8 +78,10 @@ THE STRUCTURE TESTS. Each field is tested on its own, and every p-value is a bou
   every random field (a ciphertext, `r`, a commitment, a key, a P-256 coordinate, a signature the capture cannot verify):
   0. the longest run of bytes of one top bit (below 0x80, as text and JSON are; or from 0x80 up, as CJK text is). Of n
      random bytes, a run of r or more has probability at most (n - r + 2) 2^-r (run_p). It sees text that fills a part
-     of a field: 48 bytes of it in a 4 KB ciphertext, 24 of 32 in a key. An X25519 key is tested without its last
-     byte, whose top bit SPEC 4.4 fixes at 0;
+     of a field, as measured in 95 of 100 plantings: in a capture of about 5,000 p-values (a thousand envelopes), 35
+     bytes of it in a 4 KB ciphertext, 29 in an 81-byte sealed name, 26 in a 32-byte key; 32, 26 and 23 in one of about
+     600 (this repository's fixture); 29, 23 and 21 in one of about 130 (a phone's few minutes). An X25519 key is
+     tested without its last byte, whose top bit SPEC 4.4 fixes at 0;
   every ciphertext (an envelope's, a pairing message's, each slot's, a sealed previous secret's and a sealed name's):
   1. bit balance (n >= 32): the count of one-bits against a fair coin; its p-value is Hoeffding's bound,
      2 exp(-2 t^2 / N) for N = 8n bits and t the distance from N/2, which never understates a p-value;
