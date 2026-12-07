@@ -43,7 +43,8 @@ order of headers, an HTTP/1.1 header name's case).
 
 WHAT IT CANNOT CHECK, IT SAYS SO. A check it could not run on an item counts as `unchecked`, with its reason, and
 never as passed. A capture that starts after the log's first entry cannot check device ids against the log; a ciphertext
-too short for a test is not tested by it; a mailbox id no entry in the capture derives, a cursor or a first batch number
+too short for a test is not tested by it; a mailbox id no entry in the capture derives (a pairing message PUT to one
+is a violation where the capture holds every vault it names from its genesis), a cursor or a first batch number
 from before the capture, a signature whose key is not in the capture, an entry with no headers, and an entry whose URL
 does not parse, are each counted. `--strict` makes any unchecked item a failure.
 
@@ -1783,7 +1784,11 @@ class Inspection:
                           "the envelope names generation %d; the log reaches %d" % (env["gen"], g))
         if ep.name in ("mailbox-put", "mailbox-get"):
             owner = self.mailboxes.get(ep.ident)
-            if owner is None:
+            if owner is None and ep.name == "mailbox-put" and self.holds_every_log_from_genesis():
+                rep.bad("by-value: mailbox id", ref, "a pairing message to a mailbox no entry derives, though the capture holds "
+                                                     "every vault it names from its genesis: a member PUTs only after the entry "
+                                                     "that adds the device has landed (SPEC 7)")
+            elif owner is None:
                 why = ("no entry in the capture adds a device whose HPKE key derives this mailbox id: the capture may start "
                        "after that entry, or the pairing was never completed")
                 rep.skip("by-value: mailbox id", why)
@@ -1809,6 +1814,12 @@ class Inspection:
                                                "mistyped code looks the same, and the entry that installed it may precede the "
                                                "capture" % r.status)
         self.heads(r, log)
+
+    def holds_every_log_from_genesis(self):
+        """Whether the capture shows every vault it names being created, and holds each one's log without a gap: then an
+        entry any of its devices could have landed is in it."""
+        return bool(self.logs) and all((v, 0) in self.written and log.complete_to(max(log.entries))
+                                       for v, log in self.logs.items())
 
     def start_known(self, vault, who):
         """Whether the capture shows this requester joining its vault, so that every number it names must have come

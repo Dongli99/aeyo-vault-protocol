@@ -763,17 +763,35 @@ class FormatCaptureTests(unittest.TestCase):
         self.assertGreater(rep.n["by-value: mailbox id"][0], 10)
         self.assertEqual(rep.n["by-value: mailbox id"][2], 0)
 
-    def test_a_mailbox_id_no_added_key_derives_is_unchecked_not_passed(self):
-        # SPEC 7: m is derived from the new device's HPKE key. A request to an m the capture's log never derives cannot be
-        # judged, and it is counted, with its reason, so that --strict fails it.
+    def test_a_mailbox_put_no_added_key_derives_is_a_violation_in_a_full_capture(self):
+        # SPEC 7: m is derived from the new device's HPKE key, and a member PUTs only after the entry that adds that device
+        # has landed. A capture that holds every vault it names from its genesis holds that entry, so a PUT to an m no
+        # entry derives cannot be honest (F02).
         h = self.mutant()
         e = find(h, "PUT", "/v1/mailbox/", 0)
         e["request"]["url"] = e["request"]["url"][:-22] + "A" * 22
+        rep = self.red(h, "by-value: mailbox id")
+        self.assertIn("no entry", " ".join(rep.violations["by-value: mailbox id"]))
+
+    def test_a_mailbox_id_no_added_key_derives_is_unchecked_where_the_capture_starts_late(self):
+        # The same PUT, in a capture cut after the first vault's genesis: the adding entry may precede the capture.
+        h = self.mutant()
+        e = find(h, "PUT", "/v1/mailbox/", 0)
+        e["request"]["url"] = e["request"]["url"][:-22] + "A" * 22
+        g = find(h, "POST", "/v1/vaults", 0)
+        h["log"]["entries"] = [x for x in h["log"]["entries"] if x is not g]
         rep = run(h)
-        self.assertEqual(sum(len(v) for v in rep.violations.values()), 0)
-        self.assertGreater(rep.n["by-value: mailbox id"][2], 0)
+        self.assertEqual(rep.n["by-value: mailbox id"][1], 0)
         self.assertIn("derives this mailbox id", " ".join(rep.unchecked_why["by-value: mailbox id"]))
         self.assertGreater(rep.n["clear-fields"][2], 0)
+
+    def test_a_mailbox_get_no_added_key_derives_is_unchecked_a_code_shown_and_never_scanned(self):
+        h = self.mutant()
+        e = find(h, "GET", "/v1/mailbox/", 0)
+        e["request"]["url"] = e["request"]["url"][:-22] + "A" * 22
+        rep = run(h)
+        self.assertEqual(rep.n["by-value: mailbox id"][1], 0)
+        self.assertIn("derives this mailbox id", " ".join(rep.unchecked_why["by-value: mailbox id"]))
 
     def test_the_genesis_vault_id_is_the_one_its_code_key_derives(self):
         h = self.mutant()
@@ -851,6 +869,8 @@ class FormatCaptureTests(unittest.TestCase):
         e = find(h, "PUT", "/v1/mailbox/", 0)
         e["request"]["url"] = e["request"]["url"][:-22] + "A" * 22
         set_body(e, get_body(e) + os.urandom(1200))                          # longer, and of a mailbox no entry derives
+        g = find(h, "POST", "/v1/vaults", 0)
+        h["log"]["entries"] = [x for x in h["log"]["entries"] if x is not g]  # a late capture: the entry may precede it
         rep = run(h)
         self.assertEqual(rep.n["clear-fields"][1], 0)                        # not judged: the entry is unknown
         self.assertGreater(rep.n["clear-fields"][2], 0)
