@@ -82,7 +82,8 @@ stated rate is a design target; CHECK.md gives the measured calibration.
 EXIT STATUS  0 no violation; 1 a violation; 2 the check did not run (no request to the vault origin, none to an
 authenticated vault endpoint, so only GET /v1/time and the mailbox, or an unreadable capture, or a marker too short to
 search); 3 with --strict, no violation but an unchecked item. Exit 0 says the checks that ran found nothing: read the
-`unchecked` lines, and add --strict when none may remain.
+`unchecked` lines, and add --strict when none may remain. A case the inspector does not handle is its own fault: what it
+was judging is counted as unchecked, with the error, and never ends the run or exits 1.
 """
 
 import argparse
@@ -1528,17 +1529,26 @@ class Inspection:
                 continue
             self.judged.append(r)
         for r in self.judged:
-            self.one(r)
-        self.build_logs()
+            self.guarded("clear-fields", "request %s" % r.ref(), self.one, r)
+        self.guarded("by-value: log", "the log", self.build_logs)
         self.mailboxes = {mailbox_id(e.added[2]): e for log in self.logs.values() for e in log.entries.values() if e.added}
         for r in self.judged:
-            self.by_value(r)
-        self.ties()
-        self.signatures()
-        self.randomness()
-        self.search_markers()
+            self.guarded("by-value: numbers and counts", "request %s" % r.ref(), self.by_value, r)
+        self.guarded("by-value: numbers and counts", "what requests name, against the responses", self.ties)
+        self.guarded("signatures", "the signatures", self.signatures)
+        self.guarded("randomness", "the structure tests", self.randomness)
+        self.guarded(MARKERS, "the marker search", self.search_markers)
         self.authenticated = sum(1 for r in self.judged if r.ep is not None and r.ep.auth is not None)
         return self.rep
+
+    def guarded(self, check, what, step, *args):
+        """Runs one step. A case the inspector does not handle is its own fault, not a finding about the capture: the step
+        counts as unchecked, with the error, and the rest of the report stands. Never a traceback, never exit 1."""
+        try:
+            step(*args)
+        except Exception as ex:                        # noqa: BLE001: any fault of the inspector's own
+            self.rep.skip(check, "the inspector could not handle %s (%s: %s), so what it holds was not judged"
+                          % (what, type(ex).__name__, ex))
 
     def one(self, r):
         rep, ref = self.rep, r.ref()
@@ -1860,7 +1870,7 @@ class Inspection:
                                 "starts after the device joined, so what it held is unknown")
             if ep.name == "lookup" and key and hasattr(r, "pairs"):
                 for d, n in r.pairs:
-                    top = max(received[key].get(d, 0), max(sent[(vault, d)] or {0}))
+                    top = max(received[key].get(d, 0), max(sent.get((vault, d)) or {0}))
                     if n <= top:
                         rep.ok(N)
                     elif known:

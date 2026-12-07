@@ -1069,6 +1069,34 @@ class HonestCapturesTests(unittest.TestCase):
             code, out, err = w.main()
         self.assertEqual(code, 2, out)
 
+    def test_a_lookup_of_an_author_no_request_shows_is_judged_not_a_crash(self):
+        # D19 / F06: a lookup naming a device the capture never saw write raised IndexError and exited 1, the status of a
+        # violation, with no report. A full capture holds the log, so a device in no entry of it is a violation.
+        h = self.mutant()
+        e = find(h, "POST", "/batches/lookup", 0)
+        b = bytearray(get_body(e))
+        b[1:17] = b"\x5a" * 16
+        set_body(e, bytes(b))
+        rep = run(h)
+        self.assertTrue(any("in no entry of the log" in v for v in rep.violations["by-value: device id"]))
+
+    def test_a_case_the_inspector_does_not_handle_is_unchecked_never_exit_1(self):
+        # A fault of the inspector's own is not a finding about the capture: the phase is listed as unchecked, with its
+        # reason, and the rest of the report stands.
+        orig = I.Inspection.ties
+        def boom(insp):
+            raise IndexError("a planted fault")
+        I.Inspection.ties = boom
+        try:
+            with WrittenHar(self.mutant()) as w:
+                code, out, err = w.main("--strict")
+        finally:
+            I.Inspection.ties = orig
+        self.assertEqual(code, 3, out + err)
+        self.assertNotIn("Traceback", out + err)
+        self.assertIn("could not handle", out)
+        self.assertIn("a planted fault", out)
+
     def test_a_capture_with_one_authenticated_request_has_run(self):
         h = self.only(lambda e: url_of(e).endswith("/v1/time") or "/log?from=0" in url_of(e))
         with WrittenHar(h) as w:
