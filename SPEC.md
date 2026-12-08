@@ -885,8 +885,8 @@ page     = head || u16 count, then each as u64 arrival sequence || u32 length ||
   The service cannot check these, and a capture can (§14).
 - **A batch read may wait:** with `wait=30`, a read by a device that finds no batch after `seq` stored by another device
   is held until another device stores one in this vault or 30 seconds pass, and then answers the page as it stands,
-  which may hold its own device's batch: the same body, the head read with it. A read with such a batch after `seq`, a read without `wait`, and a reader that may not read (`403`,
-  `410`) are answered at once. The target is signed with `wait` in it (§13.2).
+  which may hold its own device's batch: the same body, the head read with it. A read with such a batch after `seq`, a
+  read without `wait`, and a reader that may not read (`403`, `410`) are answered at once. The target is signed with `wait` in it (§13.2).
 - **The head in a page is read with the page,** in one step, so the log up to that head holds every entry that landed
   before any batch in the page. **`409` with the head** has the `head` structure in its body.
 
