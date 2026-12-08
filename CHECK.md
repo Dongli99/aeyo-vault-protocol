@@ -183,9 +183,10 @@ plaintext compressed at a ciphertext's head, a marker where a signature goes. Th
   it could check valid. It carried only the metadata `SPEC.md` §3 lists, as far as a capture shows.
 - **It rules out an app that leaks by mistake, and not one built to leak.** An app built to leak can mix its data with
   a keyless stream, or choose among valid values (a signature's nonce, a key it generates, when it sends),
-  and a traffic capture cannot tell that from honest traffic. The published sealing code and its independent audit
-  cover what a traffic capture cannot, including which key a ciphertext is sealed under: data sealed under a key a
-  capture cannot see also looks random.
+  and a traffic capture cannot tell that from honest traffic. The published sealing code covers what a traffic capture
+  cannot, including which key a ciphertext is sealed under: data sealed under a key a capture cannot see also looks
+  random. Version 1's code was reviewed once, by an AI model given the code and the claim and none of its authors'
+  reasoning; no independent firm has audited it.
 - **It does not show** that the app will send the same tomorrow, or nothing to another host. Repeating the check helps.
 - **A HAR cannot cross these limits:**
   - TLS and HTTP/2 framing. A proxy ends TLS and shows each request as the proxy read it; what the app put in the
