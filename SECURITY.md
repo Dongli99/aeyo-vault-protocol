@@ -1,0 +1,48 @@
+# Audits, reviews, and the range for testing
+
+## Audits we know of
+
+None yet. **No independent firm or researcher has audited this code.**
+
+Anyone may review this code without telling Aeyo, so this list cannot be complete. It holds the audits Aeyo can point
+to. An audit is added, with its date and its auditor, whatever it found, when:
+- the auditor is a named security firm, or a named researcher with a public record in the field;
+- its report names the commit it read;
+- its report is public.
+
+Beside it goes what was changed because of it. What an audit found holds only for the commit it read.
+
+**One review, which is not an audit:** on 2026-11-18, an AI model was given version 1's spec and sealing code as they
+stood that day, and the claim, and none of its authors' reasoning. It changed §7 and §8.4 (`SPEC.md` §15).
+
+## Reviewing it with an AI
+
+An AI model can read this whole repo, and that is a review anyone can run.
+- **Give it the code and the claim:** this repo, and `SPEC.md` §2 and §3. The service learns only ciphertext, plus the
+  metadata §3 lists.
+- **Do not give it an argument for the code.** A review that starts from the authors' reasoning tends to repeat it.
+- **Where it might start:**
+  - `SPEC.md` §4.4: a new device's HPKE key serves PSK mode for one message and base mode after it, which RFC 9180
+    allows without a formal proof for modes used in parallel;
+  - `SPEC.md` §4.6: `hpke` has no published audit, and `ring`'s audit status is not established here.
+- **A finding comes with a test that fails against this code:** a test in `tests/`, or a vector the crate mishandles.
+  `cargo test` runs everything. Without a failing test, a finding is a question.
+
+## The range
+
+The service is live, and this spec describes its API, but its code is not published. The range is about what you may
+test against, not about which code is public.
+
+**In range:**
+- this repo: the spec, the crate and its vectors, built and run on your own machine;
+- what your own device sends, captured as `CHECK.md` describes;
+- your own vault on Aeyo's vault service, used through the app, at the pace a person uses it.
+
+**Out of range:**
+- anyone else's vault, data or device, or any attempt to reach them;
+- load, flooding, fuzzing or scanning of Aeyo's servers. Test the format against the vectors and your own build;
+- social engineering of Aeyo, or of anyone who uses it.
+
+## Reporting a problem
+
+Write to hello@aeyo.app, with the failing test. Please give Aeyo time to fix a problem before you publish its details.

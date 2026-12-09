@@ -71,7 +71,7 @@ form, and relaxes M5, M9 and M10. Each relaxed requirement is a door a later ver
 
 | | |
 |---|---|
-| **Standard primitives only** | Constructions specified by an RFC or by NIST, in widely deployed libraries. **One sealing implementation:** one Rust crate serves iOS, and later Android (§4.6), audited independently before launch. |
+| **Standard primitives only** | Constructions specified by an RFC or by NIST, in widely deployed libraries. **One sealing implementation:** one Rust crate serves iOS, and later Android (§4.6), published in this repo. `SECURITY.md` lists the audits Aeyo knows of. |
 | **Every format carries a version byte** | So each thing version 1 leaves out is a later version, never a rewrite. |
 | **Settled premises** | One vault per person, whose members are that person's own devices; pairing by QR code, with no help from Apple or Google; and a recovery code, escrowed in iCloud Keychain or Android's Block Store wherever the platform makes that available. |
 
@@ -98,7 +98,7 @@ form, and relaxes M5, M9 and M10. Each relaxed requirement is a door a later ver
 | **Apple or Google as escrow hosts** | Holding the escrowed code end to end encrypted, where the platform states that it does. | That an item exists. | This layer escrows only where the platform states end-to-end encryption (§8.4). | Protection from anyone who controls the person's platform account and a device passcode. Escrow puts the code inside the platform's own account security. |
 
 **Beyond this table, the person trusts** the app, which is closed source, and the device's operating system and
-hardware. What this spec makes checkable is that the published, audited sealing code sends only ciphertext (§14).
+hardware. What this spec makes checkable is that the published sealing code sends only ciphertext (§14).
 
 ### 2.3 Version 1's limits
 
@@ -238,7 +238,8 @@ Every member holds the same secret for a generation (§4.2), so every member rea
   either point of order 8 that libsodium lists (`has_small_order`, 1.0.18). The vectors carry each of these encodings.
 - **One deviation, recorded.** A new device's HPKE key serves PSK mode for its one pairing message, then base mode for
   its slots. RFC 9180 §9.2.3 allows that, noting *"no formal proof of security"* for modes used in parallel. A separate
-  key would cost 32 bytes in the QR code, so this spec accepts the deviation, and puts it in the pre-launch audit's scope.
+  key would cost 32 bytes in the QR code, so this spec accepts the deviation, and `SECURITY.md` names it as a place
+  a review might start.
 
 ### 4.5 Signatures
 
@@ -266,15 +267,15 @@ has moved to the cofactored one. The vectors carry each edge case.
 
 | Primitive | Library | Audit status as found |
 |---|---|---|
-| SHA-256, HKDF, ChaCha20-Poly1305, Ed25519 signing (from a 32-byte seed), ECDSA P-256 verification | `ring` 0.17 | Not established by this draft. To be confirmed for the pre-launch audit. |
+| SHA-256, HKDF, ChaCha20-Poly1305, Ed25519 signing (from a 32-byte seed), ECDSA P-256 verification | `ring` 0.17 | Not established by this draft. |
 | Ed25519 verification (§4.5): point decoding, the small-order test, the equation | `curve25519-dalek` 5 | Not established by this draft. |
 | P-256 point decompression and validation (SEC 1 §2.3.4) | RustCrypto `p256` 0.14, `PublicKey::from_sec1_bytes` | Not established by this draft. |
 | HPKE (RFC 9180) | `rust-hpke` (`hpke` 0.15.1) | **No published audit.** Its README: *"To the authors' knowledge, nobody has performed a paid audit of this crate."* |
 
 The crate takes HPKE from `rust-hpke`, which passes RFC 9180 Appendix A's rows for this suite. The sealing code draws
 every random value itself from the CSPRNG, afresh for each object, a retry's included (§4.2, §6.4); a test passes an RNG
-that replays its inputs, so a vector can fix a seal. HPKE is in the pre-launch audit's scope; `hpke-rs` (0.8.0) is
-MPL-2.0, and only its libcrux backend is formally verified. `ring`'s Ed25519 verifier accepts five of Chalkias et al.'s
+that replays its inputs, so a vector can fix a seal. `SECURITY.md` names HPKE as a place a review might start;
+`hpke-rs` (0.8.0) is MPL-2.0, and only its libcrux backend is formally verified. `ring`'s Ed25519 verifier accepts five of Chalkias et al.'s
 twelve edge cases, among them points of small order and a non-canonical `A`, so the crate checks §4.5's rule whole on
 `curve25519-dalek`, and `ring` only signs. It also makes the low-S check, and normalizes a platform's P-256 signature
 before an entry carries it. `ring` takes a P-256 key only *"in uncompressed form"*, and decompresses none, so `p256`
@@ -617,7 +618,7 @@ only the QR code carried. The service sees neither, so it can neither slip in ke
 | | |
 |---|---|
 | **The service can drop the message** | Pairing then fails, and the person tries again. |
-| **Someone who photographs the QR code within its 10 minutes** | They can deposit first. The member's `409` tells the person at once and shows no check, so the person declines the new device's, and it joins nothing, writes nothing and seeds none of its local data. The check costs every pairing a step; without it, the new device would join the photographer's vault and send it everything it holds (ruled after the pre-launch audit, 2026-11-18). |
+| **Someone who photographs the QR code within its 10 minutes** | They can deposit first. The member's `409` tells the person at once and shows no check, so the person declines the new device's, and it joins nothing, writes nothing and seeds none of its local data. The check costs every pairing a step; without it, the new device would join the photographer's vault and send it everything it holds (ruled after the 2026-11-18 review, `SECURITY.md`). |
 | **A breached service working with someone who saw the QR code** | It can answer both deposits `201`, hold the member's message, and serve the new device a message of its own whose entry it has varied until the checks match, about a million tries. Version 1 trusts the service against this (§2.3). |
 | **A new phone whose only member is a computer without a camera** | It recovers with the code instead (§8). |
 
@@ -690,7 +691,7 @@ to save and confirm it, until the person does or pairs a second device (O4, §15
 on iOS where there is no Apple Account, since nothing tells an app whether iCloud Keychain is on, and on Android where
 `isEndToEndEncryptionAvailable()` is false. **A person signed in with iCloud Keychain off is not asked,** an accepted
 cost (ruled by the owner, 2026-11-18): the item still holds the code on that device, shown again behind the gate below
-(to be measured on a device before launch), and what the app publishes about the vault tells such a person to keep
+(measured on an iPhone on 2026-12-08), and what the app publishes about the vault tells such a person to keep
 the code.
 
 **Showing or using the escrowed code,** for any act the code signs, needs biometry wherever the device has usable
@@ -928,9 +929,10 @@ holds against it, and the publication says why it sees each thing (§3); the esc
 as the platform's own protection where and when it applies, with no enrolment check (§8.4); and that a device that
 verifies its removal keeps its copy read-only, and offers to delete it (§6.7). On 2026-10-29: O5 (a), with no client
 address written to disk (§3, §11), and the Apache License 2.0 for this repo. On 2026-11-10: O5's floor is dropped, so
-the vault syncs at the act (§11). On 2026-11-16: the waiting read (§11, §13.3). On 2026-11-18, after the pre-launch
-audit: the pairing check, and the QR code as a link (§7); and O4's ask, only where the app can tell escrow is
-unavailable (§8.4).
+the vault syncs at the act (§11). On 2026-11-16: the waiting read (§11, §13.3). On 2026-11-18, after the AI review
+`SECURITY.md` lists: the pairing check, and the QR code as a link (§7); and O4's ask, only where the app can tell
+escrow is unavailable (§8.4). On 2026-12-08: this spec promises no audit, and `SECURITY.md` lists the audits Aeyo
+knows of, how one is listed, how to review the code with an AI, and the range for testing.
 
 **How version 1 bears on them.** O1: every erase keeps the log as the tombstone, so every device can verify it (§6.8).
 O2: only the code's entry sets code keys, each new key proves itself, and no removal stops the code's entry (§6.2,

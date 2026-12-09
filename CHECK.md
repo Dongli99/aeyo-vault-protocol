@@ -186,7 +186,7 @@ plaintext compressed at a ciphertext's head, a marker where a signature goes. Th
   and a traffic capture cannot tell that from honest traffic. The published sealing code covers what a traffic capture
   cannot, including which key a ciphertext is sealed under: data sealed under a key a capture cannot see also looks
   random. Version 1's code was reviewed once, by an AI model given the code and the claim and none of its authors'
-  reasoning; no independent firm has audited it.
+  reasoning; no independent firm has audited it. `SECURITY.md` lists the audits Aeyo knows of.
 - **It does not show** that the app will send the same tomorrow, or nothing to another host. Repeating the check helps.
 - **A HAR cannot cross these limits:**
   - TLS and HTTP/2 framing. A proxy ends TLS and shows each request as the proxy read it; what the app put in the
