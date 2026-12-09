@@ -43,6 +43,8 @@ test against, not about which code is public.
 - load, flooding, fuzzing or scanning of Aeyo's servers. Test the format against the vectors and your own build;
 - social engineering of Aeyo, or of anyone who uses it.
 
+**Safe harbor:** Aeyo will not take legal action over research that stays in this range and is reported to Aeyo first.
+
 ## Reporting a problem
 
 Write to hello@aeyo.app, with the failing test. Please give Aeyo time to fix a problem before you publish its details.
