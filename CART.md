@@ -265,7 +265,8 @@ carries the **coverage,** inside `M`:
 | lane count | 4 | `u32` |
 | each lane | 66 + 16k | membership id 16; lane 16; tip batch hash 32; range count `k`, `u16`, at least 1; `k` ranges of applied numbers, each `u64` first and `u64` last, with 1 ≤ first ≤ last |
 
-Records ascend strictly by `(membership id, lane)`; ranges ascend, neither overlapping nor touching. The lane count may
+Records ascend strictly by `(membership id, lane)`; ranges ascend, neither overlapping nor touching. **Each lane is
+listed once:** a lane belongs to one membership (§5.1), so no lane appears under two membership ids. The lane count may
 be 0. A record holds a range because its writer has applied a batch of its lane, which the tip hash needs. **A reader
 refuses** a part outside 1 to `parts`, and every break of these rules. The membership beside each lane lets a joiner
 attribute what it reads to the member who wrote it, before its invite too. The list names no batch that was left

@@ -2,6 +2,7 @@
 //! coverage: which batches the snapshot's state already holds. Writing and reading apply one set of checks.
 
 use crate::{Error, cart::cursor::Cursor};
+use std::collections::BTreeSet;
 
 /// Applied batch numbers `first` to `last`, with `1 ≤ first ≤ last`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,7 +22,7 @@ pub struct LaneCoverage {
     pub ranges: Vec<Range>,
 }
 
-/// The lanes the snapshot holds, strictly ascending by `(membership id, lane)`.
+/// The lanes the snapshot holds, strictly ascending by `(membership id, lane)`, each lane once.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Coverage {
     pub lanes: Vec<LaneCoverage>,
@@ -43,6 +44,11 @@ impl Coverage {
         }
         if self.lanes.windows(2).any(|w| (w[0].membership_id, w[0].lane) >= (w[1].membership_id, w[1].lane)) {
             return Err(Error::CoverageRecordOrder);
+        }
+        // A lane belongs to one membership (§5.1), so it is listed once.
+        let mut lanes = BTreeSet::new();
+        if !self.lanes.iter().all(|l| lanes.insert(l.lane)) {
+            return Err(Error::CoverageLaneRepeated);
         }
         Ok(())
     }

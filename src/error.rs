@@ -161,6 +161,8 @@ pub enum Error {
     SnapshotCoveragePlace,
     /// `CART.md` §5.4: coverage records not strictly ascending by `(membership id, lane)`.
     CoverageRecordOrder,
+    /// `CART.md` §5.4: one lane listed under two membership ids.
+    CoverageLaneRepeated,
     /// `CART.md` §5.4: a coverage record with no range.
     CoverageNoRange,
     /// `CART.md` §5.4: a range that is not `1 ≤ first ≤ last`.

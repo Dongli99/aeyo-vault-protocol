@@ -473,6 +473,7 @@ fn snapshot_vectors() -> Value {
         ("records descending by membership", vec![(2, 1, good), (1, 1, good)], "CoverageRecordOrder"),
         ("records descending by lane", vec![(1, 2, good), (1, 1, good)], "CoverageRecordOrder"),
         ("a record twice", vec![(1, 1, good), (1, 1, good)], "CoverageRecordOrder"),
+        ("one lane under two memberships", vec![(1, 1, good), (2, 1, good)], "CoverageLaneRepeated"),
         ("a record with no range", vec![(1, 1, &[][..])], "CoverageNoRange"),
         ("a range from 0", vec![(1, 1, &[(0, 2)][..])], "CoverageRangeInvalid"),
         ("a range that ends before it starts", vec![(1, 1, &[(3, 2)][..])], "CoverageRangeInvalid"),
@@ -528,6 +529,14 @@ fn snapshot_vectors() -> Value {
         "writer: ranges touching",
         Snapshot { part: 1, parts: 1, coverage: cov(&[(1, 2), (3, 4)]) },
         "CoverageRangeOrder",
+    ));
+
+    let mut twice = sample_coverage();
+    twice.lanes[2].lane = twice.lanes[0].lane;
+    v.push(written(
+        "writer: one lane under two memberships",
+        Snapshot { part: 1, parts: 1, coverage: Some(twice) },
+        "CoverageLaneRepeated",
     ));
 
     file(
