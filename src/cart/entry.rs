@@ -3,8 +3,6 @@
 //! log, is the log's. The parser refuses what is malformed for every reader, and nothing that needs the log's state:
 //! the seats, the caps, who the actor may be.
 
-#![cfg_attr(not(feature = "vectors"), allow(dead_code))] // the signing calls await the log's writer
-
 use crate::{
     Error,
     cart::{

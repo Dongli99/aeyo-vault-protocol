@@ -214,6 +214,10 @@ pub enum Error {
     EntrySignatureInvalid,
     /// `CART.md` §6.2: a join's or a re-key's proof is missing or does not verify under its own key.
     EntryProofInvalid,
+    /// `CART.md` §6.2: more removed ids than a `u8` counts.
+    EntryRemovedTooMany,
+    /// `CART.md` §6.2: the keys given to write an entry are not the current generation's.
+    KeysNotCurrentGeneration,
 
     /// §8.1 Typing: a character that is not in the alphabet after folding.
     CodeInvalidCharacter,

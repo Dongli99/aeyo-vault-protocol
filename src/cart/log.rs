@@ -6,7 +6,7 @@
 use crate::{
     Error,
     cart::{
-        entry::{Actor, Entry, FORMAT_VERSION, InviteKind, Keys, Kind},
+        entry::{Actor, Entry, FORMAT_VERSION, Head, InviteKind, Keys, Kind},
         ids,
         keys::{InviteKeys, MemberKeys},
         slot::{self, EntrySecrets, Reader, SecretRefusal},
@@ -15,7 +15,7 @@ use crate::{
     envelope::hash,
     keys::check_x25519_public,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub use crate::log::Moved;
 
@@ -257,15 +257,23 @@ impl State {
     /// The ids of the seats after `entry`: the memberships and seated invites, less the removed, plus the added,
     /// ascending. They are its slot labels (§6.3).
     pub fn seats_after(&self, entry: &Entry) -> Vec<[u8; 16]> {
-        let head = &entry.head;
-        let mut seats: BTreeSet<[u8; 16]> =
-            self.members().map(|m| m.id).chain(self.seated_invites().map(|i| i.id)).collect();
+        self.seat_keys_after(&entry.head).into_keys().collect()
+    }
+
+    /// Each seat after an entry with the head `head`, and the HPKE key the log lists for it then: where the entry's
+    /// slots are sealed.
+    pub(crate) fn seat_keys_after(&self, head: &Head) -> BTreeMap<[u8; 16], [u8; 32]> {
+        let mut seats: BTreeMap<[u8; 16], [u8; 32]> =
+            self.members().map(|m| (m.id, m.key().hpke)).chain(self.seated_invites().map(|i| (i.id, i.hpke))).collect();
         for gone in head.removed_members.iter().chain(&head.removed_invites) {
             seats.remove(gone);
         }
-        seats.extend(head.added_member.map(|k| ids::member_id(&head.vault_id, &k.signing)));
-        seats.extend(head.added_invite.map(|i| ids::invite_id(&head.vault_id, &i.signing)));
-        seats.into_iter().collect()
+        seats.extend(head.added_member.map(|k| (ids::member_id(&head.vault_id, &k.signing), k.hpke)));
+        seats.extend(head.added_invite.map(|i| (ids::invite_id(&head.vault_id, &i.signing), i.hpke)));
+        if let (Some(keys), Actor::Member(id)) = (head.new_keys, head.actor) {
+            seats.insert(id, keys.hpke);
+        }
+        seats
     }
 
     /// §6.1's drop rules: the invites an entry of `kind`, by `actor`, removing `removed_members`, must remove, ascending.
@@ -748,8 +756,24 @@ fn authority_checks(state: &State, entry: &Entry, service: Option<&Service>) -> 
     if state.drops(head.kind, head.actor, &head.removed_members).is_some_and(|d| d != head.removed_invites) {
         return Err(Forbidden::DropRules);
     }
-    if service.is_some() && state.seats_after(entry).len() > MAX_SEATS {
+    if service.is_some() {
+        check_seats(state, entry)?;
+    }
+    Ok(())
+}
+
+/// §10.1: at most 32 seats after the entry. The service's cap, and a writer's own.
+fn check_seats(state: &State, entry: &Entry) -> Result<(), Forbidden> {
+    if state.seats_after(entry).len() > MAX_SEATS {
         return Err(Forbidden::CartFull);
+    }
+    Ok(())
+}
+
+/// §10.1: at most 4,096 bytes. The service's cap, and a writer's own.
+fn check_size(entry: &Entry) -> Result<(), Invalid> {
+    if entry.encode().len() > MAX_ENTRY_LEN {
+        return Err(Invalid::TooLarge);
     }
     Ok(())
 }
@@ -795,10 +819,21 @@ fn layout_and_key_checks(state: &State, entry: &Entry, service: Option<&Service>
     if entry.slots.iter().map(|s| s.label).ne(state.seats_after(entry)) {
         return Err(Invalid::SlotLabels);
     }
-    if service.is_some() && entry.encode().len() > MAX_ENTRY_LEN {
-        return Err(Invalid::TooLarge);
+    if service.is_some() {
+        check_size(entry)?;
     }
     Ok(())
+}
+
+/// Every check of §6.4 a writer can make of its own entry before it is posted: a member's (§6.5), and the two caps the
+/// service alone checks of another's. `now` against `not_after` and a floor against the arrival sequence stay the
+/// service's, which has the clock and the store.
+pub(crate) fn writer_verdict(state: &State, bytes: &[u8]) -> Result<Entry, Reject> {
+    let entry = Entry::parse(bytes).map_err(|e| Reject::Invalid(Invalid::Malformed(e)))?;
+    check(state, &entry, &entry.head.actor, None)?;
+    check_seats(state, &entry).map_err(Reject::Forbidden)?;
+    check_size(&entry).map_err(Reject::Invalid)?;
+    Ok(entry)
 }
 
 /// What stopped a member: an entry this build does not know, or a broken one.

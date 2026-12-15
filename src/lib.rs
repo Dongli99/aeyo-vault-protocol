@@ -17,14 +17,14 @@
 //! | `cart::keys::InviteSecret::draw` | `s` (32) |
 //! | `cart::keys::draw_lane` | the lane (16) |
 //! | `cart::envelope::seal_batch` | `r` (32) |
-//! | `cart::slot::seal_slots` (the log's writer's) | each slot's HPKE seed (32), in ascending label order |
+//! | `cart::writer::write` | `G_new` (32), then each slot's HPKE seed (32), in ascending label order; an erase draws nothing |
 //!
 //! **A key reaches a seal from a checked place only.** A secret is wrapped to a key a `log::State` holds, to a parsed QR
 //! code's key, or to the writer's own; a batch is sealed under `derive::GenerationKeys`, which only the crate makes, from
 //! a secret it drew or opened and checked against the log's commitment. A `State` is made only by an anchored fold
 //! (`log::State::fold`, or `log::open_log`, which is that fold with what its reader opens), a member's verdict, or the
-//! writer's own entry; a `cart::log::State` by an anchored fold or a member's verdict. The test tools that break these rules live in `vectors`, behind the `vectors` cargo feature,
-//! which the tests and examples turn on and a build that ships does not.
+//! writer's own entry, and a `cart::log::State` likewise. The test tools that break these rules live in `vectors`, behind
+//! the `vectors` cargo feature, which the tests and examples turn on and a build that ships does not.
 //! With it off, the primitives (`aead`, `ecdsa`, `eddsa`, `hpke_seal`, `keys`) and the raw derivations are the crate's
 //! own, and the public API is what a device does: write, verdict, fold, open a log, join, seal a batch, sign a request,
 //! and read and write the bodies of §13.3 (`wire`).

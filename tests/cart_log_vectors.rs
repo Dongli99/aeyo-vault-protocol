@@ -10,11 +10,12 @@ use aeyo_vault::{
         keys::{InviteKeys, InviteSecret, JoinValue, MemberKeys},
         log::{self, Anchor, Broken, FoldStop, Forbidden, Invalid, Outcome, Reject, Standing, State, StopReason},
         slot::Reader,
+        writer::{self, Plan},
     },
     vectors::cart as raw,
 };
 use common::{
-    cart_outcome_json, cart_reject_json, cart_state_json, hex, load, s, unhex, unhex_n,
+    Script, cart_outcome_json, cart_reject_json, cart_state_json, hex, load, s, unhex, unhex_n,
     vecgen::seed,
     vecgen_cart_envelope::{Member, account_root},
     vecgen_cart_log::{CartLog, Change, Signer, add_invite, keys_of, the_log, ticket},
@@ -271,7 +272,7 @@ fn an_entry_over_4096_bytes_is_refused_by_the_service_alone() {
     let by_a = Actor::Member(ids::member_id(&log.vault_id, a.keys.signing_public()));
     let mut gone = invites[..50].to_vec();
     gone.sort();
-    let change = Change { removed_invites: gone, ..Change::default() };
+    let change = Change { removed_invites: gone.clone(), ..Change::default() };
     let entry = log.compose("over rotate", Kind::Rotate, by_a, change, Signer::Member(&a), None, &|_| {}).entry;
     let bytes = entry.encode();
     assert!(bytes.len() > log::MAX_ENTRY_LEN, "{}", bytes.len());
@@ -284,6 +285,13 @@ fn an_entry_over_4096_bytes_is_refused_by_the_service_alone() {
     assert_eq!(log::service_verdict(Some(&state), &bytes, &by_a, now, 100), Err(Reject::Invalid(Invalid::TooLarge)));
     let reader = Reader::member(*state.founding().unwrap().id(), &a.keys);
     assert!(matches!(log::member_verdict(&state, &bytes, &reader), Outcome::Apply { .. }));
+
+    // The writer holds the same cap.
+    let generation = log.generation_keys(state.generation());
+    let plan = Plan::Rotate { actor: &a.keys, generation: &generation, invites: &gone };
+    let mut draws = Script::new((0..=32).map(|i| common::vecgen::stream(&format!("over writer {i}"), 32)));
+    let refused = writer::write(Some(&state), &plan, &mut draws).unwrap_err();
+    assert_eq!(refused, writer::Refusal::Service(Reject::Invalid(Invalid::TooLarge)));
 }
 
 /// An entry at the last generation has no next one: only the erase can follow.

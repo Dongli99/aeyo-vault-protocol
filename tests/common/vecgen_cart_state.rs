@@ -37,15 +37,15 @@ const SMALL_ORDER_KEY: [u8; 32] = {
 /// A vault's opening at the crossover: the founder `a`, and crossover invites for `b` and `c`; `d` is who joins by a
 /// link.
 pub struct Crossed {
-    a: Member,
-    a_next: Member,
-    a_id: [u8; 16],
-    b: Member,
-    b_id: [u8; 16],
-    cx1: Ticket,
-    cx2: Ticket,
-    link1: Ticket,
-    link2: Ticket,
+    pub a: Member,
+    pub a_next: Member,
+    pub a_id: [u8; 16],
+    pub b: Member,
+    pub b_id: [u8; 16],
+    pub cx1: Ticket,
+    pub cx2: Ticket,
+    pub link1: Ticket,
+    pub link2: Ticket,
 }
 
 fn member(label: &str, j: JoinValue) -> Member {
@@ -72,7 +72,7 @@ fn joining(t: &Ticket, floor: u64, who: &Member, spent: bool) -> Change {
     Change { floor, add_member: Some(keys_of(who)), removed_invites, ..Change::default() }
 }
 
-fn opening() -> (CartLog, Crossed) {
+pub fn opening() -> (CartLog, Crossed) {
     let a = relay_member("cart log account A");
     let vault_id = ids::vault_id(a.keys.signing_public());
     let b = relay_member("cart log account B");
@@ -99,7 +99,7 @@ fn opening() -> (CartLog, Crossed) {
 }
 
 /// The opening, then `b` joins by the first crossover invite.
-fn joined() -> (CartLog, Crossed) {
+pub fn joined() -> (CartLog, Crossed) {
     let (mut log, x) = opening();
     let change = joining(&x.cx1, 0, &x.b, true);
     let by = Actor::Invite(x.cx1.id);
@@ -113,7 +113,7 @@ fn link_by(log: &mut CartLog, name: &str, by: &Member, by_id: [u8; 16], t: &Tick
 }
 
 /// A removal of another member keeps the crossover invite; a removal of the founder drops it.
-fn removal_logs() -> (CartLog, CartLog, Crossed) {
+pub fn removal_logs() -> (CartLog, CartLog, Crossed) {
     let (base, x) = joined();
     let mut another = base.clone();
     link_by(&mut another, "state link by A", &x.a, x.a_id, &x.link1, 4);
@@ -128,7 +128,7 @@ fn removal_logs() -> (CartLog, CartLog, Crossed) {
 }
 
 /// The crossover's vault to its end: a re-key, the founder's leave and the last member's, which erases.
-fn crossover_log() -> (CartLog, Crossed) {
+pub fn crossover_log() -> (CartLog, Crossed) {
     let (mut log, x) = joined();
     link_by(&mut log, "state link before the re-key", &x.a, x.a_id, &x.link1, 4);
     let change = Change { new_keys: Some(keys_of(&x.a_next)), removed_invites: vec![x.link1.id], ..Change::default() };
@@ -142,16 +142,16 @@ fn crossover_log() -> (CartLog, Crossed) {
     (log, x)
 }
 
-struct TwoUses {
-    a: Member,
-    a_id: [u8; 16],
-    t: Ticket,
-    b: Member,
-    d: Member,
+pub struct TwoUses {
+    pub a: Member,
+    pub a_id: [u8; 16],
+    pub t: Ticket,
+    pub b: Member,
+    pub d: Member,
 }
 
 /// An invite of two uses, which its second join spends.
-fn two_uses_log() -> (CartLog, TwoUses) {
+pub fn two_uses_log() -> (CartLog, TwoUses) {
     let a = member("cart log account A", JoinValue::for_share(&account_root("cart log account A"), &seed("two uses")));
     let vault_id = ids::vault_id(a.keys.signing_public());
     let t = ticket(&vault_id, "cart state two uses");
@@ -177,15 +177,15 @@ fn two_uses_log() -> (CartLog, TwoUses) {
     (log, w)
 }
 
-struct Full {
-    a: Member,
-    a_id: [u8; 16],
-    tickets: Vec<Ticket>,
-    b: Member,
+pub struct Full {
+    pub a: Member,
+    pub a_id: [u8; 16],
+    pub tickets: Vec<Ticket>,
+    pub b: Member,
 }
 
 /// The founder and 31 links: 32 seats.
-fn full_log() -> (CartLog, Full) {
+pub fn full_log() -> (CartLog, Full) {
     let a = member("cart log account A", JoinValue::for_share(&account_root("cart log account A"), &seed("full")));
     let vault_id = ids::vault_id(a.keys.signing_public());
     let tickets: Vec<Ticket> = (1..=32).map(|i| ticket(&vault_id, &format!("cart state full invite {i}"))).collect();
@@ -205,7 +205,7 @@ fn full_log() -> (CartLog, Full) {
 }
 
 /// Every log the state, service and member vectors name.
-fn logs() -> Vec<(&'static str, CartLog)> {
+pub fn logs() -> Vec<(&'static str, CartLog)> {
     let (another, founder, _) = removal_logs();
     vec![
         ("every kind", the_log().0),

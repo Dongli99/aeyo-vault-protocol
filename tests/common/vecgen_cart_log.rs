@@ -9,6 +9,7 @@ use super::vecgen_log::{code, dev};
 use super::{Script, hex};
 use aeyo_vault::{
     cart::{
+        derive::GenerationKeys,
         entry::{Actor, Entry, Head, Invite, InviteKind, Keys, Kind, Slot},
         ids,
         keys::{InviteKeys, InviteSecret, JoinValue},
@@ -83,7 +84,19 @@ pub fn keys_of(m: &Member) -> Keys {
     Keys { signing: *m.keys.signing_public(), hpke: *m.keys.hpke_public() }
 }
 
+impl Built {
+    /// What the writer draws to write this entry: `G_new`, then each slot's seed, in label order.
+    pub fn draws(&self) -> Vec<Vec<u8>> {
+        self.secret.iter().chain(self.seals.iter().map(|(_, _, ikm)| ikm)).map(|d| d.to_vec()).collect()
+    }
+}
+
 impl CartLog {
+    /// The keys of generation `g`, from the secret its entry drew.
+    pub fn generation_keys(&self, g: u32) -> GenerationKeys {
+        raw::generation_keys(&self.vault_id, g, &self.secrets[g as usize - 1])
+    }
+
     pub fn new(vault_id: [u8; 16]) -> CartLog {
         CartLog { vault_id, built: vec![], secrets: vec![], seats: BTreeMap::new() }
     }
@@ -106,7 +119,7 @@ impl CartLog {
     }
 
     fn commitment(&self, g: u32) -> [u8; 32] {
-        *raw::generation_keys(&self.vault_id, g, &self.secrets[g as usize - 1]).commit()
+        *self.generation_keys(g).commit()
     }
 
     /// Writes the entry that does `change`, by `actor`, proving a join or a re-key with `prover`, and appends it.
