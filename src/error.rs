@@ -123,9 +123,9 @@ pub enum Error {
     WireTrailingBytes,
     /// §13.3: a count or a length that does not fit its field: a page's `u16`, a list's or a body's `u32`.
     WireTooLarge,
-    /// §13.3: a lookup of no pair, or of more than 64.
+    /// §13.3: a lookup of no pair, or of more than 64; `CART.md` §9.3's likewise.
     WireLookupCount,
-    /// §13.3: a lookup whose pairs do not strictly ascend by `d` then `n`.
+    /// §13.3: a lookup whose pairs do not strictly ascend by `d` then `n`; `CART.md` §9.3: by membership id then tag.
     WireLookupOrder,
     /// §13.3: a batch's `409` whose reason is neither `1` nor `2`.
     WireReasonUnknown,

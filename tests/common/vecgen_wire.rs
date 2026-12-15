@@ -1,4 +1,5 @@
-//! The vector generator for §13.3's bodies (`wire.json`) and §7's QR payload as text (`qr-text.json`). The bodies are
+//! The vector generator for §13.3's bodies (`wire.json`), format 2's lookup body (`cart-wire.json`, `CART.md` §9.3) and
+//! §7's QR payload as text (`qr-text.json`). The bodies are
 //! concatenated here by hand, from the structures the spec writes, so the crate's encoders are checked against a second
 //! route; the QR text is the crate's own `qr_text`, whose inner bytes `pairing.json` already pins.
 
@@ -338,6 +339,65 @@ fn qr_text_vectors() -> Value {
     )
 }
 
+fn cart_wire_vectors() -> Value {
+    let mut v = vec![];
+    // The pairs ascend by membership id then tag (§9.3), so each set is taken in order.
+    let mut ids = [stream("cart wire membership 0", 16), stream("cart wire membership 1", 16)];
+    let mut tags = [stream("cart wire tag 0", 16), stream("cart wire tag 1", 16)];
+    ids.sort();
+    tags.sort();
+    let [m0, m1] = ids;
+    let [t0, t1] = tags;
+    let body = |pairs: &[(&Vec<u8>, &Vec<u8>)]| {
+        [vec![pairs.len() as u8], pairs.iter().flat_map(|(m, t)| [(*m).clone(), (*t).clone()].concat()).collect()]
+            .concat()
+    };
+    let fields = |pairs: &[(&Vec<u8>, &Vec<u8>)]| json!({ "pairs": pairs.iter().map(|(m, t)| json!({ "membership_id": hex(m), "tag": hex(t) })).collect::<Vec<_>>() });
+    let mut add = |name: &str, pairs: &[(&Vec<u8>, &Vec<u8>)]| {
+        v.push(positive("lookup", name, fields(pairs), &body(pairs)));
+    };
+    // The higher tag of the lower id comes before the lower tag of the higher id: the id is the order's first part.
+    let two = [(&m0, &t1), (&m1, &t0)];
+    add("two pairs: a membership id and a tag, the ids ascending and the tags not", &two);
+    add("one membership with two tags, ascending", &[(&m0, &t0), (&m0, &t1), (&m1, &t0)]);
+    let many: Vec<Vec<u8>> = (0..65u8).map(|i| [vec![i], vec![0; 15]].concat()).collect();
+    let pairs: Vec<(&Vec<u8>, &Vec<u8>)> = many.iter().map(|t| (&m0, t)).collect();
+    add("64 pairs, the most", &pairs[..64]);
+
+    let lookup = body(&two);
+    v.push(refused("lookup", "a count of 0", &[0], "WireLookupCount"));
+    v.push(refused("lookup", "a count of 65", &body(&pairs), "WireLookupCount"));
+    v.push(refused("lookup", "no body", &[], "WireTruncated"));
+    v.push(refused("lookup", "the last pair one byte short", &lookup[..lookup.len() - 1], "WireTruncated"));
+    v.push(refused(
+        "lookup",
+        "a count of 3 over two pairs",
+        &[vec![3], lookup[1..].to_vec()].concat(),
+        "WireTruncated",
+    ));
+    v.push(refused(
+        "lookup",
+        "a count of 1 over two pairs",
+        &[vec![1], lookup[1..].to_vec()].concat(),
+        "WireTrailingBytes",
+    ));
+    v.push(refused("lookup", "a byte after the last pair", &[lookup.clone(), vec![0]].concat(), "WireTrailingBytes"));
+    v.push(refused("lookup", "the ids descend", &body(&[(&m1, &t0), (&m0, &t1)]), "WireLookupOrder"));
+    v.push(refused("lookup", "one id, the tags descend", &body(&[(&m0, &t1), (&m0, &t0)]), "WireLookupOrder"));
+    v.push(refused(
+        "lookup",
+        "a pair repeated: the order is strict",
+        &body(&[(&m0, &t0), (&m0, &t0)]),
+        "WireLookupOrder",
+    ));
+
+    file(
+        "cart-wire",
+        "CART.md §9.3: the lookup's request body, format 2's one body of its own; its head, page, 409 and 201 are SPEC §13.3's ('wire.json'). A 'lookup' has its 'fields' and its 'body': an encoder given the fields writes the body, and a parser given the body reads the fields. A 'lookup_refused' is a body a parser refuses, with the Error variant: a lookup of no pair or of more than 64, a body shorter than its count says, bytes after its last pair, or pairs that do not strictly ascend by membership id then tag.",
+        v,
+    )
+}
+
 pub fn all() -> Vec<(&'static str, Value)> {
-    vec![("wire.json", wire_vectors()), ("qr-text.json", qr_text_vectors())]
+    vec![("wire.json", wire_vectors()), ("qr-text.json", qr_text_vectors()), ("cart-wire.json", cart_wire_vectors())]
 }

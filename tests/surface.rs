@@ -11,6 +11,7 @@ use aeyo_vault::{
         self,
         keys::{AccountRoot, InviteKeys, InviteSecret, JoinValue, MemberKeys},
         link::Link,
+        wire as cart_wire,
     },
     derive::GenerationKeys,
     envelope::{self, Batch, Header},
@@ -76,6 +77,7 @@ pub fn everything_a_device_does(
         (link.cart_name().len(), link.inviter_name().len(), link.text().map(|text| Link::parse_text(&text)))
     });
     let _bytes = Link::parse(&[]);
+    let _lookup = (cart_wire::encode_lookup(&[]), cart_wire::parse_lookup(&[]));
 
     // Format 2's envelope and log bytes: what a device reads and writes, under keys it was given.
     let generation: &cart::derive::GenerationKeys = cart_keys;

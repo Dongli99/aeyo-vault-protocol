@@ -13,6 +13,7 @@ use aeyo_vault::{
         request::{self, Auth, Authoriser},
         slot::Reader,
         snapshot::{Coverage, LaneCoverage, Range, Snapshot},
+        wire,
     },
     derive::GenerationKeys,
     entry::Entry,
@@ -609,5 +610,48 @@ fn slots_previous_secrets_and_walk_back() {
             }
             other => panic!("{name}: no op {other}"),
         }
+    }
+}
+
+#[test]
+fn lookup_bodies() {
+    let (mut positives, mut refusals) = (0, 0);
+    for v in vectors("cart-wire.json", "cart-wire") {
+        let name = s(&v, "name");
+        let body = unhex(s(&v, "body"));
+        match s(&v, "op") {
+            "lookup" => {
+                let pairs: Vec<([u8; 16], [u8; 16])> = v["fields"]["pairs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| (n(p, "membership_id"), n(p, "tag")))
+                    .collect();
+                assert_eq!(hex(&wire::encode_lookup(&pairs).unwrap()), hex(&body), "{name}");
+                assert_eq!(wire::parse_lookup(&body), Ok(pairs), "{name}");
+                positives += 1;
+            }
+            "lookup_refused" => {
+                assert_eq!(error_name(name, wire::parse_lookup(&body)), s(&v, "error"), "{name}");
+                refusals += 1;
+            }
+            other => panic!("{name}: {other}"),
+        }
+    }
+    println!("cart wire: {positives} bodies both ways, {refusals} refused");
+    assert!(positives >= 3 && refusals >= 10, "the vectors are the point: {positives} and {refusals}");
+}
+
+/// The encoder refuses what no parser would read back.
+#[test]
+fn a_lookup_encoder_writes_only_what_its_parser_reads() {
+    let pairs = |count: u8| (0..count).map(|i| ([1; 16], [i; 16])).collect::<Vec<_>>();
+    assert_eq!(wire::encode_lookup(&[]), Err(Error::WireLookupCount));
+    assert_eq!(wire::encode_lookup(&pairs(65)), Err(Error::WireLookupCount));
+    assert!(wire::encode_lookup(&pairs(64)).is_ok());
+    for unordered in
+        [[([1; 16], [2; 16]), ([1; 16], [1; 16])], [([2; 16], [1; 16]), ([1; 16], [9; 16])], [([1; 16], [1; 16]); 2]]
+    {
+        assert_eq!(wire::encode_lookup(&unordered), Err(Error::WireLookupOrder), "{unordered:?}");
     }
 }
