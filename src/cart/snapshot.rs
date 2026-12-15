@@ -1,0 +1,126 @@
+//! §5.4: what a snapshot part carries besides its operations (which part of how many) and, on the last part, the
+//! coverage: which batches the snapshot's state already holds. Writing and reading apply one set of checks.
+
+use crate::{Error, cart::cursor::Cursor};
+
+/// Applied batch numbers `first` to `last`, with `1 ≤ first ≤ last`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Range {
+    pub first: u64,
+    pub last: u64,
+}
+
+/// One lane's record: who wrote it, its tip batch's hash, and the ranges of numbers applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaneCoverage {
+    pub membership_id: [u8; 16],
+    pub lane: [u8; 16],
+    /// The batch hash of the tip.
+    pub tip: [u8; 32],
+    /// At least one, ascending, neither overlapping nor touching.
+    pub ranges: Vec<Range>,
+}
+
+/// The lanes the snapshot holds, strictly ascending by `(membership id, lane)`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Coverage {
+    pub lanes: Vec<LaneCoverage>,
+}
+
+impl Coverage {
+    /// §5.4's order rules, which a writer and a reader both apply.
+    fn check(&self) -> Result<(), Error> {
+        for lane in &self.lanes {
+            if lane.ranges.is_empty() {
+                return Err(Error::CoverageNoRange);
+            }
+            if lane.ranges.iter().any(|r| r.first == 0 || r.first > r.last) {
+                return Err(Error::CoverageRangeInvalid);
+            }
+            if lane.ranges.windows(2).any(|w| w[1].first <= w[0].last.saturating_add(1)) {
+                return Err(Error::CoverageRangeOrder);
+            }
+        }
+        if self.lanes.windows(2).any(|w| (w[0].membership_id, w[0].lane) >= (w[1].membership_id, w[1].lane)) {
+            return Err(Error::CoverageRecordOrder);
+        }
+        Ok(())
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), Error> {
+        let count = u32::try_from(self.lanes.len()).map_err(|_| Error::CoverageTooLarge)?;
+        out.extend_from_slice(&count.to_be_bytes());
+        for lane in &self.lanes {
+            out.extend_from_slice(&lane.membership_id);
+            out.extend_from_slice(&lane.lane);
+            out.extend_from_slice(&lane.tip);
+            let k = u16::try_from(lane.ranges.len()).map_err(|_| Error::CoverageTooLarge)?;
+            out.extend_from_slice(&k.to_be_bytes());
+            for r in &lane.ranges {
+                out.extend_from_slice(&r.first.to_be_bytes());
+                out.extend_from_slice(&r.last.to_be_bytes());
+            }
+        }
+        Ok(())
+    }
+
+    fn read(c: &mut Cursor) -> Result<Coverage, Error> {
+        let count = c.u32()?;
+        // Nothing is reserved for a count: each record takes bytes, so a count the plaintext cannot hold fails at the
+        // first record that is missing.
+        let lanes = (0..count)
+            .map(|_| {
+                let (membership_id, lane, tip) = (c.array()?, c.array()?, c.array()?);
+                let ranges = (0..c.u16()?)
+                    .map(|_| Ok(Range { first: c.u64()?, last: c.u64()? }))
+                    .collect::<Result<_, Error>>()?;
+                Ok(LaneCoverage { membership_id, lane, tip, ranges })
+            })
+            .collect::<Result<_, Error>>()?;
+        Ok(Coverage { lanes })
+    }
+}
+
+/// A snapshot part's place: `part` from 1 to `parts`, with the coverage on the last part and on no other.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub part: u16,
+    pub parts: u16,
+    pub coverage: Option<Coverage>,
+}
+
+impl Snapshot {
+    fn check_part(part: u16, parts: u16) -> Result<(), Error> {
+        if part == 0 || part > parts {
+            return Err(Error::SnapshotPartNumber);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn encode(&self, out: &mut Vec<u8>) -> Result<(), Error> {
+        Snapshot::check_part(self.part, self.parts)?;
+        if self.coverage.is_some() != (self.part == self.parts) {
+            return Err(Error::SnapshotCoveragePlace);
+        }
+        out.extend_from_slice(&self.part.to_be_bytes());
+        out.extend_from_slice(&self.parts.to_be_bytes());
+        if let Some(coverage) = &self.coverage {
+            coverage.check()?;
+            coverage.encode(out)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn read(c: &mut Cursor) -> Result<Snapshot, Error> {
+        let (part, parts) = (c.u16()?, c.u16()?);
+        Snapshot::check_part(part, parts)?;
+        let coverage = if part == parts {
+            let coverage = Coverage::read(c)?;
+            coverage.check()?;
+            Some(coverage)
+        } else {
+            None
+        };
+        Ok(Snapshot { part, parts, coverage })
+    }
+}

@@ -155,6 +155,20 @@ pub enum Error {
     LaneTagMismatch,
     /// `CART.md` §5.1: the lane was seen under another membership.
     LaneOfAnotherMembership,
+    /// `CART.md` §5.4: a snapshot part numbered 0, or past its count of parts.
+    SnapshotPartNumber,
+    /// `CART.md` §5.4: coverage on a part that is not the last, or a last part without it.
+    SnapshotCoveragePlace,
+    /// `CART.md` §5.4: coverage records not strictly ascending by `(membership id, lane)`.
+    CoverageRecordOrder,
+    /// `CART.md` §5.4: a coverage record with no range.
+    CoverageNoRange,
+    /// `CART.md` §5.4: a range that is not `1 ≤ first ≤ last`.
+    CoverageRangeInvalid,
+    /// `CART.md` §5.4: ranges not ascending, overlapping or touching.
+    CoverageRangeOrder,
+    /// `CART.md` §5.4: more lanes than a `u32`, or more ranges than a `u16`, can count.
+    CoverageTooLarge,
 
     /// §8.1 Typing: a character that is not in the alphabet after folding.
     CodeInvalidCharacter,

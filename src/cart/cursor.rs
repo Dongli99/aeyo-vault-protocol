@@ -24,6 +24,10 @@ impl<'a> Cursor<'a> {
         Ok(self.take(N)?.try_into().expect("N bytes"))
     }
 
+    pub(crate) fn u16(&mut self) -> Result<u16, Error> {
+        Ok(u16::from_be_bytes(self.array()?))
+    }
+
     pub(crate) fn u32(&mut self) -> Result<u32, Error> {
         Ok(u32::from_be_bytes(self.array()?))
     }

@@ -12,6 +12,7 @@ use crate::{
         derive::{GenerationKeys, object_key},
         ids,
         keys::MemberKeys,
+        snapshot::Snapshot,
     },
     eddsa,
     envelope::{Hold, MAX_ENVELOPE, hash, size_class},
@@ -24,6 +25,8 @@ pub const KIND_BATCH: u8 = 1;
 pub const HEADER_LEN: usize = 86;
 /// The inner kind of a batch of operations.
 const INNER_BATCH: u8 = 1;
+/// The inner kind of a snapshot part (§5.4).
+const INNER_SNAPSHOT: u8 = 2;
 const SIGNATURE_LEN: usize = 64;
 
 /// The clear header (§5.1), which is the AEAD's associated data.
@@ -96,6 +99,8 @@ pub struct Batch<'a> {
     /// The batch hash of the lane's batch `n − 1`; 32 zero bytes when `n = 1`.
     pub prev: [u8; 32],
     pub payload: &'a [u8],
+    /// `Some` for a snapshot part, which its envelope's inner kind says.
+    pub snapshot: Option<&'a Snapshot>,
 }
 
 impl core::fmt::Debug for Batch<'_> {
@@ -112,12 +117,16 @@ impl Batch<'_> {
     /// The inner plaintext from the inner version up to the signature.
     pub fn inner_prefix(&self) -> Result<Vec<u8>, Error> {
         let len = u32::try_from(self.payload.len()).map_err(|_| Error::PayloadTooLong)?;
-        let mut out = vec![FORMAT_VERSION, INNER_BATCH];
+        let kind = if self.snapshot.is_some() { INNER_SNAPSHOT } else { INNER_BATCH };
+        let mut out = vec![FORMAT_VERSION, kind];
         out.extend_from_slice(&self.lane);
         out.extend_from_slice(&self.n.to_be_bytes());
         out.extend_from_slice(&self.prev);
         out.extend_from_slice(&len.to_be_bytes());
         out.extend_from_slice(self.payload);
+        if let Some(snapshot) = self.snapshot {
+            snapshot.encode(&mut out)?;
+        }
         Ok(out)
     }
 
@@ -149,7 +158,8 @@ pub fn signed_message(vault_id: &[u8; 16], membership_id: &[u8; 16], inner_prefi
 /// §5.1, §5.2: signs the batch with `signer`, the membership's key for `keys`' generation, pads it to its size class and
 /// seals it under `keys`' `batch_root`, with 32 bytes `r` drawn afresh from `rng`. A reseal calls this again: a new
 /// `r`, and a new signature under a new key, for the same batch hash and tag. Refuses keys of another vault, `n = 0`, a
-/// first batch whose `prev` is not zeros, and an envelope past 16 MiB once padded.
+/// first batch whose `prev` is not zeros, a snapshot part or coverage that breaks §5.4, and an envelope past 16 MiB once
+/// padded.
 pub fn seal_batch(
     batch: &Batch,
     keys: &GenerationKeys,
@@ -213,6 +223,8 @@ pub struct Opened {
     pub n: u64,
     pub prev: [u8; 32],
     pub payload: Vec<u8>,
+    /// `Some` for a snapshot part.
+    pub snapshot: Option<Snapshot>,
     pub signature: [u8; 64],
     /// §5.2: `H(M)`.
     pub batch_hash: [u8; 32],
@@ -242,6 +254,7 @@ struct Inner<'a> {
     n: u64,
     prev: [u8; 32],
     payload: &'a [u8],
+    snapshot: Option<Snapshot>,
     /// The length from the inner version up to the signature.
     signed_len: usize,
     signature: [u8; 64],
@@ -250,13 +263,14 @@ struct Inner<'a> {
 
 fn read_inner(inner: &[u8]) -> Result<Inner<'_>, Error> {
     let mut c = Cursor::new(inner, Error::EnvelopeFieldsOverrun);
-    c.take(2)?; // the version and the kind, already known
+    let kind = c.take(2)?[1]; // the version and the kind, already known
     let (lane, n, prev) = (c.array()?, c.u64()?, c.array()?);
     let payload_len = usize::try_from(c.u32()?).map_err(|_| Error::EnvelopeFieldsOverrun)?;
     let payload = c.take(payload_len)?;
+    let snapshot = if kind == INNER_SNAPSHOT { Some(Snapshot::read(&mut c)?) } else { None };
     let signed_len = inner.len() - c.rest.len();
     let signature = c.array()?;
-    Ok(Inner { lane, n, prev, payload, signed_len, signature, padding: c.rest })
+    Ok(Inner { lane, n, prev, payload, snapshot, signed_len, signature, padding: c.rest })
 }
 
 /// §5.1: the verdict on an envelope that arrived. `lookup` is called once, with the clear header, to select the keys.
@@ -290,7 +304,7 @@ pub fn open_batch(
     if plain.first().is_some_and(|&v| v != FORMAT_VERSION) {
         return Verdict::Hold(Hold::UnknownInnerVersion);
     }
-    if plain.get(1).is_some_and(|&k| k != INNER_BATCH) {
+    if plain.get(1).is_some_and(|&k| k != INNER_BATCH && k != INNER_SNAPSHOT) {
         return Verdict::Hold(Hold::UnknownInnerKind);
     }
     let inner = match read_inner(&plain) {
@@ -325,6 +339,7 @@ pub fn open_batch(
         n: inner.n,
         prev: inner.prev,
         payload: inner.payload.to_vec(),
+        snapshot: inner.snapshot,
         signature: inner.signature,
         batch_hash: hash(&m),
     }))
