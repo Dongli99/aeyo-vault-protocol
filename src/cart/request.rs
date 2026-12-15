@@ -4,6 +4,7 @@
 use crate::{
     Error, b64,
     cart::{
+        entry::{Entry, Kind},
         ids,
         keys::{InviteKeys, MemberKeys},
     },
@@ -109,6 +110,17 @@ pub fn sign_invite(
 ) -> Result<Auth, Error> {
     let id = ids::invite_id(vault_id, keys.signing_public());
     sign(&keys.0.sign_seed, Authoriser::Invite, id, method, target, vault_id, body)
+}
+
+/// `POST /v2/carts` signs the genesis entry's vault id, under the key that genesis adds (§9.2's founding authoriser).
+/// Reads both from the body: the vault id the key derives (§4.4), and the key. The principal id is
+/// `ids::member_id` of the two.
+pub fn genesis_signer(body: &[u8]) -> Result<([u8; 16], [u8; 32]), Error> {
+    let entry = Entry::parse(body)?;
+    let Some(keys) = entry.head.added_member.filter(|_| entry.head.kind == Kind::Genesis) else {
+        return Err(Error::EntryNotGenesis);
+    };
+    Ok((ids::vault_id(&keys.signing), keys.signing))
 }
 
 /// Verifies the request under `key`, the Ed25519 key the service holds for the principal, by `SPEC.md` §4.5's rule.

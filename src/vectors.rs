@@ -15,12 +15,26 @@ use crate::{
 };
 use rand_core::CryptoRng;
 
-/// Format 2's raw derivations (`CART.md` §4), and the secrets of its keys.
+/// Format 2's raw derivations (`CART.md` §4), the secrets of its keys, and its entry's signing calls.
 pub mod cart {
     use crate::cart::{
         derive::{self, GenerationKeys},
+        entry::Entry,
         keys::{InviteKeys, MemberKeys},
     };
+
+    /// §6.2's proof of a join or a re-key, under a key given; nothing for the other kinds. Before the signature.
+    pub fn prove(entry: &mut Entry, keys: &MemberKeys) {
+        entry.prove(keys)
+    }
+
+    pub fn sign_member(entry: &mut Entry, keys: &MemberKeys) {
+        entry.sign_member(keys)
+    }
+
+    pub fn sign_invite(entry: &mut Entry, keys: &InviteKeys) {
+        entry.sign_invite(keys)
+    }
 
     /// §4.5's keys of one generation, from a secret the test names.
     pub fn generation_keys(vault_id: &[u8; 16], generation: u32, secret: &[u8; 32]) -> GenerationKeys {

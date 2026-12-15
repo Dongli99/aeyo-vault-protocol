@@ -170,6 +170,49 @@ pub enum Error {
     /// `CART.md` §5.4: more lanes than a `u32`, or more ranges than a `u16`, can count.
     CoverageTooLarge,
 
+    /// `CART.md` §6.2: an entry of a format version this build does not know.
+    EntryUnknownVersion,
+    /// `CART.md` §6.2: an entry of a kind this build does not know.
+    EntryUnknownKind,
+    /// `CART.md` §6.2: an entry shorter than its layout.
+    EntryTruncated,
+    /// `CART.md` §6.2: bytes after an entry.
+    EntryTrailingBytes,
+    /// `CART.md` §6.2: an actor byte that is neither `1` nor `2`.
+    EntryActorUnknown,
+    /// `CART.md` §6.2: an invite actor outside a join, or a membership actor in one.
+    EntryActorNotAllowed,
+    /// `CART.md` §6.2: an added member count the kind does not allow.
+    EntryAddedMemberCount,
+    /// `CART.md` §6.2: an added invite count the kind does not allow.
+    EntryAddedInviteCount,
+    /// `CART.md` §6.2: a new key count the kind does not allow.
+    EntryNewKeyCount,
+    /// `CART.md` §6.2: a removed member count the kind does not allow.
+    EntryRemovedMemberCount,
+    /// `CART.md` §6.2: a removed invite count the kind does not allow.
+    EntryRemovedInviteCount,
+    /// `CART.md` §6.2: a slot count the kind does not allow.
+    EntrySlotCount,
+    /// `CART.md` §6.2: removed ids not strictly ascending.
+    EntryRemovedOrder,
+    /// `CART.md` §6.3: slot labels not strictly ascending.
+    EntrySlotOrder,
+    /// `CART.md` §6.2: a field that must be zero is not.
+    EntryFieldNotZero,
+    /// `CART.md` §6.2: a genesis whose generation is not 1.
+    EntryGenesisGeneration,
+    /// `CART.md` §6.2: an invite kind that is not `1` to `3`.
+    EntryInviteKind,
+    /// `CART.md` §6.2: an invite of no use.
+    EntryInviteUses,
+    /// `CART.md` §9.2: the body of `POST /v2/carts` is not a genesis.
+    EntryNotGenesis,
+    /// `CART.md` §6.2: the actor's signature does not verify under the key given.
+    EntrySignatureInvalid,
+    /// `CART.md` §6.2: a join's or a re-key's proof is missing or does not verify under its own key.
+    EntryProofInvalid,
+
     /// §8.1 Typing: a character that is not in the alphabet after folding.
     CodeInvalidCharacter,
     /// §8.1 Typing: not exactly 25 symbols.

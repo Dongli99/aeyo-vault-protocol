@@ -5,6 +5,7 @@ mod common;
 use aeyo_vault::{
     Error,
     cart::{
+        entry::{Actor as CartActor, Entry as CartEntry, Head, Invite, InviteKind, Keys, Kind, Slot},
         ids,
         keys::{self, AccountRoot, InviteKeys, InviteSecret, JoinValue, MemberKeys},
         link::{LINK_MAX, LINK_PREFIX, Link},
@@ -156,4 +157,59 @@ fn no_type_that_holds_a_secret_prints_it() {
             assert!(!text.contains(&head) && !text.contains(&hex(secret)), "a secret is shown:\n{text}");
         }
     }
+}
+
+/// An entry of `kind` whose fields are filled only as far as its layout needs: `slots` labelled in ascending order.
+fn entry_of(kind: Kind, slots: u8, removed_members: u8, removed_invites: u8) -> CartEntry {
+    let keys = Keys { signing: [1; 32], hpke: [2; 32] };
+    let invite =
+        Invite { kind: InviteKind::Link, not_after: 1, uses: 1, signing: [3; 32], hpke: [4; 32], snapshot: [5; 32] };
+    let ids = |count: u8| (0..count).map(|i| [i + 1; 16]).collect::<Vec<_>>();
+    let erase = kind == Kind::Leave && slots == 0;
+    let head = Head {
+        kind,
+        vault_id: [6; 16],
+        index: u64::from(kind != Kind::Genesis),
+        prev: [u8::from(kind != Kind::Genesis); 32],
+        generation: 1,
+        actor: if kind == Kind::Join { CartActor::Invite([7; 16]) } else { CartActor::Member([7; 16]) },
+        floor: 0,
+        commitment: if erase { [0; 32] } else { [8; 32] },
+        added_member: matches!(kind, Kind::Genesis | Kind::Join).then_some(keys),
+        added_invite: (kind == Kind::Invite).then_some(invite),
+        new_keys: (kind == Kind::Rekey).then_some(keys),
+        removed_members: ids(removed_members),
+        removed_invites: ids(removed_invites),
+    };
+    CartEntry {
+        head,
+        slots: (0..slots).map(|i| Slot { label: [i; 16], enc: [9; 32], ciphertext: [10; 48] }).collect(),
+        previous_secret: (kind != Kind::Genesis && !erase).then_some([11; 48]),
+        proof: matches!(kind, Kind::Join | Kind::Rekey).then_some([12; 64]),
+        signature: [13; 64],
+    }
+}
+
+/// §10.2's sizes, from the encoder, each of an entry the parser takes. A join at 32 seats is the largest entry; one
+/// more seat is still inside the service's 4,096-byte cap, which members do not check.
+#[test]
+fn an_entry_has_the_size_the_spec_names() {
+    let size = |e: &CartEntry| {
+        let bytes = e.encode();
+        assert_eq!(CartEntry::parse(&bytes).as_ref(), Ok(e), "{:?}", e.head.kind);
+        bytes.len()
+    };
+    assert_eq!(entry_of(Kind::Rotate, 1, 0, 0).head.encode().len(), 124, "the head, nothing added or removed");
+    assert_eq!(size(&entry_of(Kind::Genesis, 1, 0, 0)), 349);
+    assert_eq!(size(&entry_of(Kind::Join, 32, 0, 1)), 3453);
+    assert_eq!(size(&entry_of(Kind::Invite, 32, 0, 0)), 3415);
+    assert_eq!(size(&entry_of(Kind::Rekey, 32, 0, 0)), 3437);
+    assert_eq!(size(&entry_of(Kind::Rotate, 32, 0, 0)), 3309);
+    // Removing one of 32 memberships leaves 31 seats.
+    assert_eq!(size(&entry_of(Kind::Remove, 31, 1, 0)), 3229);
+    // The erase: the leaver among the removed, and every invite it takes with it.
+    assert_eq!(size(&entry_of(Kind::Leave, 0, 1, 0)), 205);
+    assert_eq!(size(&entry_of(Kind::Leave, 0, 1, 3)), 205 + 3 * 16);
+    assert!(size(&entry_of(Kind::Join, 32, 0, 1)) <= 4096);
+    assert_eq!(size(&entry_of(Kind::Join, 33, 0, 1)), 3453 + 96, "one more seat");
 }

@@ -337,6 +337,12 @@ An entry is its **head**, slots, sealed previous secret, proof and signature. Al
 | proof | 64 | join: Ed25519 by the added member's key over `"aeyo-cart/2 member proof" ‖` every byte above. Re-key: by the new signing key over `"aeyo-cart/2 key proof" ‖` every byte above. Absent otherwise |
 | signature | 64 | the actor's Ed25519 over `"aeyo-cart/2 log" ‖` every byte above: a membership's current key; the invite's key in a join; in genesis, the added member's key |
 
+**A reader refuses** an entry that breaks this layout, whatever its log says: a count the kind does not allow, an actor
+the kind does not allow, a field that must be zero and is not, ids or slot labels not strictly ascending, and bytes
+missing or left over. Besides the added counts above, **only a leave and a remove remove members** (a leave one, a
+remove at least one); a genesis and an invite remove nothing, and a join at most one invite. **A leave with no slot is
+the erase;** genesis has one slot and every other entry at least one.
+
 **The head** runs from the format version through the removed invites. **The seats after an entry** are those before it,
 less the removed, plus the added. The previous secret is sealed by `SPEC.md` §6.2's construction, keyed from
 `log_root_{g+1}` (§4.5).
