@@ -203,9 +203,19 @@ impl State {
         self.opening
     }
 
+    /// Every membership the log has listed, current or removed, in ascending id order.
+    pub fn memberships(&self) -> impl Iterator<Item = &Membership> {
+        self.memberships.values()
+    }
+
+    /// Every invite the log has listed, seated or dead, in ascending id order.
+    pub fn invites(&self) -> impl Iterator<Item = &InviteRecord> {
+        self.invites.values()
+    }
+
     /// The current memberships, in ascending id order.
     pub fn members(&self) -> impl Iterator<Item = &Membership> {
-        self.memberships.values().filter(|m| m.removed.is_none())
+        self.memberships().filter(|m| m.removed.is_none())
     }
 
     /// A membership the log has listed, current or removed.
@@ -220,7 +230,7 @@ impl State {
 
     /// The seated invites, expired ones included, in ascending id order.
     pub fn seated_invites(&self) -> impl Iterator<Item = &InviteRecord> {
-        self.invites.values().filter(|i| i.death.is_none())
+        self.invites().filter(|i| i.death.is_none())
     }
 
     /// An invite the log has listed, seated or dead.
@@ -830,14 +840,15 @@ pub fn member_verdict(state: &State, bytes: &[u8], reader: &Reader) -> Outcome {
         Err(Stop::Unknown) => return Outcome::Unknown,
         Err(Stop::Rejected(r)) => return Outcome::Broken(Broken::Rejected(r)),
     };
+    let next = state.apply(&entry, bytes);
+    // A slot is sealed to the key the log lists for its seat. A reader whose key a re-key replaced cannot open one, and
+    // applies the entry with nothing opened, so that it sees the re-key (§7.6).
+    let behind = next.membership(&reader.label).is_some_and(|m| m.key().hpke != reader.hpke_public);
     // The commitment of the generation the entry closes, which its previous secret must reproduce.
     let previous = (entry.head.generation as usize).checked_sub(1).and_then(|i| state.commitments.get(i));
-    match slot::open_entry_secrets(&entry, reader, previous) {
-        Ok(secrets) => Outcome::Apply {
-            state: Box::new(state.apply(&entry, bytes)),
-            entry: Box::new(entry),
-            secrets: secrets.map(Box::new),
-        },
+    let opened = if behind { Ok(None) } else { slot::open_entry_secrets(&entry, reader, previous) };
+    match opened {
+        Ok(secrets) => Outcome::Apply { state: Box::new(next), entry: Box::new(entry), secrets: secrets.map(Box::new) },
         Err(e) => Outcome::Broken(Broken::Secret(e)),
     }
 }

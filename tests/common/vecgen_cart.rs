@@ -573,5 +573,6 @@ pub fn all() -> Vec<(&'static str, Value)> {
     ];
     files.extend(super::vecgen_cart_envelope::all());
     files.extend(super::vecgen_cart_log::all());
+    files.extend(super::vecgen_cart_state::all());
     files
 }

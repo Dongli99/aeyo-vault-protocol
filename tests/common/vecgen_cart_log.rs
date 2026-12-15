@@ -22,13 +22,13 @@ use std::collections::BTreeMap;
 
 /// An invite's secret, keys and id in a vault.
 #[derive(Clone)]
-struct Ticket {
-    s: InviteSecret,
-    keys: InviteKeys,
-    id: [u8; 16],
+pub struct Ticket {
+    pub s: InviteSecret,
+    pub keys: InviteKeys,
+    pub id: [u8; 16],
 }
 
-fn ticket(vault_id: &[u8; 16], label: &str) -> Ticket {
+pub fn ticket(vault_id: &[u8; 16], label: &str) -> Ticket {
     let s = InviteSecret::restore(&seed(label));
     let keys = InviteKeys::derive(&s);
     let id = ids::invite_id(vault_id, keys.signing_public());
@@ -36,53 +36,72 @@ fn ticket(vault_id: &[u8; 16], label: &str) -> Ticket {
 }
 
 /// What an entry adds and removes, besides what its position in the log fixes.
-#[derive(Default)]
-struct Change {
-    floor: u64,
-    add_member: Option<Keys>,
-    add_invite: Option<Invite>,
-    new_keys: Option<Keys>,
-    removed_members: Vec<[u8; 16]>,
-    removed_invites: Vec<[u8; 16]>,
+#[derive(Default, Clone)]
+pub struct Change {
+    pub floor: u64,
+    pub add_member: Option<Keys>,
+    pub add_invite: Option<Invite>,
+    pub new_keys: Option<Keys>,
+    pub removed_members: Vec<[u8; 16]>,
+    pub removed_invites: Vec<[u8; 16]>,
 }
 
-enum Signer<'a> {
+#[derive(Clone, Copy)]
+pub enum Signer<'a> {
     Member(&'a Member),
     Invite(&'a Ticket),
 }
 
 /// An entry with what its vector states besides its bytes.
 #[derive(Clone)]
-struct Built {
+pub struct Built {
     name: String,
-    entry: Entry,
+    pub entry: Entry,
     signer: [u8; 32],
     proof_signer: Option<[u8; 32]>,
     secret: Option<[u8; 32]>,
     previous: Option<[u8; 32]>,
     /// Each slot's recipient key and ephemeral seed, in label order.
     seals: Vec<([u8; 16], [u8; 32], [u8; 32])>,
+    /// The seats after the entry, with the HPKE key each was last listed with.
+    seats: BTreeMap<[u8; 16], [u8; 32]>,
 }
 
-struct CartLog {
-    vault_id: [u8; 16],
-    built: Vec<Built>,
+/// A log under construction: what it writes is composed and signed here, and checked by nothing until the library is
+/// asked about it.
+#[derive(Clone)]
+pub struct CartLog {
+    pub vault_id: [u8; 16],
+    pub built: Vec<Built>,
     /// Generation `g`'s secret at `g − 1`.
     secrets: Vec<[u8; 32]>,
     /// The seats now, with the HPKE key each was last listed with.
     seats: BTreeMap<[u8; 16], [u8; 32]>,
 }
 
-fn keys_of(m: &Member) -> Keys {
+pub fn keys_of(m: &Member) -> Keys {
     Keys { signing: *m.keys.signing_public(), hpke: *m.keys.hpke_public() }
 }
 
 impl CartLog {
-    fn new(vault_id: [u8; 16]) -> CartLog {
+    pub fn new(vault_id: [u8; 16]) -> CartLog {
         CartLog { vault_id, built: vec![], secrets: vec![], seats: BTreeMap::new() }
     }
 
-    fn entries(&self) -> Vec<Entry> {
+    /// This log as it was after its first `applied` entries, so a test can write something else from there.
+    pub fn at(&self, applied: usize) -> CartLog {
+        let built = self.built[..applied].to_vec();
+        let secrets = built.iter().filter_map(|b| b.secret).collect();
+        let seats = built.last().map(|b| b.seats.clone()).unwrap_or_default();
+        CartLog { vault_id: self.vault_id, built, secrets, seats }
+    }
+
+    /// Each entry's bytes.
+    pub fn bytes(&self) -> Vec<Vec<u8>> {
+        self.built.iter().map(|b| b.entry.encode()).collect()
+    }
+
+    pub fn entries(&self) -> Vec<Entry> {
         self.built.iter().map(|b| b.entry.clone()).collect()
     }
 
@@ -90,21 +109,53 @@ impl CartLog {
         *raw::generation_keys(&self.vault_id, g, &self.secrets[g as usize - 1]).commit()
     }
 
-    /// Writes the entry that does `change`, by `actor`, proving a join or a re-key with `prover`.
-    fn push(&mut self, name: &str, kind: Kind, actor: Actor, change: Change, signer: Signer, prover: Option<&Member>) {
+    /// Writes the entry that does `change`, by `actor`, proving a join or a re-key with `prover`, and appends it.
+    pub fn push(
+        &mut self,
+        name: &str,
+        kind: Kind,
+        actor: Actor,
+        change: Change,
+        signer: Signer,
+        prover: Option<&Member>,
+    ) {
+        let built = self.compose(name, kind, actor, change, signer, prover, &|_| {});
+        self.append(built);
+    }
+
+    pub fn append(&mut self, built: Built) {
+        self.secrets.extend(built.secret);
+        self.seats = built.seats.clone();
+        self.built.push(built);
+    }
+
+    /// The entry that does `change` on this log's head, not appended. `edit` changes it after its slots and previous
+    /// secret are sealed and before its proof and signature are made.
+    #[allow(clippy::too_many_arguments)]
+    pub fn compose(
+        &self,
+        name: &str,
+        kind: Kind,
+        actor: Actor,
+        change: Change,
+        signer: Signer,
+        prover: Option<&Member>,
+        edit: &dyn Fn(&mut Entry),
+    ) -> Built {
+        let mut seats = self.seats.clone();
         for id in change.removed_members.iter().chain(&change.removed_invites) {
-            self.seats.remove(id);
+            seats.remove(id);
         }
         if let Some(keys) = change.add_member {
-            self.seats.insert(ids::member_id(&self.vault_id, &keys.signing), keys.hpke);
+            seats.insert(ids::member_id(&self.vault_id, &keys.signing), keys.hpke);
         }
         if let Some(invite) = change.add_invite {
-            self.seats.insert(ids::invite_id(&self.vault_id, &invite.signing), invite.hpke);
+            seats.insert(ids::invite_id(&self.vault_id, &invite.signing), invite.hpke);
         }
         if let (Some(keys), Actor::Member(id)) = (change.new_keys, actor) {
-            self.seats.insert(id, keys.hpke);
+            seats.insert(id, keys.hpke);
         }
-        let erase = self.seats.is_empty();
+        let erase = seats.is_empty();
         let generation = (self.secrets.len() as u32).max(1);
         let new_generation = match kind {
             Kind::Genesis => 1,
@@ -128,8 +179,7 @@ impl CartLog {
             removed_members: change.removed_members,
             removed_invites: change.removed_invites,
         };
-        let seals: Vec<_> = self
-            .seats
+        let seals: Vec<_> = seats
             .iter()
             .map(|(label, pk)| (*label, *pk, seed::<32>(&format!("cart log ikm {name} {}", hex(label)))))
             .collect();
@@ -152,6 +202,7 @@ impl CartLog {
         if let (Some(previous), Some(keys)) = (previous, &keys) {
             entry.previous_secret = Some(raw::seal_previous_secret(keys.log_root(), &entry.through_slots(), &previous));
         }
+        edit(&mut entry);
         if let Some(prover) = prover {
             raw::prove(&mut entry, &prover.keys);
         }
@@ -165,10 +216,7 @@ impl CartLog {
                 *t.keys.signing_public()
             }
         };
-        if let Some(secret) = secret {
-            self.secrets.push(secret);
-        }
-        self.built.push(Built {
+        Built {
             name: name.to_string(),
             entry,
             signer,
@@ -176,27 +224,34 @@ impl CartLog {
             secret,
             previous,
             seals: if erase { vec![] } else { seals },
-        });
+            seats,
+        }
     }
 }
 
-struct Cast {
-    a: Member,
-    a_id: [u8; 16],
-    b: Member,
-    b_id: [u8; 16],
-    b_next: Member,
-    c_id: [u8; 16],
-    invite_link: Ticket,
+pub struct Cast {
+    pub a: Member,
+    pub a_id: [u8; 16],
+    pub b: Member,
+    pub b_id: [u8; 16],
+    pub b_next: Member,
+    pub c: Member,
+    pub c_id: [u8; 16],
+    pub invite_link: Ticket,
+    pub invite_qr: Ticket,
+    pub invite_link_c: Ticket,
+    pub invite_dropped: Ticket,
 }
 
-fn add_invite(t: &Ticket, kind: InviteKind, floor: u64) -> Change {
+pub const NOT_AFTER: u64 = 1_800_000_000_000;
+
+pub fn add_invite(t: &Ticket, kind: InviteKind, floor: u64) -> Change {
     let snapshot = if kind == InviteKind::Crossover { [0; 32] } else { seed("cart log snapshot hash") };
     Change {
         floor,
         add_invite: Some(Invite {
             kind,
-            not_after: 1_800_000_000_000,
+            not_after: NOT_AFTER,
             uses: 1,
             signing: *t.keys.signing_public(),
             hpke: *t.keys.hpke_public(),
@@ -208,7 +263,7 @@ fn add_invite(t: &Ticket, kind: InviteKind, floor: u64) -> Change {
 
 /// One log that has an entry of every kind: a member founds, invites, another joins, re-keys, a third joins and is
 /// removed, one leaves and the last erases.
-fn the_log() -> (CartLog, Cast) {
+pub fn the_log() -> (CartLog, Cast) {
     let root = account_root("cart log account A");
     let j_a = JoinValue::for_share(&root, &seed("cart log private cart id"));
     let a = Member::new("cart log account A", j_a);
@@ -280,7 +335,19 @@ fn the_log() -> (CartLog, Cast) {
     log.push("leave", Kind::Leave, by_b, change, Signer::Member(&b_next), None);
     let change = remove(&[a_id], &[]);
     log.push("leave, the erase", Kind::Leave, by_a, change, Signer::Member(&a), None);
-    let cast = Cast { a, a_id, b, b_id, b_next, c_id, invite_link: link };
+    let cast = Cast {
+        a,
+        a_id,
+        b,
+        b_id,
+        b_next,
+        c,
+        c_id,
+        invite_link: link,
+        invite_qr: qr,
+        invite_link_c: link_c,
+        invite_dropped: dropped,
+    };
     (log, cast)
 }
 
@@ -566,11 +633,11 @@ fn parse_vectors() -> Value {
 
 // ---- cart-slot.json: §6.3, the previous secret, the walk back --------------------------------------------------------
 
-fn member_reader(id: &[u8; 16], m: &Member) -> Value {
+pub fn member_reader(id: &[u8; 16], m: &Member) -> Value {
     json!({ "member": { "membership_id": hex(id), "keys": m.json() } })
 }
 
-fn invite_reader(vault_id: &[u8; 16], t: &Ticket) -> Value {
+pub fn invite_reader(vault_id: &[u8; 16], t: &Ticket) -> Value {
     json!({ "invite": { "vault_id": hex(vault_id), "s": hex(t.s.as_bytes()) } })
 }
 

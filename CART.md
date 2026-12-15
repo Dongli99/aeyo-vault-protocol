@@ -393,7 +393,7 @@ and the crosser's own invite is a seat at the head.
 |---|---|
 | **Everything the service checks** | **But** `not_after` against now, an invite's floor against the arrival sequence, the 32 seats and the 4,096 bytes (§10.3). |
 | **Uses** | A join's invite is a seat just before it, and leaves at its last use, so a service that ignores counts cannot admit more. |
-| **Its slot and the previous secret** | Each opens where it can, and reproduces its generation's commitment. |
+| **Its slot and the previous secret** | Each opens where it can, and reproduces its generation's commitment. It can where the log lists its key for the seat: a key a re-key replaced opens nothing from that re-key on, which it applies all the same (§7.6). |
 
 An unknown kind or version stops the build as `SPEC.md` §6.5 says.
 

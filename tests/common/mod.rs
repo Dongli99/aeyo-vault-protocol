@@ -33,6 +33,7 @@ pub mod vecgen;
 pub mod vecgen_cart;
 pub mod vecgen_cart_envelope;
 pub mod vecgen_cart_log;
+pub mod vecgen_cart_state;
 pub mod vecgen_log;
 pub mod vecgen_wire;
 
@@ -50,6 +51,83 @@ pub fn state_json(st: &aeyo_vault::log::State) -> Value {
         "listed_p256": list(st.listed_p256().iter().map(|k| hex(k)).collect()),
         "erased": st.erased(),
     })
+}
+
+/// A cart log's state as the vectors give it (`CART.md` §6).
+pub fn cart_state_json(st: &aeyo_vault::cart::log::State) -> Value {
+    use aeyo_vault::cart::log::Death;
+    let memberships = st
+        .memberships()
+        .map(|m| {
+            let terms = m
+                .terms()
+                .iter()
+                .map(|t| {
+                    serde_json::json!({
+                        "signing": hex(&t.signing), "hpke": hex(&t.hpke), "from_index": t.from_index,
+                        "from_generation": t.from_generation,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let removed = m.removed().map(|r| serde_json::json!({ "index": r.index, "generation": r.generation }));
+            let superseded = m
+                .superseded()
+                .map(|(key, at)| serde_json::json!({ "signing": hex(key), "index": at }))
+                .collect::<Vec<_>>();
+            serde_json::json!({
+                "id": hex(m.id()), "floor": m.floor(), "terms": terms, "superseded": superseded, "removed": removed,
+            })
+        })
+        .collect::<Vec<_>>();
+    let invites = st
+        .invites()
+        .map(|i| {
+            let death = i.death.map(|d| match d {
+                Death::Used => "used",
+                Death::Dropped => "dropped",
+            });
+            serde_json::json!({
+                "id": hex(&i.id), "kind": i.kind.code(), "signing": hex(&i.signing), "hpke": hex(&i.hpke),
+                "not_after": i.not_after, "uses_left": i.uses_left, "floor": i.floor, "snapshot": hex(&i.snapshot),
+                "death": death,
+            })
+        })
+        .collect::<Vec<_>>();
+    serde_json::json!({
+        "entries": st.entries(),
+        "head_hash": hex(st.head_hash()),
+        "generation": st.generation(),
+        "commitments": st.commitments().iter().map(|c| hex(c)).collect::<Vec<_>>(),
+        "memberships": memberships,
+        "invites": invites,
+        "founding": st.founding().map(|m| hex(m.id())),
+        "opening": st.opening(),
+        "erased": st.erased(),
+    })
+}
+
+/// A cart log's refusal as the vectors give it: a `403` carries the reason byte the service answers.
+pub fn cart_reject_json(r: &aeyo_vault::cart::log::Reject) -> Value {
+    let mut out = serde_json::json!({ "status": r.status(), "reason": r.reason() });
+    if let aeyo_vault::cart::log::Reject::Forbidden(f) = r {
+        out["code"] = f.code().into();
+    }
+    out
+}
+
+/// A member's verdict on a cart entry as the vectors give it, with the secrets it opened.
+pub fn cart_outcome_json(o: &aeyo_vault::cart::log::Outcome) -> Value {
+    use aeyo_vault::cart::log::{Broken, Outcome};
+    match o {
+        Outcome::Apply { state, secrets, .. } => serde_json::json!({ "apply": {
+            "head_hash": hex(state.head_hash()),
+            "secret": secrets.as_ref().map(|s| hex(s.new_keys().secret())),
+            "previous_secret": secrets.as_ref().and_then(|s| s.previous_keys()).map(|k| hex(k.secret())),
+        } }),
+        Outcome::Broken(Broken::Rejected(r)) => serde_json::json!({ "broken": cart_reject_json(r) }),
+        Outcome::Broken(Broken::Secret(s)) => serde_json::json!({ "broken": { "secret": format!("{s:?}") } }),
+        Outcome::Unknown => serde_json::json!("unknown"),
+    }
 }
 
 /// A service verdict as the vectors give it.

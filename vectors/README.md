@@ -40,7 +40,9 @@ second implementation, such as the vault service, can be held to the same ones. 
 | `wire.json` | `wire` | §13.3: the bodies the endpoints name, written and read both ways, and each body a parser refuses |
 | `qr-text.json` | `qr-text` | §7: the QR payload as the text a scanner returns, with its link prefix, at its longest, and each text refused |
 
-**Format 2's files** (`CART.md`) are named `cart-*.json`; their sections are `CART.md`'s.
+**Format 2's files** (`CART.md`) are named `cart-*.json`; their sections are `CART.md`'s. Its log's vectors name a state
+by a log in `cart-log.json` and the number of its entries applied. One check needs more than 32 seats before the entry,
+which no vector file holds: the 4,096 bytes (`tests/cart_log_vectors.rs`).
 
 | File | Kind | What it pins |
 |---|---|---|
@@ -55,6 +57,10 @@ second implementation, such as the vault service, can be held to the same ones. 
 | `cart-entry.json` | `cart-entry` | §6.2: an entry of each kind, end to end: fields, slots, sealed previous secret, proof, signature, hash; verification under a key; and the key `POST /v2/carts` reads from a genesis |
 | `cart-entry-parse.json` | `cart-entry-parse` | §6.2: each thing a reader refuses as an entry, whatever its log says |
 | `cart-slot.json` | `cart-slot` | §6.3: slots in label order, an entry's secrets opened and checked against its commitments, and the walk back |
+| `cart-log.json` | `cart-log` | §6: logs as state after each entry, a full cart of 32 seats, the drop rules, the key a batch of a generation verifies under, and an invite's standing |
+| `cart-log-anchor.json` | `cart-log-anchor` | §6.5, §7.5: a log trusted only from each of the four anchors, each anchor refused, and folds that stop |
+| `cart-log-service.json` | `cart-log-service` | §6.4: the service's verdict on an entry, `410` then `409` then `403` then `400`, each rule broken alone and the order with two |
+| `cart-log-member.json` | `cart-log-member` | §6.5: a member's verdict with what it opens, and a removed member's check of its own removal |
 
 **Two conventions.** An X25519 secret is given as RFC 7748 §5 clamps it; RFC 9180 Appendix A lists the same scalar
 before clamping, and the two behave the same in X25519. A signature is the 64 bytes `r ‖ s`.

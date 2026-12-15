@@ -87,8 +87,9 @@ pub(crate) fn seal_previous_secret(log_root: &[u8; 32], aad: &[u8], secret: &[u8
 /// secret is used, and it is checked against the entry's commitment like a slot's.
 #[derive(Clone)]
 pub struct Reader {
-    label: [u8; 16],
+    pub(crate) label: [u8; 16],
     hpke_secret: [u8; 32],
+    pub(crate) hpke_public: [u8; 32],
     held: Option<GenerationKeys>,
 }
 
@@ -96,12 +97,13 @@ impl Reader {
     /// A membership reading with its keys. `membership_id` is passed, since a re-keyed membership's id is its first
     /// key's.
     pub fn member(membership_id: [u8; 16], keys: &MemberKeys) -> Reader {
-        Reader { label: membership_id, hpke_secret: keys.0.hpke_secret, held: None }
+        Reader { label: membership_id, hpke_secret: keys.0.hpke_secret, hpke_public: keys.0.hpke_public, held: None }
     }
 
     /// An invite reading with its keys, whose id its signing key and the vault give.
     pub fn invite(vault_id: &[u8; 16], keys: &InviteKeys) -> Reader {
-        Reader { label: ids::invite_id(vault_id, keys.signing_public()), hpke_secret: keys.0.hpke_secret, held: None }
+        let label = ids::invite_id(vault_id, keys.signing_public());
+        Reader { label, hpke_secret: keys.0.hpke_secret, hpke_public: keys.0.hpke_public, held: None }
     }
 
     /// The same reader, holding the keys of the generation an entry starts.
