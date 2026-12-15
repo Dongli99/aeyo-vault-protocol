@@ -39,8 +39,9 @@ repo holds the part a privacy claim cannot be checked without:
   included; the writer of each kind of entry (`cart::writer`), which signs and proves in one step, since a membership's
   and an invite's keys are software; what a writer decides from the state (`cart::rules`: which memberships a removal
   removes, whether the writer stops, whether a rotation is due, which invites have expired); the request signature of
-  §9.2, with the key a genesis body adds (`cart::request`); and the link and QR code text of §7.4 (`cart::link`). A
-  build that ships can write, read and seal a cart vault. It does not yet have the procedures of §7 or the service's
+  §9.2, with the key a genesis body adds (`cart::request`); the lookup's body of §9.3, its one body of its own, the
+  others being format 1's `wire` (`cart::wire`); and the link and QR code text of §7.4 (`cart::link`). A build that
+  ships can write, read and seal a cart vault. It does not yet have the procedures of §7 or the service's
   endpoints. What its types promise, besides the above:
   - **A log is trusted only from an anchor the device holds.** A `State` comes only from that fold (`open_log` is the same
     fold, with the generations its reader opens), a member's verdict, or the writer's own entry.
