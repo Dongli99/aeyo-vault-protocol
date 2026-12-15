@@ -16,6 +16,7 @@
 //! | `envelope::seal_batch` | `r` (32) |
 //! | `cart::keys::InviteSecret::draw` | `s` (32) |
 //! | `cart::keys::draw_lane` | the lane (16) |
+//! | `cart::envelope::seal_batch` | `r` (32) |
 //!
 //! **A key reaches a seal from a checked place only.** A secret is wrapped to a key a `log::State` holds, to a parsed QR
 //! code's key, or to the writer's own; a batch is sealed under `derive::GenerationKeys`, which only the crate makes, from

@@ -139,6 +139,23 @@ pub enum Error {
     /// `CART.md` §7.4: a link shorter than its fields, or than the cart name its length names.
     LinkTruncated,
 
+    /// `CART.md` §5.1: an envelope of another vault.
+    EnvelopeVaultMismatch,
+    /// `CART.md` §5.1: an envelope, or a field in it, longer than the bytes it has.
+    EnvelopeFieldsOverrun,
+    /// `CART.md` §5.1: an envelope whose length is not the size class of its unpadded length.
+    EnvelopeLengthNotClass,
+    /// `CART.md` §5.1: a padding byte that is not zero.
+    EnvelopePaddingNotZero,
+    /// `CART.md` §5.2: the signature does not verify under the key the log lists for the membership.
+    EnvelopeSignatureInvalid,
+    /// `CART.md` §5.2: the log lists no such membership in the envelope's generation.
+    EnvelopeAuthorNotMember,
+    /// `CART.md` §5.1: the header's lane tag is not its `(lane, n)`'s.
+    LaneTagMismatch,
+    /// `CART.md` §5.1: the lane was seen under another membership.
+    LaneOfAnotherMembership,
+
     /// §8.1 Typing: a character that is not in the alphabet after folding.
     CodeInvalidCharacter,
     /// §8.1 Typing: not exactly 25 symbols.
