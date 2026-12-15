@@ -106,6 +106,65 @@ pub fn everything_a_device_does(
         let _removed = cart::log::check_removal(&state, &[], &id);
         let _asked = (state.member_key_in(&id, 1), state.invite_standing(&id, 0), state.founding());
     }
+    for anchor in [
+        cart::log::Anchor::Applied { index: 0, hash: [0; 32] },
+        cart::log::Anchor::Own { keys: &member },
+        cart::log::Anchor::Mark { index: 1, hash: [0; 32], keys: &invite },
+    ] {
+        let _folded = cart::log::State::fold(vault, &[], &anchor);
+    }
+}
+
+/// Format 2's writer, the opened log, the rules and the link: what a device writes and what it reads.
+pub fn what_a_device_writes_and_reads(
+    rng: &mut impl CryptoRng,
+    state: &cart::log::State,
+    member: &MemberKeys,
+    successor: &MemberKeys,
+    invite: &InviteKeys,
+    s: &InviteSecret,
+    generation: &cart::derive::GenerationKeys,
+    entries: &[&[u8]],
+    id: [u8; 16],
+) {
+    use cart::{
+        entry::InviteKind,
+        rules,
+        writer::{self, Plan, Refusal, Written},
+    };
+    let invited = Plan::Invite {
+        actor: member,
+        generation,
+        secret: s,
+        kind: InviteKind::Link,
+        not_after: cart::log::LINK_LIFETIME_MS,
+        uses: 1,
+        floor: 0,
+        snapshot: [0; 32],
+    };
+    let plans = [
+        invited,
+        Plan::Join { invite, member, generation },
+        Plan::Rotate { actor: member, generation, invites: &rules::expired_invites(state, 0) },
+        Plan::Leave { actor: member, generation },
+        Plan::Remove { actor: member, generation, members: &rules::removal_set(state, &id, &[id]) },
+        Plan::Rekey { actor: member, successor, generation },
+    ];
+    let _genesis: Result<Written, Refusal> = writer::write(None, &Plan::Genesis { founder: member }, rng);
+    for plan in &plans {
+        if let Ok(written) = writer::write(Some(state), plan, rng) {
+            let _held = (written.bytes(), written.state(), written.keys(), rules::rotation_due(written.entry()));
+            let _link = cart::link::Link::new(written.bytes(), s, [0; 3], "Groceries", "Ada");
+        }
+    }
+    let _stops = rules::writer_stops(state, &id);
+    let reader = cart::slot::Reader::member(id, member);
+    let anchor = cart::log::Anchor::Own { keys: member };
+    let opened: Result<cart::log::OpenLog, cart::log::OpenStop> =
+        cart::log::open_log(*state.vault_id(), entries, &anchor, &reader);
+    if let Ok(log) = opened {
+        let _read = (log.state(), log.keys());
+    }
 }
 "#;
 
@@ -212,6 +271,42 @@ const CLOSED: &[(&str, &str, &str)] = &[
         "a cart State's fields",
         "pub fn f(s: &aeyo_vault::cart::log::State) -> usize { s.memberships.len() }",
         "memberships",
+    ),
+    ("the cart's walk back", "pub fn f() { let _ = aeyo_vault::cart::slot::walk_back; }", "walk_back"),
+    ("the cart writer's self-check", "pub fn f() { let _ = aeyo_vault::cart::log::writer_verdict; }", "writer_verdict"),
+    (
+        "a cart State's seat keys",
+        "pub fn f() { let _ = aeyo_vault::cart::log::State::seat_keys_after; }",
+        "seat_keys_after",
+    ),
+    (
+        "a cart Reader emptied of its held keys",
+        "pub fn f() { let _ = aeyo_vault::cart::slot::Reader::holding_nothing; }",
+        "holding_nothing",
+    ),
+    ("a cart Written's fields", "pub fn f(w: &aeyo_vault::cart::writer::Written) { let _ = &w.keys; }", "keys"),
+    (
+        "a cart Written from fields",
+        "pub fn f(e: aeyo_vault::cart::entry::Entry, s: aeyo_vault::cart::log::State) -> aeyo_vault::cart::writer::Written { aeyo_vault::cart::writer::Written { entry: e, bytes: vec![], state: s, keys: None } }",
+        "private",
+    ),
+    (
+        "a cart OpenLog from fields",
+        "pub fn f(s: aeyo_vault::cart::log::State) -> aeyo_vault::cart::log::OpenLog { aeyo_vault::cart::log::OpenLog { state: s, keys: vec![] } }",
+        "private",
+    ),
+    ("a Link's fields", "pub fn f(l: &aeyo_vault::cart::link::Link) -> [u8; 32] { l.anchor_hash }", "anchor_hash"),
+    (
+        "a Link from fields",
+        "pub fn f(s: aeyo_vault::cart::keys::InviteSecret) -> aeyo_vault::cart::link::Link { aeyo_vault::cart::link::Link { vault_id: [0; 16], secret: s, anchor_index: 1, anchor_hash: [0; 32], colour: [0; 3], cart_name: String::new(), inviter_name: String::new() } }",
+        "private",
+    ),
+    ("the cart's link tool", "pub fn f() { let _ = aeyo_vault::vectors::cart::link; }", "vectors"),
+    ("the cart's walk back tool", "pub fn f() { let _ = aeyo_vault::vectors::cart::walk_back; }", "vectors"),
+    (
+        "cart generation keys from a secret",
+        "pub fn f() { let _ = aeyo_vault::vectors::cart::generation_keys; }",
+        "vectors",
     ),
     ("a cart Membership's fields", "pub fn f(m: &aeyo_vault::cart::log::Membership) -> u64 { m.floor }", "floor"),
     ("the aead module", "pub fn f() { let _ = aeyo_vault::aead::seal_object; }", "aead"),
