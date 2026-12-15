@@ -266,11 +266,10 @@ carries the **coverage,** inside `M`:
 | each lane | 66 + 16k | membership id 16; lane 16; tip batch hash 32; range count `k`, `u16`, at least 1; `k` ranges of applied numbers, each `u64` first and `u64` last, with 1 ≤ first ≤ last |
 
 Records ascend strictly by `(membership id, lane)`; ranges ascend, neither overlapping nor touching. The lane count may
-be 0. A record holds a
-range because its writer has applied a batch of its lane, which the tip hash needs. **A reader refuses** a part outside 1
-to `parts`, and every break of these rules. The membership beside
-each lane lets a joiner attribute what it reads to the member who wrote it, before its invite too. The list names no
-batch that was left unapplied, so a device holding a batch it cannot fold writes no snapshot.
+be 0. A record holds a range because its writer has applied a batch of its lane, which the tip hash needs. **A reader
+refuses** a part outside 1 to `parts`, and every break of these rules. The membership beside each lane lets a joiner
+attribute what it reads to the member who wrote it, before its invite too. The list names no batch that was left
+unapplied, so a device holding a batch it cannot fold writes no snapshot.
 
 ## 6. The membership log
 
@@ -342,7 +341,7 @@ An entry is its **head**, slots, sealed previous secret, proof and signature. Al
 the kind does not allow, a field that must be zero and is not, ids or slot labels not strictly ascending, and bytes
 missing or left over. Besides the added counts above, **only a leave and a remove remove members** (a leave one, a
 remove at least one); a genesis and an invite remove nothing, and a join at most one invite. **A leave with no slot is
-the erase;** genesis has one slot and every other entry at least one.
+the erase;** genesis has one slot, and every entry but the erase at least one.
 
 **The head** runs from the format version through the removed invites. **The seats after an entry** are those before it,
 less the removed, plus the added. The previous secret is sealed by `SPEC.md` §6.2's construction, keyed from
