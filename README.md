@@ -28,6 +28,11 @@ repo holds the part a privacy claim cannot be checked without:
     client chose freely is a value no one else can check.
   - **`Debug` prints no secret.** No type that holds one, or the code, shows it in `{:?}`.
 
+  Of format 2 (`CART.md`, a draft), the module `cart` has the keys, ids and derivations of §4, with the rule that names
+  the private vault generation the account's root comes from (`cart::keys::root_generation`); the request signature of
+  §9.2 (`cart::request`); and the link and QR code text of §7.4 (`cart::link`). It does not yet have the envelope (§5),
+  the membership log (§6) or the procedures that use them.
+
 ⚠️ **Everything in this repo is meant to be published.** The spec was accepted on 2026-10-29, and the repo becomes public when it is released.
 So every file added here is written to be read by anyone:
 - no merge rules, which are the closed kernel's;
