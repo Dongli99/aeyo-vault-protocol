@@ -29,9 +29,13 @@ repo holds the part a privacy claim cannot be checked without:
   - **`Debug` prints no secret.** No type that holds one, or the code, shows it in `{:?}`.
 
   Of format 2 (`CART.md`, a draft), the module `cart` has the keys, ids and derivations of §4, with the rule that names
-  the private vault generation the account's root comes from (`cart::keys::root_generation`); the request signature of
-  §9.2 (`cart::request`); and the link and QR code text of §7.4 (`cart::link`). It does not yet have the envelope (§5),
-  the membership log (§6) or the procedures that use them.
+  the private vault generation the account's root comes from (`cart::keys::root_generation`); the sealed batch envelope
+  of §5, snapshot parts and coverage included (`cart::envelope`, `cart::snapshot`); the bytes of §6.2's entry, its hash,
+  and its proof and signature verified under a key given (`cart::entry`); slots, the previous secret and the walk back of
+  §6.3 (`cart::slot`); the request signature of §9.2, with the key a genesis body adds (`cart::request`); and the link
+  and QR code text of §7.4 (`cart::link`). It does not yet have the log's rules (the fold, §6.4's service verdict,
+  §6.5's member verdict and the drop rules), the writer, or the procedures of §7 that use them; until then nothing in a
+  build that ships signs or seals an entry.
 
 ⚠️ **Everything in this repo is meant to be published.** The spec was accepted on 2026-10-29, and the repo becomes public when it is released.
 So every file added here is written to be read by anyone:
@@ -51,7 +55,7 @@ The line between the two halves is a repo boundary, never a filter.
   test tools that break the rules above (unchecked constructors, raw sealers, the unanchored fold) are in `vectors`,
   behind the `vectors` cargo feature, which the tests and examples turn on and a build that ships does not.
 - `tests/`: the unit tests, the runner for every vector, the check that the vectors regenerate byte for byte, an
-  independent recomputation of them from `SPEC.md` (`independent.rs`), the service's attacks (`attacks.rs`), and a check
+  independent recomputation of them from `SPEC.md` and `CART.md` (`independent.rs`), the service's attacks (`attacks.rs`), and a check
   that a build without the feature has none of the test tools (`surface.rs`).
 - `vectors/`: the test vectors, JSON with every byte in hex, and `vectors/external/`, other people's test data that the
   primitives are held to. See `vectors/README.md`.
