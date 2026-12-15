@@ -239,6 +239,16 @@ fn no_format_1_input_is_a_format_2_input() {
     assert_eq!(Entry::parse(&new_entry), Err(ParseError::UnknownVersion), "a format 2 entry to format 1");
 }
 
+/// A join or a re-key with no proof is not verified, however it was built: the parser never makes one.
+#[test]
+fn an_entry_without_the_proof_its_kind_needs_does_not_verify() {
+    for kind in [Kind::Join, Kind::Rekey] {
+        let mut e = entry_of(kind, 1, 0, 0);
+        e.proof = None;
+        assert_eq!(e.verify_proof(), Err(Error::EntryProofInvalid), "{kind:?}");
+    }
+}
+
 /// A record's ranges are counted in a `u16`; a writer refuses more, and draws nothing.
 #[test]
 fn coverage_of_more_ranges_than_it_can_count_is_refused() {

@@ -704,6 +704,14 @@ fn slot_vectors() -> Value {
         commitment(9),
     ));
     v.push(open_json("the erase has nothing to open", e(11), a_reader(), a_json(), None, None));
+    v.push(open_json(
+        "the erase has nothing to open for a holder of its generation either",
+        e(11),
+        a_reader(),
+        a_json(),
+        Some((11, secret_of(10))),
+        None,
+    ));
     let mut bad = e(4).clone();
     let at = bad.slots.iter().position(|s| s.label == cast.a_id).unwrap();
     bad.slots[at].ciphertext[0] ^= 1;
