@@ -190,6 +190,15 @@ pub fn seal_name(log_root: &[u8; 32], aad: &[u8], name: &[u8]) -> Result<[u8; en
     entry::seal_name(log_root, aad, name)
 }
 
+/// §4.2's walk back, against commitments the caller names.
+pub fn walk_back(
+    from: &GenerationKeys,
+    changes: &[Entry],
+    commitments: &[[u8; 32]],
+) -> Result<Vec<GenerationKeys>, SecretRefusal> {
+    slot::walk_back(from, changes, commitments)
+}
+
 /// §4.2: whether `secret` is the generation's, by its commitment.
 pub fn commits(vault_id: &[u8; 16], generation: u32, secret: &[u8; 32], commitment: &[u8; 32]) -> bool {
     GenerationKeys::derive(vault_id, generation, secret).commit == *commitment

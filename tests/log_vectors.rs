@@ -12,7 +12,7 @@ use aeyo_vault::{
     envelope::hash,
     log::{self, Anchor, Party, State},
     pairing, request, rules,
-    slot::{self, Reader},
+    slot::Reader,
     vectors::{self as tools, Recipient},
 };
 use common::*;
@@ -361,7 +361,7 @@ fn slot() {
                     v["from_generation"].as_u64().unwrap() as u32,
                     &unhex_n(s(&v, "from_secret")),
                 );
-                match slot::walk_back(&from, &changes, &commitments) {
+                match tools::walk_back(&from, &changes, &commitments) {
                     Ok(list) => {
                         let list: Vec<Value> = list
                             .iter()

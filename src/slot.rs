@@ -248,8 +248,10 @@ pub(crate) fn open_entry_secrets(
 
 /// §4.2: walks back from keys the device holds. `changes` are the log's change entries, in any order;
 /// `commitments[g − 1]` is generation `g`'s. Returns the keys of every generation below `from`'s, newest first, each
-/// checked against its commitment.
-pub fn walk_back(
+/// checked against its commitment. The crate's own: a device reads a log with `log::open_log`, which passes the
+/// commitments the log itself gives.
+#[cfg_attr(not(feature = "vectors"), allow(dead_code))]
+pub(crate) fn walk_back(
     from: &GenerationKeys,
     changes: &[Entry],
     commitments: &[[u8; 32]],

@@ -325,6 +325,7 @@ const CLOSED: &[(&str, &str, &str)] = &[
     ("hpke_seal::seal_base", "pub fn f() { let _ = aeyo_vault::hpke_seal::seal_base; }", "hpke_seal"),
     ("hpke_seal::seal_psk", "pub fn f() { let _ = aeyo_vault::hpke_seal::seal_psk; }", "hpke_seal"),
     ("slot::open_slot", "pub fn f() { let _ = aeyo_vault::slot::open_slot; }", "open_slot"),
+    ("slot::walk_back", "pub fn f() { let _ = aeyo_vault::slot::walk_back; }", "walk_back"),
     ("slot::commits", "pub fn f() { let _ = aeyo_vault::slot::commits; }", "commits"),
     ("slot::seal_slots", "pub fn f() { let _ = aeyo_vault::slot::seal_slots; }", "seal_slots"),
     ("slot::Recipient", "pub fn f() { let _: Option<aeyo_vault::slot::Recipient> = None; }", "Recipient"),

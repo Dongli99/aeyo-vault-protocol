@@ -15,7 +15,7 @@ use aeyo_vault::{
     pairing::{NewDevice, Offer},
     recovery::{Code, Derived},
     request, rules,
-    slot::{self, Reader},
+    slot::Reader,
     vectors::{self as tools, Recipient},
     writer::{self, Added, Plan},
 };
@@ -1588,7 +1588,7 @@ fn slot_vectors(w: &World) -> Value {
                 v: &mut Vec<Value>| {
         let parsed: Vec<Entry> = changes.iter().map(|b| Entry::parse(b).unwrap()).collect();
         let keys = GenerationKeys::from_secret(&w.vault_id, from, from_secret);
-        let got = slot::walk_back(&keys, &parsed, commitments);
+        let got = tools::walk_back(&keys, &parsed, commitments);
         let result = match got {
             Ok(list) => {
                 json!({ "secrets": list.iter().map(|k| json!({ "generation": k.generation(), "secret": hex(k.secret()) })).collect::<Vec<_>>() })
