@@ -130,6 +130,8 @@ pub enum Error {
     /// §13.3: a batch's `409` whose reason is neither `1` nor `2`.
     WireReasonUnknown,
 
+    /// `CART.md` §7.4: the entry a link is made from is not an invite adding the keys of the link's secret.
+    LinkNotItsInvite,
     /// `CART.md` §7.4: a link's text that does not start with the link prefix.
     LinkNoPrefix,
     /// `CART.md` §7.4: a link's text, after the prefix, longer than the 141 bytes' 188 characters.

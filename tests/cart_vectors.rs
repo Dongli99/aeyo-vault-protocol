@@ -188,15 +188,15 @@ fn requests() {
 }
 
 fn link_of(fields: &Value) -> Link {
-    Link {
-        vault_id: n(fields, "vault_id"),
-        secret: InviteSecret::restore(&n(fields, "s")),
-        anchor_index: number(fields, "anchor_index"),
-        anchor_hash: n(fields, "anchor_hash"),
-        colour: n(fields, "colour"),
-        cart_name: s(fields, "cart_name").to_string(),
-        inviter_name: s(fields, "inviter_name").to_string(),
-    }
+    raw::link(
+        n(fields, "vault_id"),
+        InviteSecret::restore(&n(fields, "s")),
+        number(fields, "anchor_index"),
+        n(fields, "anchor_hash"),
+        n(fields, "colour"),
+        s(fields, "cart_name"),
+        s(fields, "inviter_name"),
+    )
 }
 
 #[test]

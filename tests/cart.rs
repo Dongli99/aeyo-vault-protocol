@@ -19,7 +19,12 @@ use aeyo_vault::{
     envelope as format_1,
     vectors::cart as raw,
 };
-use common::{hex, load, unhex, unhex_n, vecgen::seed, vecgen_cart::root_cases};
+use common::{
+    hex, load, unhex, unhex_n,
+    vecgen::seed,
+    vecgen_cart::root_cases,
+    vecgen_cart_log::{Signer, add_invite, the_log},
+};
 
 fn root(label: &str) -> AccountRoot {
     AccountRoot::derive(&GenerationKeys::from_secret(&seed("cart private vault id"), 1, &seed(label)))
@@ -77,25 +82,21 @@ fn a_removed_device_reaches_no_later_root() {
 /// The longest link is 207 characters, inside a version-10 QR code at level M (213 bytes).
 #[test]
 fn the_longest_link_fits_a_version_10_qr_code() {
-    let link = Link {
-        vault_id: [0xff; 16],
-        secret: InviteSecret::restore(&[0xff; 32]),
-        anchor_index: u64::MAX,
-        anchor_hash: [0xff; 32],
-        colour: [0xff; 3],
-        cart_name: "a".repeat(24),
-        inviter_name: "b".repeat(24),
+    let linked = |cart_name: &str, inviter_name: &str| {
+        let secret = InviteSecret::restore(&[0xff; 32]);
+        raw::link([0xff; 16], secret, u64::MAX, [0xff; 32], [0xff; 3], cart_name, inviter_name)
     };
+    let link = linked(&"a".repeat(24), &"b".repeat(24));
     assert_eq!((link.encode().unwrap().len(), LINK_MAX), (141, 141));
     let text = link.text().unwrap();
     assert_eq!((text.len(), LINK_PREFIX.len()), (207, 19));
     assert!(text.len() <= 213);
 
     // A 25-byte name is cut, never written whole and never refused.
-    let long = Link { cart_name: "a".repeat(25), inviter_name: "b".repeat(1000), ..link.clone() };
+    let long = linked(&"a".repeat(25), &"b".repeat(1000));
     assert_eq!(long.text().unwrap().len(), 207);
     let read = Link::parse_text(&long.text().unwrap()).unwrap();
-    assert_eq!((read.cart_name.len(), read.inviter_name.len()), (24, 24));
+    assert_eq!((read.cart_name().len(), read.inviter_name().len()), (24, 24));
 }
 
 #[test]
@@ -121,15 +122,7 @@ fn no_type_that_holds_a_secret_prints_it() {
     let s = InviteSecret::restore(&seed("cart redaction s"));
     let invite = InviteKeys::derive(&s);
     let generation = raw::generation_keys(&[1; 16], 1, &seed("cart redaction secret"));
-    let link = Link {
-        vault_id: [1; 16],
-        secret: s.clone(),
-        anchor_index: 1,
-        anchor_hash: [2; 32],
-        colour: [3; 3],
-        cart_name: "Groceries".into(),
-        inviter_name: "Ada".into(),
-    };
+    let link = raw::link([1; 16], s.clone(), 1, [2; 32], [3; 3], "Groceries", "Ada");
     let (member_seed, member_hpke) = raw::member_secrets(&member);
     let (invite_seed, invite_hpke) = raw::invite_secrets(&invite);
     let secrets: [[u8; 32]; 12] = [
@@ -273,4 +266,34 @@ fn coverage_of_more_ranges_than_it_can_count_is_refused() {
     };
     assert!(seal(65535, &mut common::Script::one(&[9; 32])).is_ok());
     assert_eq!(seal(65536, &mut common::Script::new([])), Err(Error::CoverageTooLarge));
+}
+
+/// §7.4, §7.5: a link is made from the invite entry and its secret alone, so it cannot carry an anchor the joiner would
+/// refuse: the vault id, the index and `H` are the entry's, and another kind of entry or another secret's invite is
+/// refused.
+#[test]
+fn a_link_cannot_carry_a_foreign_anchor() {
+    let (log, cast) = the_log();
+    let bytes = log.bytes();
+    let link = |entry: &[u8], s: &InviteSecret| Link::new(entry, s, [1, 2, 3], "Groceries", "Ada");
+
+    let made = link(&bytes[1], &cast.invite_link.s).unwrap();
+    assert_eq!(made.vault_id(), &log.vault_id);
+    assert_eq!((made.anchor_index(), made.anchor_hash()), (1, &format_1::hash(&bytes[1])));
+    assert_eq!((made.colour(), made.cart_name(), made.inviter_name()), ([1, 2, 3], "Groceries", "Ada"));
+    let read = Link::parse_text(&made.text().unwrap()).unwrap();
+    assert_eq!(read, made);
+
+    for (what, entry) in [("genesis", &bytes[0]), ("a join", &bytes[2]), ("a rotate", &bytes[4])] {
+        assert_eq!(link(entry, &cast.invite_link.s), Err(Error::LinkNotItsInvite), "{what}");
+    }
+    assert_eq!(link(&bytes[1], &cast.invite_qr.s), Err(Error::LinkNotItsInvite), "another secret's invite");
+    // An entry that adds the secret's signing key with another HPKE key: the joiner's slot would not open.
+    let other = log.at(1);
+    let mut change = add_invite(&cast.invite_link, InviteKind::Link, 5);
+    change.add_invite.as_mut().unwrap().hpke = *cast.invite_qr.keys.hpke_public();
+    let by_a = CartActor::Member(cast.a_id);
+    let mixed = other.compose("mixed keys", Kind::Invite, by_a, change, Signer::Member(&cast.a), None, &|_| {});
+    assert_eq!(link(&mixed.entry.encode(), &cast.invite_link.s), Err(Error::LinkNotItsInvite));
+    assert!(link(&bytes[1][1..], &cast.invite_link.s).is_err(), "bytes that are no entry");
 }

@@ -53,6 +53,29 @@ pub fn state_json(st: &aeyo_vault::log::State) -> Value {
     })
 }
 
+/// Draws that are all different, for a test that does not fix them.
+pub struct Draws(pub u64);
+
+impl rand_core::TryRng for Draws {
+    type Error = std::convert::Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        panic!("the crate draws bytes with fill_bytes only")
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        panic!("the crate draws bytes with fill_bytes only")
+    }
+
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+        self.0 += 1;
+        dst.copy_from_slice(&vecgen::stream(&format!("test draw {}", self.0), dst.len()));
+        Ok(())
+    }
+}
+
+impl rand_core::TryCryptoRng for Draws {}
+
 /// A cart log's state as the vectors give it (`CART.md` §6).
 pub fn cart_state_json(st: &aeyo_vault::cart::log::State) -> Value {
     use aeyo_vault::cart::log::Death;

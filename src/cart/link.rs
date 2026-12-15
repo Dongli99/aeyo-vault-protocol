@@ -2,7 +2,16 @@
 //! anything: the vault, the invite secret `s`, the anchor, and what the person is asked to confirm, the cart's colour and
 //! name and the inviter's name. **A link is a key.**
 
-use crate::{Error, b64, cart::keys::InviteSecret, entry, pairing::cut_name};
+use crate::{
+    Error, b64,
+    cart::{
+        entry::Entry,
+        keys::{InviteKeys, InviteSecret},
+    },
+    entry,
+    envelope::hash,
+    pairing::cut_name,
+};
 
 pub const LINK_VERSION: u8 = 2;
 /// The text every link starts with. The bytes follow the `#`, which a browser never sends.
@@ -15,17 +24,17 @@ const FIXED: usize = 1 + 16 + 32 + 8 + 32 + 3 + 1;
 pub const LINK_MAX: usize = FIXED + 2 * LINK_NAME_MAX;
 
 /// What a link holds. A writer gives the names whole, and they are cut to fit; a reader gets them as the link holds them.
+/// **Made only from the invite entry and its secret** (`Link::new`), or by parsing a link, so that no writer can pair a
+/// secret with an anchor the joiner would refuse.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
-    pub vault_id: [u8; 16],
-    pub secret: InviteSecret,
-    /// The invite entry's index and `H` of its bytes (§7.4): the log a joiner accepts holds it.
-    pub anchor_index: u64,
-    pub anchor_hash: [u8; 32],
-    /// Red, green, blue.
-    pub colour: [u8; 3],
-    pub cart_name: String,
-    pub inviter_name: String,
+    pub(crate) vault_id: [u8; 16],
+    pub(crate) secret: InviteSecret,
+    pub(crate) anchor_index: u64,
+    pub(crate) anchor_hash: [u8; 32],
+    pub(crate) colour: [u8; 3],
+    pub(crate) cart_name: String,
+    pub(crate) inviter_name: String,
 }
 
 /// A name as a link holds it: cut on a character boundary to 24 bytes, then 1 to 24 bytes with no zero byte.
@@ -41,6 +50,63 @@ fn read(name: &[u8]) -> Result<String, Error> {
 }
 
 impl Link {
+    /// The link of the invite that `entry`, its bytes, added with `secret`: the vault and the anchor are the entry's.
+    /// Refuses bytes that are no entry, and an entry that is not an invite adding the keys `secret` gives.
+    pub fn new(
+        entry: &[u8],
+        secret: &InviteSecret,
+        colour: [u8; 3],
+        cart_name: &str,
+        inviter_name: &str,
+    ) -> Result<Link, Error> {
+        let parsed = Entry::parse(entry)?;
+        let keys = InviteKeys::derive(secret);
+        let added = parsed.head.added_invite;
+        if !added.is_some_and(|i| i.signing == *keys.signing_public() && i.hpke == *keys.hpke_public()) {
+            return Err(Error::LinkNotItsInvite);
+        }
+        Ok(Link {
+            vault_id: parsed.head.vault_id,
+            secret: secret.clone(),
+            anchor_index: parsed.head.index,
+            anchor_hash: hash(entry),
+            colour,
+            cart_name: cart_name.into(),
+            inviter_name: inviter_name.into(),
+        })
+    }
+
+    pub fn vault_id(&self) -> &[u8; 16] {
+        &self.vault_id
+    }
+
+    pub fn secret(&self) -> &InviteSecret {
+        &self.secret
+    }
+
+    /// The invite entry's index: with `anchor_hash`, the joiner's anchor (§7.5).
+    pub fn anchor_index(&self) -> u64 {
+        self.anchor_index
+    }
+
+    /// `H` of the invite entry's bytes.
+    pub fn anchor_hash(&self) -> &[u8; 32] {
+        &self.anchor_hash
+    }
+
+    /// Red, green, blue.
+    pub fn colour(&self) -> [u8; 3] {
+        self.colour
+    }
+
+    pub fn cart_name(&self) -> &str {
+        &self.cart_name
+    }
+
+    pub fn inviter_name(&self) -> &str {
+        &self.inviter_name
+    }
+
     /// The link's bytes, at most 141. A name longer than 24 bytes is cut on a character boundary.
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         let (cart, inviter) = (written(&self.cart_name)?, written(&self.inviter_name)?);

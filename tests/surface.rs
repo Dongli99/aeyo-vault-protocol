@@ -71,16 +71,10 @@ pub fn everything_a_device_does(
     let _invited = cart::request::sign_invite(&invite, "GET", "/v2/carts", &vault, b"");
     let _parsed = cart::request::Auth::parse(&auth.encode());
     let _checked = cart::request::verify(&auth, "GET", "/v2/carts", &vault, b"", member.signing_public());
-    let link = Link {
-        vault_id: vault,
-        secret,
-        anchor_index: 1,
-        anchor_hash: [0; 32],
-        colour: [0; 3],
-        cart_name: "Groceries".into(),
-        inviter_name: "Ada".into(),
-    };
-    let _text = link.text().map(|text| Link::parse_text(&text));
+    let _text = Link::new(&[], &secret, [0; 3], "Groceries", "Ada").map(|link| {
+        let _held = (link.vault_id(), link.secret(), link.anchor_index(), link.anchor_hash(), link.colour());
+        (link.cart_name().len(), link.inviter_name().len(), link.text().map(|text| Link::parse_text(&text)))
+    });
     let _bytes = Link::parse(&[]);
 
     // Format 2's envelope and log bytes: what a device reads and writes, under keys it was given.

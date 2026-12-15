@@ -456,22 +456,16 @@ fn request_vectors() -> Value {
 // ---- cart-link.json: §7.4 --------------------------------------------------------------------------------------------
 
 fn link(cart_name: &str, inviter_name: &str) -> Link {
-    Link {
-        vault_id: seed("cart link vault id"),
-        secret: InviteSecret::restore(&seed("cart link s")),
-        anchor_index: 1,
-        anchor_hash: seed("cart link anchor"),
-        colour: [0x34, 0xc7, 0x59],
-        cart_name: cart_name.into(),
-        inviter_name: inviter_name.into(),
-    }
+    let secret = InviteSecret::restore(&seed("cart link s"));
+    let (vault_id, anchor) = (seed("cart link vault id"), seed("cart link anchor"));
+    raw::link(vault_id, secret, 1, anchor, [0x34, 0xc7, 0x59], cart_name, inviter_name)
 }
 
 fn link_fields(l: &Link) -> Value {
     json!({
-        "vault_id": hex(&l.vault_id), "s": hex(l.secret.as_bytes()), "anchor_index": l.anchor_index.to_string(),
-        "anchor_hash": hex(&l.anchor_hash), "colour": hex(&l.colour), "cart_name": l.cart_name,
-        "inviter_name": l.inviter_name,
+        "vault_id": hex(l.vault_id()), "s": hex(l.secret().as_bytes()), "anchor_index": l.anchor_index().to_string(),
+        "anchor_hash": hex(l.anchor_hash()), "colour": hex(&l.colour()), "cart_name": l.cart_name(),
+        "inviter_name": l.inviter_name(),
     })
 }
 

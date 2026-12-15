@@ -18,36 +18,13 @@ use aeyo_vault::{
     vectors::cart as raw,
 };
 use common::{
-    Script,
-    vecgen::{seed, stream},
+    Draws, Script,
+    vecgen::seed,
     vecgen_cart_envelope::account_root,
     vecgen_cart_log::{CartLog, Ticket, the_log, ticket},
     vecgen_cart_state::{ARRIVAL, NOW, crossover_log, full_log, logs, opening, two_uses_log},
 };
 use std::collections::BTreeSet;
-
-/// Draws that are all different, for a test that does not fix them.
-struct Draws(u64);
-
-impl rand_core::TryRng for Draws {
-    type Error = std::convert::Infallible;
-
-    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-        panic!("the crate draws bytes with fill_bytes only")
-    }
-
-    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-        panic!("the crate draws bytes with fill_bytes only")
-    }
-
-    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
-        self.0 += 1;
-        dst.copy_from_slice(&stream(&format!("cart writer draw {}", self.0), dst.len()));
-        Ok(())
-    }
-}
-
-impl rand_core::TryCryptoRng for Draws {}
 
 /// Every membership key and invite of the vector logs.
 struct Ring {

@@ -23,7 +23,8 @@ pub mod cart {
         cart::{
             derive::{self, GenerationKeys},
             entry::{Entry, SEALED_SECRET_LEN, Slot},
-            keys::{InviteKeys, MemberKeys},
+            keys::{InviteKeys, InviteSecret, MemberKeys},
+            link::Link,
             log::{FoldStop, State},
             slot::{self, EntrySecrets, Reader, SecretRefusal},
         },
@@ -63,6 +64,20 @@ pub mod cart {
         let recipients: Vec<slot::Recipient> =
             recipients.iter().map(|r| slot::Recipient { label: r.label, pk: r.pk }).collect();
         slot::seal_slots(vault_id, index, new_generation, head, secret, &recipients, rng)
+    }
+
+    /// §7.4's link from fields given, whatever any log says.
+    pub fn link(
+        vault_id: [u8; 16],
+        secret: InviteSecret,
+        anchor_index: u64,
+        anchor_hash: [u8; 32],
+        colour: [u8; 3],
+        cart_name: &str,
+        inviter_name: &str,
+    ) -> Link {
+        let (cart_name, inviter_name) = (cart_name.into(), inviter_name.into());
+        Link { vault_id, secret, anchor_index, anchor_hash, colour, cart_name, inviter_name }
     }
 
     /// §4.2's walk back, against commitments the caller names.
