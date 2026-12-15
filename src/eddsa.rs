@@ -36,6 +36,16 @@ fn canonical_point(bytes: &[u8; 32]) -> Option<EdwardsPoint> {
     (point.compress().as_bytes() == bytes).then_some(point)
 }
 
+/// §4.5's rules 2 and 3 on a public key alone: canonical, decoding, and not of small order. A log refuses to list a
+/// key no signature could verify under.
+pub fn check_public_key(a: &[u8; 32]) -> Result<(), Error> {
+    let point = canonical_point(a).ok_or(Error::Ed25519KeyEncoding)?;
+    if point.is_small_order() {
+        return Err(Error::Ed25519SmallOrderKey);
+    }
+    Ok(())
+}
+
 /// The rule of §4.5, with `A` the public key and `R ‖ S` the signature:
 /// 1. `S < L`; 2. `A` and `R` canonical and decoding; 3. neither of small order;
 /// 4. the encoding of `[S]B − [k]A` is `R`'s 32 bytes (the cofactorless equation).

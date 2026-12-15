@@ -24,10 +24,31 @@ pub mod cart {
             derive::{self, GenerationKeys},
             entry::{Entry, SEALED_SECRET_LEN, Slot},
             keys::{InviteKeys, MemberKeys},
+            log::{FoldStop, State},
             slot::{self, EntrySecrets, Reader, SecretRefusal},
         },
     };
     use rand_core::CryptoRng;
+
+    /// The empty log of a cart vault whose id the caller names.
+    pub fn empty_state(vault_id: [u8; 16]) -> State {
+        State::new(vault_id)
+    }
+
+    /// The state after an entry that has passed no check.
+    pub fn apply(state: &State, entry: &Entry, bytes: &[u8]) -> State {
+        state.apply(entry, bytes)
+    }
+
+    /// The fold with no anchor.
+    pub fn fold_unanchored(vault_id: [u8; 16], entries: &[&[u8]]) -> Result<State, FoldStop> {
+        State::fold_unanchored(vault_id, entries)
+    }
+
+    /// The state with another current generation: no log gives one that way.
+    pub fn with_generation(state: State, generation: u32) -> State {
+        state.with_generation(generation)
+    }
 
     /// §6.3's slots, sealed to keys given as bytes.
     pub fn seal_slots(

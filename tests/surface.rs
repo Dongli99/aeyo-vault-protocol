@@ -105,6 +105,14 @@ pub fn everything_a_device_does(
     let _founder = (parsed, cart::request::genesis_signer(&[]));
     let _reader = (cart::slot::Reader::member(id, &member), cart::slot::Reader::invite(&vault, &invite));
     let _walked = cart::slot::walk_back(generation, &[], &[]);
+    // Its log: folded only from an anchor, and the two verdicts.
+    let anchor = cart::log::Anchor::Invite { index: 1, hash: [0; 32], keys: &invite };
+    if let Ok(state) = cart::log::State::fold(vault, &[], &anchor) {
+        let _appended = cart::log::service_verdict(Some(&state), &[], &cart::entry::Actor::Member(id), 0, 0);
+        let _applied = cart::log::member_verdict(&state, &[], &cart::slot::Reader::member(id, &member));
+        let _removed = cart::log::check_removal(&state, &[], &id);
+        let _asked = (state.member_key_in(&id, 1), state.invite_standing(&id, 0), state.founding());
+    }
 }
 "#;
 
@@ -196,6 +204,23 @@ const CLOSED: &[(&str, &str, &str)] = &[
         "pub fn f(s: &aeyo_vault::cart::slot::EntrySecrets) { let _ = &s.new_keys; }",
         "new_keys",
     ),
+    (
+        "the cart's unanchored fold",
+        "pub fn f() { let _ = aeyo_vault::cart::log::State::fold_unanchored([0; 16], &[]); }",
+        "fold_unanchored",
+    ),
+    (
+        "applying a cart entry to a state",
+        "pub fn f(s: &aeyo_vault::cart::log::State, e: &aeyo_vault::cart::entry::Entry) { let _ = s.apply(e, &[]); }",
+        "apply",
+    ),
+    ("a cart State::new", "pub fn f() { let _ = aeyo_vault::cart::log::State::new([0; 16]); }", "new"),
+    (
+        "a cart State's fields",
+        "pub fn f(s: &aeyo_vault::cart::log::State) -> usize { s.memberships.len() }",
+        "memberships",
+    ),
+    ("a cart Membership's fields", "pub fn f(m: &aeyo_vault::cart::log::Membership) -> u64 { m.floor }", "floor"),
     ("the aead module", "pub fn f() { let _ = aeyo_vault::aead::seal_object; }", "aead"),
     ("the hpke_seal module", "pub fn f() { let _ = aeyo_vault::hpke_seal::derive_keypair; }", "hpke_seal"),
     ("the eddsa module", "pub fn f() { let _ = aeyo_vault::eddsa::sign; }", "eddsa"),

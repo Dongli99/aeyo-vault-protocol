@@ -5,7 +5,7 @@
 //! **A key reaches a seal from a checked place only:** sealing is the crate's own, and a key set comes from a secret the
 //! crate drew, or opened and checked against the commitment in the entry that started its generation.
 
-#![cfg_attr(not(feature = "vectors"), allow(dead_code))] // sealing and opening an entry await the log
+#![cfg_attr(not(feature = "vectors"), allow(dead_code))] // sealing an entry awaits the log's writer
 
 use crate::{
     Error, aead,
