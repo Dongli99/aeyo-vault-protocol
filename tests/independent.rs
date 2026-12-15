@@ -647,3 +647,181 @@ fn cart_derivations_and_signed_bytes_from_the_cart_spec_text() {
     }
     assert!(keys >= 17 && generations >= 10 && requests >= 14, "{keys} {generations} {requests}");
 }
+
+/// `CART.md` §5: `M`, the batch hash and the lane tag of every accepted batch, its signature, and the sealed bytes,
+/// rebuilt from the fields.
+#[test]
+fn cart_batch_envelopes_from_the_cart_spec_text() {
+    let mut count = 0;
+    for file in ["cart-envelope.json", "cart-snapshot.json"] {
+        for v in load(file)["vectors"].as_array().unwrap() {
+            if v["verdict"] != "accept" {
+                continue;
+            }
+            let name = s(v, "name");
+            let (vault, membership, lane) = (b(v, "vault_id"), b(v, "membership_id"), b(v, "lane"));
+            let n = v["n"].as_u64().unwrap().to_be_bytes();
+            let generation = u32::try_from(v["generation"].as_u64().unwrap()).unwrap();
+            let snapshot = &v["snapshot"];
+            let mut inner = vec![2u8, if snapshot.is_null() { 1 } else { 2 }];
+            inner.extend_from_slice(&lane);
+            inner.extend_from_slice(&n);
+            inner.extend_from_slice(&b(v, "prev"));
+            inner.extend_from_slice(&u32::try_from(b(v, "payload").len()).unwrap().to_be_bytes());
+            inner.extend_from_slice(&b(v, "payload"));
+            if !snapshot.is_null() {
+                for field in ["part", "parts"] {
+                    inner.extend_from_slice(&u16::try_from(snapshot[field].as_u64().unwrap()).unwrap().to_be_bytes());
+                }
+                if let Some(records) = snapshot["coverage"].as_array() {
+                    inner.extend_from_slice(&u32::try_from(records.len()).unwrap().to_be_bytes());
+                    for record in records {
+                        inner.extend_from_slice(&b(record, "membership_id"));
+                        inner.extend_from_slice(&b(record, "lane"));
+                        inner.extend_from_slice(&b(record, "tip"));
+                        let ranges = record["ranges"].as_array().unwrap();
+                        inner.extend_from_slice(&u16::try_from(ranges.len()).unwrap().to_be_bytes());
+                        for range in ranges {
+                            inner.extend_from_slice(&range[0].as_u64().unwrap().to_be_bytes());
+                            inner.extend_from_slice(&range[1].as_u64().unwrap().to_be_bytes());
+                        }
+                    }
+                }
+            }
+            let m = [b"aeyo-cart/2 batch".as_slice(), &vault, &membership, &inner].concat();
+            assert_eq!(hex(&m), s(v, "signed_message"), "{name}");
+            assert_eq!(hex(&sha256(&m)), s(v, "batch_hash"), "{name}");
+            let tag = derived_id("aeyo-cart/2 lane tag", &[vault.clone(), lane, n.to_vec()].concat());
+            assert_eq!(hex(&tag), s(v, "tag"), "{name}");
+            let signature = b(v, "signature");
+            assert!(ed_verify(&b(v, "author_key"), &m, &signature), "{name}");
+
+            let prk = extract(&vault, &b(v, "generation_secret"));
+            let batch_root = expand(&prk, &[b"aeyo-cart/2 batch".as_slice(), &generation.to_be_bytes()].concat(), 32);
+            assert_eq!(hex(&batch_root), s(v, "batch_root"), "{name}");
+            let r = b(v, "r");
+            let header = [&[2u8, 1][..], &vault, &generation.to_be_bytes(), &membership, &tag, &r].concat();
+            assert_eq!(header.len(), 86);
+            let unpadded = (86 + inner.len() + 64 + 16) as u64;
+            assert_eq!(unpadded, v["unpadded_length"].as_u64().unwrap(), "{name}");
+            inner.extend_from_slice(&signature);
+            inner.resize(padme(unpadded) as usize - 86 - 16, 0);
+            let key = expand(&extract(&r, &batch_root), b"aeyo-cart/2 object key", 32);
+            let sealed = [header.clone(), chacha_seal(&key, &[0; 12], &header, &inner)].concat();
+            assert_eq!(hex(&sealed), s(v, "envelope"), "{name}");
+            count += 1;
+        }
+    }
+    assert!(count >= 10, "{count}");
+}
+
+/// `CART.md` §6.2 and §6.3: an entry's bytes rebuilt from its fields, the bytes its actor and its proof sign, its slots
+/// sealed by hand with the spec's `info`, its previous secret and its commitment.
+#[test]
+fn cart_entries_and_slots_from_the_cart_spec_text() {
+    let number = |v: &Value, k: &str| v[k].as_u64().unwrap();
+    let keys = |out: &mut Vec<u8>, v: &Value| {
+        out.push(u8::from(!v.is_null()));
+        if !v.is_null() {
+            out.extend(b(v, "signing"));
+            out.extend(b(v, "hpke"));
+        }
+    };
+    let mut count = 0;
+    for v in load("cart-entry.json")["vectors"].as_array().unwrap() {
+        if v["op"] != "entry" {
+            continue;
+        }
+        let name = s(v, "name");
+        let f = &v["fields"];
+        let (kind, generation) = (number(f, "kind"), u32::try_from(number(f, "generation")).unwrap());
+        let vault = b(f, "vault_id");
+
+        let mut head = vec![2, kind as u8];
+        head.extend(&vault);
+        head.extend(number(f, "index").to_be_bytes());
+        head.extend(b(f, "prev"));
+        head.extend(generation.to_be_bytes());
+        head.push(number(f, "actor") as u8);
+        head.extend(b(f, "actor_id"));
+        head.extend(number(f, "floor").to_be_bytes());
+        head.extend(b(f, "commitment"));
+        keys(&mut head, &f["added_member"]);
+        let invite = &f["added_invite"];
+        head.push(u8::from(!invite.is_null()));
+        if !invite.is_null() {
+            head.push(number(invite, "kind") as u8);
+            head.extend(number(invite, "not_after").to_be_bytes());
+            head.push(number(invite, "uses") as u8);
+            for field in ["signing", "hpke", "snapshot"] {
+                head.extend(b(invite, field));
+            }
+        }
+        keys(&mut head, &f["new_keys"]);
+        for list in ["removed_members", "removed_invites"] {
+            let ids = f[list].as_array().unwrap();
+            head.push(ids.len() as u8);
+            for id in ids {
+                head.extend(unhex(id.as_str().unwrap()));
+            }
+        }
+
+        let erase = kind == 5 && v["slots"].as_array().unwrap().is_empty();
+        let new_generation = match kind {
+            1 => 1,
+            _ if erase => generation,
+            _ => generation + 1,
+        };
+        let mut through_slots = head.clone();
+        let slots = v["slots"].as_array().unwrap();
+        through_slots.push(slots.len() as u8);
+        for (slot, seal) in slots.iter().zip(v["slot_seals"].as_array().unwrap()) {
+            let label = b(slot, "label");
+            assert_eq!(hex(&label), s(seal, "label"), "{name}");
+            let info = [
+                b"aeyo-cart/2 slot".as_slice(),
+                &vault,
+                &number(f, "index").to_be_bytes(),
+                &new_generation.to_be_bytes(),
+                &label,
+            ]
+            .concat();
+            let (enc, ct) = hpke_seal(&b(seal, "pk"), &info, &head, &b(v, "secret"), &b(seal, "ikm_e"), None);
+            assert_eq!((hex(&enc), hex(&ct)), (s(slot, "enc").into(), s(slot, "ciphertext").into()), "{name}");
+            for part in [label, enc, ct] {
+                through_slots.extend(part);
+            }
+        }
+
+        if !erase {
+            let prk = extract(&vault, &b(v, "secret"));
+            let lab = |l: &str| [l.as_bytes(), &new_generation.to_be_bytes()].concat();
+            assert_eq!(hex(&expand(&prk, &lab("aeyo-cart/2 commitment"), 32)), s(f, "commitment"), "{name}");
+            assert_eq!(hex(&expand(&prk, &lab("aeyo-cart/2 log"), 32)), s(v, "log_root"), "{name}");
+        }
+        let mut through_previous = through_slots.clone();
+        if let Some(previous) = v["previous_secret"].as_str() {
+            let key = expand(&b(v, "log_root"), b"aeyo-cart/2 log previous secret", 32);
+            let sealed = chacha_seal(&key, &[0; 12], &through_slots, &b(v, "previous_secret_plain"));
+            assert_eq!(hex(&sealed), previous, "{name}");
+            through_previous.extend(sealed);
+        }
+        let mut through_proof = through_previous.clone();
+        if let Some(proof) = v["proof"].as_str() {
+            let label: &[u8] = if kind == 3 { b"aeyo-cart/2 member proof" } else { b"aeyo-cart/2 key proof" };
+            let message = [label, &through_previous].concat();
+            assert_eq!(hex(&message), s(v, "proof_message"), "{name}");
+            assert!(ed_verify(&b(v, "proof_signer"), &message, &unhex(proof)), "{name}");
+            through_proof.extend(unhex(proof));
+        }
+        let message = [b"aeyo-cart/2 log".as_slice(), &through_proof].concat();
+        assert_eq!(hex(&message), s(v, "signed_message"), "{name}");
+        let signature = b(v, "signature");
+        assert!(ed_verify(&b(v, "signer"), &message, &signature), "{name}");
+        let entry = [through_proof, signature].concat();
+        assert_eq!(hex(&entry), s(v, "entry"), "{name}");
+        assert_eq!(hex(&sha256(&entry)), s(v, "hash"), "{name}");
+        count += 1;
+    }
+    assert_eq!(count, 14);
+}

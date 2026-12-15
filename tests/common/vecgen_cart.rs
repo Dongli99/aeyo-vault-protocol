@@ -564,11 +564,14 @@ fn link_vectors() -> Value {
 }
 
 pub fn all() -> Vec<(&'static str, Value)> {
-    vec![
+    let mut files = vec![
         ("cart-keys.json", keys_vectors()),
         ("cart-generation.json", generation_vectors()),
         ("cart-root.json", root_vectors()),
         ("cart-request.json", request_vectors()),
         ("cart-link.json", link_vectors()),
-    ]
+    ];
+    files.extend(super::vecgen_cart_envelope::all());
+    files.extend(super::vecgen_cart_log::all());
+    files
 }

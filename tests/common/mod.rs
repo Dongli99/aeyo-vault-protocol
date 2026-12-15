@@ -31,6 +31,8 @@ pub fn s<'a>(v: &'a Value, key: &str) -> &'a str {
 }
 pub mod vecgen;
 pub mod vecgen_cart;
+pub mod vecgen_cart_envelope;
+pub mod vecgen_cart_log;
 pub mod vecgen_log;
 pub mod vecgen_wire;
 

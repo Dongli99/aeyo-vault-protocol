@@ -6,16 +6,20 @@ use aeyo_vault::{
     Error,
     cart::{
         entry::{Actor as CartActor, Entry as CartEntry, Head, Invite, InviteKind, Keys, Kind, Slot},
+        envelope::{self, Batch, Lookup, Verdict},
         ids,
         keys::{self, AccountRoot, InviteKeys, InviteSecret, JoinValue, MemberKeys},
         link::{LINK_MAX, LINK_PREFIX, Link},
         request::{self, Auth},
+        slot::Reader,
+        snapshot::{Coverage, LaneCoverage, Range, Snapshot},
     },
     derive::GenerationKeys,
-    entry::{Actor, Entry},
+    entry::{Actor, Entry, ParseError},
+    envelope as format_1,
     vectors::cart as raw,
 };
-use common::{hex, vecgen::seed, vecgen_cart::root_cases};
+use common::{hex, load, unhex, unhex_n, vecgen::seed, vecgen_cart::root_cases};
 
 fn root(label: &str) -> AccountRoot {
     AccountRoot::derive(&GenerationKeys::from_secret(&seed("cart private vault id"), 1, &seed(label)))
@@ -143,6 +147,8 @@ fn no_type_that_holds_a_secret_prints_it() {
         *generation.commit(),
     ];
     let shown = [
+        format!("{:?}", Reader::member([1; 16], &member)),
+        format!("{:?}", Reader::invite(&[1; 16], &invite).holding(&generation)),
         format!("{a:?}"),
         format!("{j:?}"),
         format!("{member:?}"),
@@ -212,4 +218,49 @@ fn an_entry_has_the_size_the_spec_names() {
     assert_eq!(size(&entry_of(Kind::Leave, 0, 1, 3)), 205 + 3 * 16);
     assert!(size(&entry_of(Kind::Join, 32, 0, 1)) <= 4096);
     assert_eq!(size(&entry_of(Kind::Join, 33, 0, 1)), 3453 + 96, "one more seat");
+}
+
+/// Every format 2 label starts `aeyo-cart/2 ` and every format byte is 2, so no format 1 input is a format 2 input: an
+/// envelope of either is held by the other, and an entry of either is of an unknown version to the other.
+#[test]
+fn no_format_1_input_is_a_format_2_input() {
+    let first = |file: &str, field: &str| unhex(load(file)["vectors"][0][field].as_str().unwrap());
+    let (old_envelope, new_envelope) = (first("envelope.json", "envelope"), first("cart-envelope.json", "envelope"));
+    let held = Verdict::Hold(format_1::Hold::UnknownFormatVersion);
+    let vault_of = |file: &str| unhex_n::<16>(load(file)["vectors"][0]["vault_id"].as_str().unwrap());
+    let got = envelope::open_batch(&old_envelope, &vault_of("envelope.json"), |_| Lookup::Unreachable, |_| None);
+    assert_eq!(got, held, "a format 1 envelope to format 2");
+    let got = format_1::open_batch(&new_envelope, &vault_of("cart-envelope.json"), |_| format_1::Lookup::Unreachable);
+    assert_eq!(got, format_1::Verdict::Hold(format_1::Hold::UnknownFormatVersion), "a format 2 envelope to format 1");
+
+    let old_entry = first("entry.json", "entry");
+    assert_eq!(CartEntry::parse(&old_entry), Err(Error::EntryUnknownVersion), "a format 1 entry to format 2");
+    let new_entry = first("cart-entry.json", "entry");
+    assert_eq!(Entry::parse(&new_entry), Err(ParseError::UnknownVersion), "a format 2 entry to format 1");
+}
+
+/// A record's ranges are counted in a `u16`; a writer refuses more, and draws nothing.
+#[test]
+fn coverage_of_more_ranges_than_it_can_count_is_refused() {
+    let member = MemberKeys::derive(&JoinValue::restore(&[1; 32]), &AccountRoot::restore(&[2; 32]));
+    let keys = raw::generation_keys(&[3; 16], 1, &[4; 32]);
+    let ranges = |count: u64| (0..count).map(|i| Range { first: 2 * i + 1, last: 2 * i + 1 }).collect();
+    let seal = |count: u64, rng: &mut common::Script| {
+        let coverage = Coverage {
+            lanes: vec![LaneCoverage { membership_id: [5; 16], lane: [6; 16], tip: [7; 32], ranges: ranges(count) }],
+        };
+        let snapshot = Snapshot { part: 1, parts: 1, coverage: Some(coverage) };
+        let batch = Batch {
+            vault_id: [3; 16],
+            membership_id: [5; 16],
+            lane: [6; 16],
+            n: 2,
+            prev: [8; 32],
+            payload: b"",
+            snapshot: Some(&snapshot),
+        };
+        envelope::seal_batch(&batch, &keys, &member, rng)
+    };
+    assert!(seal(65535, &mut common::Script::one(&[9; 32])).is_ok());
+    assert_eq!(seal(65536, &mut common::Script::new([])), Err(Error::CoverageTooLarge));
 }

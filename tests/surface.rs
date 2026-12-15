@@ -24,7 +24,12 @@ use aeyo_vault::{
 };
 use rand_core::CryptoRng;
 
-pub fn everything_a_device_does(rng: &mut impl CryptoRng, p256: &[u8; 65], keys: &GenerationKeys) {
+pub fn everything_a_device_does(
+    rng: &mut impl CryptoRng,
+    p256: &[u8; 65],
+    keys: &GenerationKeys,
+    cart_keys: &cart::derive::GenerationKeys,
+) {
     let code = Code::generate(rng);
     let derived = code.derive();
     let me = NewDevice::generate(p256, rng).unwrap();
@@ -77,6 +82,29 @@ pub fn everything_a_device_does(rng: &mut impl CryptoRng, p256: &[u8; 65], keys:
     };
     let _text = link.text().map(|text| Link::parse_text(&text));
     let _bytes = Link::parse(&[]);
+
+    // Format 2's envelope and log bytes: what a device reads and writes, under keys it was given.
+    let generation: &cart::derive::GenerationKeys = cart_keys;
+    let snapshot = cart::snapshot::Snapshot { part: 1, parts: 2, coverage: None };
+    let batch = cart::envelope::Batch {
+        vault_id: vault,
+        membership_id: id,
+        lane: [0; 16],
+        n: 1,
+        prev: [0; 32],
+        payload: b"",
+        snapshot: Some(&snapshot),
+    };
+    let _sealed = cart::envelope::seal_batch(&batch, generation, &member, rng);
+    let lookup = cart::envelope::Lookup::Unreachable;
+    let _opened = cart::envelope::open_batch(&[], &vault, |_| lookup, |_| None);
+    let parsed = cart::entry::Entry::parse(&[]).map(|e| {
+        let _checked = (e.verify_signature(member.signing_public()), e.verify_proof(), e.hash(), e.signed_message());
+        (e.encode(), e.new_generation(), e.is_erase())
+    });
+    let _founder = (parsed, cart::request::genesis_signer(&[]));
+    let _reader = (cart::slot::Reader::member(id, &member), cart::slot::Reader::invite(&vault, &invite));
+    let _walked = cart::slot::walk_back(generation, &[], &[]);
 }
 "#;
 
@@ -135,6 +163,39 @@ const CLOSED: &[(&str, &str, &str)] = &[
         "AccountRoot",
     ),
     ("the cart's test tools", "pub fn f() { let _ = aeyo_vault::vectors::cart::member_secrets; }", "vectors"),
+    ("the cart's slot sealer", "pub fn f() { let _ = aeyo_vault::cart::slot::seal_slots; }", "seal_slots"),
+    (
+        "the cart's previous secret sealer",
+        "pub fn f() { let _ = aeyo_vault::cart::slot::seal_previous_secret; }",
+        "seal_previous_secret",
+    ),
+    (
+        "the cart's entry secrets opener",
+        "pub fn f() { let _ = aeyo_vault::cart::slot::open_entry_secrets; }",
+        "open_entry_secrets",
+    ),
+    (
+        "the cart's slot recipient",
+        "pub fn f() { let _: Option<aeyo_vault::cart::slot::Recipient> = None; }",
+        "Recipient",
+    ),
+    ("signing a cart entry", "pub fn f() { let _ = aeyo_vault::cart::entry::Entry::sign_member; }", "sign_member"),
+    (
+        "signing a cart entry as an invite",
+        "pub fn f() { let _ = aeyo_vault::cart::entry::Entry::sign_invite; }",
+        "sign_invite",
+    ),
+    ("proving a cart entry", "pub fn f() { let _ = aeyo_vault::cart::entry::Entry::prove; }", "prove"),
+    (
+        "a cart Reader's HPKE secret field",
+        "pub fn f(r: &aeyo_vault::cart::slot::Reader) -> [u8; 32] { r.hpke_secret }",
+        "hpke_secret",
+    ),
+    (
+        "a cart EntrySecrets' keys field",
+        "pub fn f(s: &aeyo_vault::cart::slot::EntrySecrets) { let _ = &s.new_keys; }",
+        "new_keys",
+    ),
     ("the aead module", "pub fn f() { let _ = aeyo_vault::aead::seal_object; }", "aead"),
     ("the hpke_seal module", "pub fn f() { let _ = aeyo_vault::hpke_seal::derive_keypair; }", "hpke_seal"),
     ("the eddsa module", "pub fn f() { let _ = aeyo_vault::eddsa::sign; }", "eddsa"),

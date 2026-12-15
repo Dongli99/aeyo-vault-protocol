@@ -49,6 +49,12 @@ second implementation, such as the vault service, can be held to the same ones. 
 | `cart-root.json` | `cart-root` | §4.3: the generation the latest root entry starts, over version 1 logs, one per rule and its negatives |
 | `cart-request.json` | `cart-request` | §9.2: signed bytes, `Aeyo-Auth` for each authoriser, verification and each refusal |
 | `cart-link.json` | `cart-link` | §7.4: the link and its text, at its longest, a name cut, and each thing a writer or reader refuses |
+| `cart-envelope.json` | `cart-envelope` | §5: envelopes end to end, and each refusal and hold, the lane seen under another membership included |
+| `cart-snapshot.json` | `cart-snapshot` | §5.4: snapshot parts and coverage, end to end, each coverage and part refusal of a reader, and each of a writer |
+| `cart-envelope-seal.json` | `cart-envelope-seal` | §5: the writer's refusals at seal, the 16 MiB boundary, and a reseal under a later generation after a re-key |
+| `cart-entry.json` | `cart-entry` | §6.2: an entry of each kind, end to end: fields, slots, sealed previous secret, proof, signature, hash; verification under a key; and the key `POST /v2/carts` reads from a genesis |
+| `cart-entry-parse.json` | `cart-entry-parse` | §6.2: each thing a reader refuses as an entry, whatever its log says |
+| `cart-slot.json` | `cart-slot` | §6.3: slots in label order, an entry's secrets opened and checked against its commitments, and the walk back |
 
 **Two conventions.** An X25519 secret is given as RFC 7748 §5 clamps it; RFC 9180 Appendix A lists the same scalar
 before clamping, and the two behave the same in X25519. A signature is the 64 bytes `r ‖ s`.
