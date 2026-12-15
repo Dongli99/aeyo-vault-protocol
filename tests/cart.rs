@@ -328,3 +328,44 @@ fn a_link_cannot_carry_a_foreign_anchor() {
     assert_eq!(link(&mixed.entry.encode(), &cast.invite_link.s), Err(Error::LinkNotItsInvite));
     assert!(link(&bytes[1][1..], &cast.invite_link.s).is_err(), "bytes that are no entry");
 }
+
+#[test]
+fn a_lanes_numbers_are_its_ranges_and_its_holes_are_what_lies_below_its_highest() {
+    use aeyo_vault::cart::snapshot::{holes, ranges};
+    let r = |first, last| Range { first, last };
+    assert_eq!(ranges([5, 1, 2, 2, 0, 4, 9]), vec![r(1, 2), r(4, 5), r(9, 9)], "sorted, merged, 0 left out");
+    assert_eq!(ranges([]), vec![]);
+    // What `ranges` gives is a coverage §5.4's checks accept: the sealer refuses one that breaks them.
+    let member = MemberKeys::derive(&JoinValue::restore(&[1; 32]), &AccountRoot::restore(&[2; 32]));
+    let keys = raw::generation_keys(&[3; 16], 1, &[4; 32]);
+    let seal = |ranges: Vec<Range>| {
+        let coverage =
+            Coverage { lanes: vec![LaneCoverage { membership_id: [5; 16], lane: [6; 16], tip: [7; 32], ranges }] };
+        let snapshot = Snapshot { part: 1, parts: 1, coverage: Some(coverage) };
+        let batch = Batch {
+            vault_id: [3; 16],
+            membership_id: [5; 16],
+            lane: [6; 16],
+            n: 2,
+            prev: [8; 32],
+            payload: b"",
+            snapshot: Some(&snapshot),
+        };
+        envelope::seal_batch(&batch, &keys, &member, &mut common::Script::one(&[9; 32]))
+    };
+    assert!(seal(ranges([9, 1, 5, 2, 4, 4])).is_ok());
+    assert_eq!(
+        seal(vec![r(1, 2), r(3, 3)]),
+        Err(Error::CoverageRangeOrder),
+        "the control: touching ranges are refused"
+    );
+
+    assert_eq!(holes(&[]), vec![], "a lane with nothing held has no hole: nothing names a number yet");
+    assert_eq!(holes(&ranges([1, 2, 3])), vec![]);
+    assert_eq!(holes(&ranges([3])), vec![r(1, 2)], "everything below the first held");
+    assert_eq!(holes(&ranges([1, 2, 4, 5, 9])), vec![r(3, 3), r(6, 8)]);
+    // A coverage and applied numbers together, overlapping and out of order: what a floored reader holds.
+    assert_eq!(holes(&[r(7, 7), r(1, 5), r(3, 4), r(6, 6)]), vec![], "covered 1 to 5, then 6 and 7 applied");
+    assert_eq!(holes(&[r(8, 8), r(1, 5)]), vec![r(6, 7)]);
+    assert_eq!(holes(&[r(u64::MAX, u64::MAX), r(1, 1)]), vec![r(2, u64::MAX - 1)], "the last number overflows nothing");
+}

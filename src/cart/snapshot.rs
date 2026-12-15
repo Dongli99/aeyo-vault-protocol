@@ -11,6 +11,37 @@ pub struct Range {
     pub last: u64,
 }
 
+/// §5.4: a set of batch numbers as a lane's ranges: ascending, neither overlapping nor touching, so one set has one list.
+/// The numbers may come in any order and more than once; 0 is no batch number, and is left out.
+pub fn ranges(numbers: impl IntoIterator<Item = u64>) -> Vec<Range> {
+    let numbers: BTreeSet<u64> = numbers.into_iter().filter(|&n| n > 0).collect();
+    let mut out: Vec<Range> = vec![];
+    for n in numbers {
+        match out.last_mut() {
+            Some(r) if r.last + 1 == n => r.last = n,
+            _ => out.push(Range { first: n, last: n }),
+        }
+    }
+    out
+}
+
+/// §5.3, §5.4: **the holes of a lane,** the numbers from 1 up to the highest it holds that it does not hold, as ranges,
+/// ascending. `held` is everything a reader holds of the lane, in any order and overlapping or not: the numbers it has
+/// applied (each a range of one) and a snapshot's coverage. A number above the highest held is no hole: nothing names it
+/// yet. A gap is filled by a lookup of a hole's numbers (§9.3); a covered number is never missing (§8).
+pub fn holes(held: &[Range]) -> Vec<Range> {
+    let mut spans: Vec<Range> = held.iter().copied().filter(|r| r.first >= 1 && r.first <= r.last).collect();
+    spans.sort_by_key(|r| r.first);
+    let (mut out, mut next) = (vec![], 1u64);
+    for r in spans {
+        if r.first > next {
+            out.push(Range { first: next, last: r.first - 1 });
+        }
+        next = next.max(r.last.saturating_add(1));
+    }
+    out
+}
+
 /// One lane's record: who wrote it, its tip batch's hash, and the ranges of numbers applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaneCoverage {
