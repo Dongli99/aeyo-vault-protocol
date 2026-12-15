@@ -375,14 +375,15 @@ fn moved(state: &State, index: u64, prev: &[u8]) -> Option<Reject> {
     (prev != state.head_hash).then_some(Reject::Moved(Moved::PrevNotHead))
 }
 
-/// §6.4: what the service answers to an entry posted by `party`, as `Ok` with the parsed entry when it appends it.
+/// §6.4: what the service answers to an entry posted by `party`, as `Ok` with the parsed entry and the log's state
+/// after it when it appends it, so that a service holds that state and need not fold the log again.
 /// `code_key_held` is the service's own fact, that some vault holds a code's public key R.
 pub fn service_verdict(
     state: &State,
     bytes: &[u8],
     party: &Party,
     code_key_held: &dyn Fn(&[u8; 32]) -> bool,
-) -> Result<Entry, Reject> {
+) -> Result<(Entry, State), Reject> {
     if let Some(r) = gone(state) {
         return Err(r);
     }
@@ -395,18 +396,6 @@ pub fn service_verdict(
     }
     let entry = Entry::parse(bytes).map_err(|e| invalid(Invalid::Malformed(e)))?;
     check(state, &entry, party, code_key_held, true)?;
-    Ok(entry)
-}
-
-/// `service_verdict`, with the log's state after the entry it accepts, so that a service holds that state and need not
-/// fold the log again for it.
-pub fn service_accept(
-    state: &State,
-    bytes: &[u8],
-    party: &Party,
-    code_key_held: &dyn Fn(&[u8; 32]) -> bool,
-) -> Result<(Entry, State), Reject> {
-    let entry = service_verdict(state, bytes, party, code_key_held)?;
     let next = state.apply(&entry, bytes);
     Ok((entry, next))
 }
@@ -417,7 +406,7 @@ pub fn genesis_verdict(
     bytes: &[u8],
     party: &Party,
     code_key_held: &dyn Fn(&[u8; 32]) -> bool,
-) -> Result<Entry, Reject> {
+) -> Result<(Entry, State), Reject> {
     let entry = Entry::parse(bytes).map_err(|e| invalid(Invalid::Malformed(e)))?;
     service_verdict(&State::new(entry.head.vault_id), bytes, party, code_key_held)
 }

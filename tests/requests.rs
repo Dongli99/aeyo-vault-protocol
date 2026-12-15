@@ -107,7 +107,7 @@ fn a_genesis_is_judged_as_every_entry_is_on_the_empty_log_of_its_own_vault() {
     let w = world();
     let genesis = &w.chain.bytes[0];
     let none = |_: &[u8; 32]| false;
-    let entry = log::genesis_verdict(genesis, &Party::Code, &none).unwrap();
+    let (entry, _) = log::genesis_verdict(genesis, &Party::Code, &none).unwrap();
     assert_eq!(entry, Entry::parse(genesis).unwrap());
 
     // Each refusal is `service_verdict`'s on the empty log, in its order.

@@ -598,7 +598,8 @@ fn standing(invite: &InviteRecord, now: Option<u64>) -> Standing {
     }
 }
 
-/// §6.4: what the service answers to an entry posted by `party`, as `Ok` with the parsed entry when it appends it.
+/// §6.4: what the service answers to an entry posted by `party`, as `Ok` with the parsed entry and the log's state
+/// after it when it appends it, so that a service holds that state and need not fold the log again.
 /// `state` is `None` for a genesis, which arrives only through `POST /v2/carts`; a vault that already holds one is
 /// given its state, and answers `409`. `now` is the service's time in milliseconds, `arrival` the highest arrival
 /// sequence it has stored for the vault.
@@ -608,7 +609,7 @@ pub fn service_verdict(
     party: &Actor,
     now: u64,
     arrival: u64,
-) -> Result<Entry, Reject> {
+) -> Result<(Entry, State), Reject> {
     if let Some(state) = state {
         if state.erased {
             return Err(Reject::Erased);
@@ -630,23 +631,7 @@ pub fn service_verdict(
         None => return Err(Reject::Invalid(Invalid::KindNotExpected)),
     };
     check(state, &entry, party, Some(&Service { now, arrival }))?;
-    Ok(entry)
-}
-
-/// `service_verdict`, with the log's state after the entry it accepts, so that a service holds that state and need not
-/// fold the log again for it.
-pub fn service_accept(
-    state: Option<&State>,
-    bytes: &[u8],
-    party: &Actor,
-    now: u64,
-    arrival: u64,
-) -> Result<(Entry, State), Reject> {
-    let entry = service_verdict(state, bytes, party, now, arrival)?;
-    let next = match state {
-        Some(state) => state.apply(&entry, bytes),
-        None => State::new(entry.head.vault_id).apply(&entry, bytes),
-    };
+    let next = state.apply(&entry, bytes);
     Ok((entry, next))
 }
 

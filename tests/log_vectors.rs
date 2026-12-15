@@ -75,7 +75,8 @@ fn state_at(log_name: &str, applied: usize) -> State {
     let mut st = tools::empty_state(unhex_n(s(l, "vault_id")));
     for bytes in l["entries"].as_array().unwrap().iter().take(applied) {
         let bytes = unhex(bytes.as_str().unwrap());
-        let entry = log::service_verdict(&st, &bytes, &actor_party(&bytes), &|_| false).expect("the log's own entries");
+        let (entry, _) =
+            log::service_verdict(&st, &bytes, &actor_party(&bytes), &|_| false).expect("the log's own entries");
         st = tools::apply(&st, &entry, &bytes);
     }
     st
@@ -229,7 +230,7 @@ fn log() {
         if let Some(states) = v["states"].as_array() {
             let mut st = tools::empty_state(vault_id);
             for (i, bytes) in entries.iter().enumerate() {
-                let entry = log::service_verdict(&st, bytes, &actor_party(bytes), &|_| false).unwrap();
+                let (entry, _) = log::service_verdict(&st, bytes, &actor_party(bytes), &|_| false).unwrap();
                 st = tools::apply(&st, &entry, bytes);
                 assert_eq!(state_json(&st), states[i], "{name}: state after entry {i}");
             }
