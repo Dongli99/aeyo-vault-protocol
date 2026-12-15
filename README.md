@@ -32,10 +32,12 @@ repo holds the part a privacy claim cannot be checked without:
   the private vault generation the account's root comes from (`cart::keys::root_generation`); the sealed batch envelope
   of §5, snapshot parts and coverage included (`cart::envelope`, `cart::snapshot`); the bytes of §6.2's entry, its hash,
   and its proof and signature verified under a key given (`cart::entry`); slots, the previous secret and the walk back of
-  §6.3 (`cart::slot`); the request signature of §9.2, with the key a genesis body adds (`cart::request`); and the link
-  and QR code text of §7.4 (`cart::link`). It does not yet have the log's rules (the fold, §6.4's service verdict,
-  §6.5's member verdict and the drop rules), the writer, or the procedures of §7 that use them; until then nothing in a
-  build that ships signs or seals an entry.
+  §6.3 (`cart::slot`); the log's rules (`cart::log`): the log as state, folded only from an anchor (a founder's genesis,
+  a member's last applied entry, a joiner's invite or a crosser's mark), §6.1's drop rules, §6.4's service verdict,
+  §6.5's member verdict and a removed member's check of its own removal; the request signature of §9.2, with the key a
+  genesis body adds (`cart::request`); and the link and QR code text of §7.4 (`cart::link`). It does not yet have the
+  log's writer, the opened log that gives a member its generations' keys, or the procedures of §7 that use them; until
+  then nothing in a build that ships signs or seals an entry.
 
 ⚠️ **Everything in this repo is meant to be published.** The spec was accepted on 2026-10-29, and the repo becomes public when it is released.
 So every file added here is written to be read by anyone:
