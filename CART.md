@@ -295,12 +295,14 @@ log, and gets no slot after.
 | Last use | join | the used one | the used one |
 | Revocation, by any member | rotate | the revoked one | the revoked one |
 | Expiry | rotate | the expired one | the same |
-| Removal of a member | remove | all | all |
+| Removal of a member | remove | all | kept, unless it removes the founding membership: then all |
 | Leave | leave | all | kept (the erase drops all) |
 | Re-key | re-key | all | kept |
 | Own account already seated (§7.5) | rotate | none | its own |
 
-*All* is every seated invite of that kind, expired ones included. A leave or a re-key never drops a crossover invite.
+*All* is every seated invite of that kind, expired ones included. A leave, a re-key, or a removal that keeps the
+founding membership never drops a crossover invite: the founding membership is the only one whose devices ever held
+another member's crossover secret (§7.3), so only its removal drops them.
 
 **Expiry:** a member that sees an invite still in the log past `not_after` by attested time (`SPEC.md` §9) drops it before
 sealing anything new. A join's expiry stays the service's to check (§12, limit 3), so until the drop a dishonest service
@@ -537,7 +539,7 @@ last member's leave is the erase, which drops every batch** (§7.8), so it compl
 after a `409`. **The first remaining member to apply a leave writes a rotate** before sealing anything new, unless a
 generation-starting entry already follows it, since the leaver drew the leave's generation (`SPEC.md` §6.7 step 5).
 
-**Remove** (owner authentication): removes the memberships chosen and every invite. **On `409`** the writer re-signs,
+**Remove** (owner authentication): removes the memberships chosen and every invite the drop rules name (§6.1). **On `409`** the writer re-signs,
 removing only whom the person chose, those still present; a membership that joined meanwhile stays, and is shown. **In the
 same act the remover uploads the delete of each removed member's name object.** A crash between them leaves a name object
 no reader shows (names are read from current members): accepted. A removed account's devices verify removal from the clear
@@ -692,7 +694,7 @@ crossover `not_after`, a value.
 | F12 | Join expiry, caps and the invite floor's bound: the service's checks only | They stay changeable. |
 | F13 | No extension field | Advisory data rides a batch (`SPEC.md` §5.1). |
 | F14 | `uses` is a checked count; the app writes 1 | A later multi-use invite stops no build. |
-| F15 | Crossover invites only at a vault's opening | They outlive a leave and a re-key: a later one would be a lasting way back in. |
+| F15 | Crossover invites only at a vault's opening | They outlive a leave, a re-key and a removal of anyone but the founding membership: a later one would be a lasting way back in. |
 | F16 | "In already" is a seat, read as the membership | Records show attempts. |
 | F17 | Crossover secrets stored before the first invite; a second genesis writes none | No stranded seat. |
 | F18 | A leave deletes its name, persists, copies, sends, then completes; copy ids from vault and member id | One whole copy. |
