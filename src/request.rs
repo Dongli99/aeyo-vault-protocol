@@ -76,15 +76,28 @@ pub fn signed_bytes(
     device_id: &[u8; 16],
     body: &[u8],
 ) -> Result<Vec<u8>, Error> {
+    signed_layout(b"aeyo-vault/1 request", method, target, vault_id, authoriser.code(), device_id, body)
+}
+
+/// The layout of the signed bytes, which format 2 shares under its own label (`cart::request`).
+pub(crate) fn signed_layout(
+    label: &[u8],
+    method: &str,
+    target: &str,
+    vault_id: &[u8; 16],
+    authoriser: u8,
+    id: &[u8; 16],
+    body: &[u8],
+) -> Result<Vec<u8>, Error> {
     let len = |s: &str| u16::try_from(s.len()).map_err(|_| Error::RequestFieldTooLong);
-    let mut out = b"aeyo-vault/1 request".to_vec();
+    let mut out = label.to_vec();
     out.extend_from_slice(&len(method)?.to_be_bytes());
     out.extend_from_slice(method.as_bytes());
     out.extend_from_slice(&len(target)?.to_be_bytes());
     out.extend_from_slice(target.as_bytes());
     out.extend_from_slice(vault_id);
-    out.push(authoriser.code());
-    out.extend_from_slice(device_id);
+    out.push(authoriser);
+    out.extend_from_slice(id);
     out.extend_from_slice(&hash(body));
     Ok(out)
 }

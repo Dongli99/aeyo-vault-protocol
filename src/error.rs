@@ -111,7 +111,8 @@ pub enum Error {
     RequestFieldTooLong,
     /// §13.2: the key given to verify a request is not the kind its authoriser names.
     AuthoriserKeyMismatch,
-    /// §13.2: an authoriser that is neither `1`, a device, nor `2`, the code.
+    /// §13.2: an authoriser that is neither `1`, a device, nor `2`, the code; `CART.md` §9.2: neither `1`, a
+    /// membership, nor `3`, an invite.
     AuthoriserUnknown,
     /// §13.2: the code's authoriser carries a device id that is not zeros.
     CodeAuthDeviceIdNotZero,
