@@ -93,8 +93,6 @@ fn a_replaced_code_derives_no_current_root() {
     let by = log.by_code();
     log.change(by, None, &[], Some(&new_code));
     let entries: Vec<Entry> = log.chain.bytes.iter().map(|b| Entry::parse(b).unwrap()).collect();
-    assert_eq!(keys::root_generations(&entries), [1, 3, 4]);
-
     // The old code opens the removal's slot, and none after the replacement.
     let opened = |i: usize| {
         let previous = Some(&entries[i - 1].head.commitment);
@@ -108,6 +106,8 @@ fn a_replaced_code_derives_no_current_root() {
     let current = GenerationKeys::from_secret(&entries[0].head.vault_id, g, &secret(&format!("cart root {}", g - 1)));
     assert_eq!(current.commit(), &entries[g as usize - 1].head.commitment);
     assert!(AccountRoot::derive(removal.new_keys()) != AccountRoot::derive(&current), "the old code has the root");
+    // Every root the account has had: genesis's, the removal's and the replacement's.
+    assert_eq!(keys::root_generations(&entries), [1, 3, 4]);
 }
 
 /// The longest link is 207 characters, inside a version-10 QR code at level M (213 bytes).
