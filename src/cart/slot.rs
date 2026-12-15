@@ -104,6 +104,11 @@ impl Reader {
         Reader { label, hpke_secret: keys.0.hpke_secret, hpke_public: keys.0.hpke_public, held: None }
     }
 
+    /// The same reader, holding no generation's keys.
+    pub(crate) fn holding_nothing(self) -> Reader {
+        Reader { held: None, ..self }
+    }
+
     /// The same reader, holding the keys of the generation an entry starts.
     pub fn holding(mut self, keys: &GenerationKeys) -> Reader {
         self.held = Some(keys.clone());
@@ -204,24 +209,27 @@ pub(crate) fn open_entry_secrets(
 
 /// `SPEC.md` §4.2: walks back from keys the device holds. `entries` are the log's, in any order; `commitments[g − 1]` is
 /// generation `g`'s. Returns the keys of every generation below `from`'s, newest first, each checked against its
-/// commitment.
-pub fn walk_back(
+/// commitment; or why it stopped, and the position in `entries` of the entry whose previous secret failed, or
+/// `entries.len()` where no entry starts the generation. The crate's own: a device reads a log with `log::open_log`,
+/// which passes the commitments the log itself gives.
+pub(crate) fn walk_back(
     from: &GenerationKeys,
     entries: &[Entry],
     commitments: &[[u8; 32]],
-) -> Result<Vec<GenerationKeys>, SecretRefusal> {
+) -> Result<Vec<GenerationKeys>, (usize, SecretRefusal)> {
     let commitment_of = |g: u32| (g as usize).checked_sub(1).and_then(|i| commitments.get(i));
     if commitment_of(from.generation) != Some(&from.commit) {
-        return Err(SecretRefusal::SlotCommitmentMismatch);
+        return Err((entries.len(), SecretRefusal::SlotCommitmentMismatch));
     }
     let mut out: Vec<GenerationKeys> = vec![];
     let mut current = from.clone();
     while current.generation > 1 {
-        let entry = entries
+        let at = entries
             .iter()
-            .find(|e| e.previous_secret.is_some() && e.head.generation == current.generation - 1)
-            .ok_or(SecretRefusal::WalkBackEntryMissing)?;
-        current = open_previous_keys(entry, &current, commitment_of(current.generation - 1))?;
+            .position(|e| e.previous_secret.is_some() && e.head.generation == current.generation - 1)
+            .ok_or((entries.len(), SecretRefusal::WalkBackEntryMissing))?;
+        current = open_previous_keys(&entries[at], &current, commitment_of(current.generation - 1))
+            .map_err(|refusal| (at, refusal))?;
         out.push(current.clone());
     }
     Ok(out)

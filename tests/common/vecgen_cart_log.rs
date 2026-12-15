@@ -689,7 +689,7 @@ fn walk_json(
     commitments: &[[u8; 32]],
 ) -> Value {
     let from = raw::generation_keys(vault_id, g, secret);
-    let result = match slot::walk_back(&from, entries, commitments) {
+    let result = match raw::walk_back(&from, entries, commitments) {
         Ok(keys) => json!({ "secrets": keys.iter().map(|k| hex(k.secret())).collect::<Vec<_>>() }),
         Err(why) => json!({ "refuse": format!("{why:?}") }),
     };

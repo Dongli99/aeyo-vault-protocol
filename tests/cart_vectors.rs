@@ -11,7 +11,7 @@ use aeyo_vault::{
         keys::{self, AccountRoot, InviteKeys, InviteSecret, JoinValue, MemberKeys},
         link::Link,
         request::{self, Auth, Authoriser},
-        slot::{self, Reader},
+        slot::Reader,
         snapshot::{Coverage, LaneCoverage, Range, Snapshot},
     },
     derive::GenerationKeys,
@@ -599,7 +599,7 @@ fn slots_previous_secrets_and_walk_back() {
                     .collect();
                 let commitments: Vec<[u8; 32]> =
                     v["commitments"].as_array().unwrap().iter().map(|c| unhex_n(c.as_str().unwrap())).collect();
-                let got = match slot::walk_back(&from, &entries, &commitments) {
+                let got = match raw::walk_back(&from, &entries, &commitments) {
                     Ok(keys) => serde_json::json!({
                         "secrets": keys.iter().map(|k| hex(k.secret())).collect::<Vec<_>>(),
                     }),

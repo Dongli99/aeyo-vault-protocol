@@ -104,7 +104,6 @@ pub fn everything_a_device_does(
     });
     let _founder = (parsed, cart::request::genesis_signer(&[]));
     let _reader = (cart::slot::Reader::member(id, &member), cart::slot::Reader::invite(&vault, &invite));
-    let _walked = cart::slot::walk_back(generation, &[], &[]);
     // Its log: folded only from an anchor, and the two verdicts.
     let anchor = cart::log::Anchor::Invite { index: 1, hash: [0; 32], keys: &invite };
     if let Ok(state) = cart::log::State::fold(vault, &[], &anchor) {

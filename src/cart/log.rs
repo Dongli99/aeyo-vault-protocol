@@ -2,10 +2,12 @@
 //! generation's commitment, every membership and invite the log ever listed, whether the vault's opening is still on,
 //! and whether the log is erased. The service's verdict on an entry (§6.4) and a member's (§6.5) are the same checks
 //! against that state: the service adds what only its clock and its store can tell, a member the secrets it holds.
+//! `open_log` is the fold with what its reader opens.
 
 use crate::{
     Error,
     cart::{
+        derive::GenerationKeys,
         entry::{Actor, Entry, FORMAT_VERSION, Head, InviteKind, Keys, Kind},
         ids,
         keys::{InviteKeys, MemberKeys},
@@ -395,13 +397,7 @@ impl State {
     pub(crate) fn fold_unanchored(vault_id: [u8; 16], entries: &[&[u8]]) -> Result<State, FoldStop> {
         let mut state = State::new(vault_id);
         for (at, bytes) in entries.iter().enumerate() {
-            let entry = member_checks(&state, bytes).map_err(|stop| FoldStop {
-                at,
-                reason: match stop {
-                    Stop::Unknown => StopReason::Unknown,
-                    Stop::Rejected(r) => StopReason::Broken(r),
-                },
-            })?;
+            let entry = fold_step(&state, at, bytes)?;
             state = state.apply(&entry, bytes);
         }
         Ok(state)
@@ -854,6 +850,35 @@ fn member_checks(state: &State, bytes: &[u8]) -> Result<Entry, Stop> {
     Ok(entry)
 }
 
+/// One step of a fold: a member's checks of the entry at `at`.
+fn fold_step(state: &State, at: usize, bytes: &[u8]) -> Result<Entry, FoldStop> {
+    member_checks(state, bytes).map_err(|stop| FoldStop {
+        at,
+        reason: match stop {
+            Stop::Unknown => StopReason::Unknown,
+            Stop::Rejected(r) => StopReason::Broken(r),
+        },
+    })
+}
+
+/// What `reader` opens of an entry that takes the log from `before` to `after`, each secret checked against its
+/// commitment. **A reader holds a slot only where the HPKE key the log lists for its seat after the entry is its own:**
+/// a re-keyed membership keeps its id, so its slots before the re-key are sealed to its old key and those after to its
+/// new one. Where the key is another, nothing is opened, and nothing fails.
+fn open_secrets(
+    before: &State,
+    after: &State,
+    entry: &Entry,
+    reader: &Reader,
+) -> Result<Option<EntrySecrets>, SecretRefusal> {
+    if after.membership(&reader.label).is_some_and(|m| m.key().hpke != reader.hpke_public) {
+        return Ok(None);
+    }
+    // The commitment of the generation the entry closes, which its previous secret must reproduce.
+    let previous = (entry.head.generation as usize).checked_sub(1).and_then(|i| before.commitments.get(i));
+    slot::open_entry_secrets(entry, reader, previous)
+}
+
 /// Why a member does not apply an entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Broken {
@@ -887,16 +912,73 @@ pub fn member_verdict(state: &State, bytes: &[u8], reader: &Reader) -> Outcome {
         Err(Stop::Rejected(r)) => return Outcome::Broken(Broken::Rejected(r)),
     };
     let next = state.apply(&entry, bytes);
-    // A slot is sealed to the key the log lists for its seat. A reader whose key a re-key replaced cannot open one, and
-    // applies the entry with nothing opened, so that it sees the re-key (§7.6).
-    let behind = next.membership(&reader.label).is_some_and(|m| m.key().hpke != reader.hpke_public);
-    // The commitment of the generation the entry closes, which its previous secret must reproduce.
-    let previous = (entry.head.generation as usize).checked_sub(1).and_then(|i| state.commitments.get(i));
-    let opened = if behind { Ok(None) } else { slot::open_entry_secrets(&entry, reader, previous) };
-    match opened {
+    // A reader whose key a re-key replaced applies the entry with nothing opened, so that it sees the re-key (§7.6).
+    match open_secrets(state, &next, &entry, reader) {
         Ok(secrets) => Outcome::Apply { state: Box::new(next), entry: Box::new(entry), secrets: secrets.map(Box::new) },
         Err(e) => Outcome::Broken(Broken::Secret(e)),
     }
+}
+
+/// What a log gives its reader: see `open_log`, which alone makes one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenLog {
+    state: State,
+    keys: Vec<GenerationKeys>,
+}
+
+impl OpenLog {
+    /// The log, folded and held by the anchor.
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    /// Every generation the reader reaches, ascending: the ones its own slots and previous secrets give, and those
+    /// below them by walking back (§4.2). Each secret reproduced its generation's commitment.
+    pub fn keys(&self) -> &[GenerationKeys] {
+        &self.keys
+    }
+}
+
+/// Why a log is not opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenStop {
+    /// The log fails a check that needs no secret, or does not hold the anchor, as `State::fold` stops.
+    Log(FoldStop),
+    /// The reader's slot or a previous secret fails, in entry `at`: a log with such an entry is broken, since the entry
+    /// is the reader's own to open.
+    Secret { at: usize, refusal: SecretRefusal },
+}
+
+/// The one read of what a log gives a holder of a key: a membership by the key the log lists for it now, or an invite.
+/// It is `State::fold`'s checks and anchor, with what the reader opens along the way, and then §4.2's walk back from the
+/// lowest generation it holds, which reaches every generation below. An entry the reader holds no slot in is passed, as
+/// one before a join or after a removal, or one before the reader's membership was re-keyed to its key. **A slot or
+/// previous secret that fails to open or to reproduce its commitment stops the read at its entry.**
+///
+/// `reader`'s own `holding` is ignored: what a log is opened to comes out of the log.
+pub fn open_log(vault_id: [u8; 16], entries: &[&[u8]], anchor: &Anchor, reader: &Reader) -> Result<OpenLog, OpenStop> {
+    let reader = reader.clone().holding_nothing();
+    let (mut state, mut parsed) = (State::new(vault_id), Vec::with_capacity(entries.len()));
+    let mut keys: BTreeMap<u32, GenerationKeys> = BTreeMap::new();
+    for (at, bytes) in entries.iter().enumerate() {
+        let entry = fold_step(&state, at, bytes).map_err(OpenStop::Log)?;
+        let next = state.apply(&entry, bytes);
+        let opened =
+            open_secrets(&state, &next, &entry, &reader).map_err(|refusal| OpenStop::Secret { at, refusal })?;
+        for k in opened.iter().flat_map(|s| std::iter::once(s.new_keys()).chain(s.previous_keys())) {
+            keys.insert(k.generation(), k.clone());
+        }
+        state = next;
+        parsed.push(entry);
+    }
+    state.hold(entries, anchor).map_err(OpenStop::Log)?;
+
+    if let Some(lowest) = keys.values().next().cloned() {
+        let below = slot::walk_back(&lowest, &parsed, &state.commitments)
+            .map_err(|(at, refusal)| OpenStop::Secret { at, refusal })?;
+        keys.extend(below.into_iter().map(|k| (k.generation(), k)));
+    }
+    Ok(OpenLog { state, keys: keys.into_values().collect() })
 }
 
 /// Why a removed member does not take its removal as verified.

@@ -65,6 +65,15 @@ pub mod cart {
         slot::seal_slots(vault_id, index, new_generation, head, secret, &recipients, rng)
     }
 
+    /// §4.2's walk back, against commitments the caller names.
+    pub fn walk_back(
+        from: &GenerationKeys,
+        entries: &[Entry],
+        commitments: &[[u8; 32]],
+    ) -> Result<Vec<GenerationKeys>, SecretRefusal> {
+        slot::walk_back(from, entries, commitments).map_err(|(_, refusal)| refusal)
+    }
+
     /// §6.2's sealed previous secret, under a `log_root` the caller names.
     pub fn seal_previous_secret(log_root: &[u8; 32], aad: &[u8], secret: &[u8; 32]) -> [u8; SEALED_SECRET_LEN] {
         slot::seal_previous_secret(log_root, aad, secret)
