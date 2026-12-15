@@ -65,10 +65,8 @@ impl Link {
     /// Refuses a version other than 2, a body shorter than its fields, and a name that is not 1 to 24 bytes of UTF-8 with
     /// no zero byte. The inviter's name is the rest of the body, so bytes beyond it are a name too long.
     pub fn parse(bytes: &[u8]) -> Result<Link, Error> {
-        match bytes.first() {
-            None => return Err(Error::LinkTruncated),
-            Some(&LINK_VERSION) => {}
-            Some(_) => return Err(Error::LinkUnknownVersion),
+        if bytes.first().is_some_and(|&v| v != LINK_VERSION) {
+            return Err(Error::LinkUnknownVersion);
         }
         let fixed: &[u8; FIXED] = bytes.first_chunk().ok_or(Error::LinkTruncated)?;
         let at = |from: usize, n: usize| &fixed[from..from + n];

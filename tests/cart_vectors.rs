@@ -171,6 +171,7 @@ fn requests() {
                 let result = &v["result"];
                 match Auth::parse(s(&v, "text")) {
                     Ok(a) => {
+                        assert!(result.get("error").is_none(), "{name}: accepted");
                         assert_eq!(u64::from(a.authoriser.code()), number(result, "authoriser"), "{name}");
                         expect(name, result, "principal_id", &a.principal_id);
                     }
