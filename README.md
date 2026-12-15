@@ -31,13 +31,25 @@ repo holds the part a privacy claim cannot be checked without:
   Of format 2 (`CART.md`, a draft), the module `cart` has the keys, ids and derivations of §4, with the rule that names
   the private vault generation the account's root comes from (`cart::keys::root_generation`); the sealed batch envelope
   of §5, snapshot parts and coverage included (`cart::envelope`, `cart::snapshot`); the bytes of §6.2's entry, its hash,
-  and its proof and signature verified under a key given (`cart::entry`); slots, the previous secret and the walk back of
-  §6.3 (`cart::slot`); the log's rules (`cart::log`): the log as state, folded only from an anchor (a founder's genesis,
-  a member's last applied entry, a joiner's invite or a crosser's mark), §6.1's drop rules, §6.4's service verdict,
-  §6.5's member verdict and a removed member's check of its own removal; the request signature of §9.2, with the key a
-  genesis body adds (`cart::request`); and the link and QR code text of §7.4 (`cart::link`). It does not yet have the
-  log's writer, the opened log that gives a member its generations' keys, or the procedures of §7 that use them; until
-  then nothing in a build that ships signs or seals an entry.
+  and its proof and signature verified under a key given (`cart::entry`); slots and the previous secret of §6.3
+  (`cart::slot`); the log (`cart::log`): the log as state, folded only from an anchor (the last entry a member applied, a
+  founder's genesis among them, the member's own key, a joiner's invite or a crosser's mark), §6.1's drop rules, §6.4's
+  service verdict, §6.5's member verdict, a removed member's check of its own removal, and the opened log
+  (`cart::log::open_log`), which gives a member or an invite every generation's keys it reaches, the walk back of §4.2
+  included; the writer of each kind of entry (`cart::writer`), which signs and proves in one step, since a membership's
+  and an invite's keys are software; what a writer decides from the state (`cart::rules`: which memberships a removal
+  removes, whether the writer stops, whether a rotation is due, which invites have expired); the request signature of
+  §9.2, with the key a genesis body adds (`cart::request`); and the link and QR code text of §7.4 (`cart::link`). A
+  build that ships can write, read and seal a cart vault. It does not yet have the procedures of §7 or the service's
+  endpoints. What its types promise, besides the above:
+  - **A log is trusted only from an anchor the device holds.** A `State` comes only from that fold (`open_log` is the same
+    fold, with the generations its reader opens), a member's verdict, or the writer's own entry.
+  - **A key reaches a seal from a checked place only.** The writer finds its actor by key in the state, seals each slot to
+    the key the log lists for the seat after the entry, and takes only the current generation's keys; a batch is sealed
+    only under the keys of its own vault. The walk back, and `GenerationKeys` itself, are the crate's own: a device gets
+    them from the writer, the opened log or a member's verdict.
+  - **A link is made from its invite entry and its secret, or parsed,** so it cannot carry an anchor a joiner refuses.
+  - **A retry shares no draw:** every write draws the new secret and each slot's seed afresh.
 
 ⚠️ **Everything in this repo is meant to be published.** The spec was accepted on 2026-10-29, and the repo becomes public when it is released.
 So every file added here is written to be read by anyone:
