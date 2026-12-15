@@ -48,7 +48,7 @@ cart's contents. The bytes a batch carries stay opaque to the sealing layer.
 | **K1** | **Take the lane as a batch's author.** A batch's author is its 16-byte lane (§5.3) and its number `n`, from 1, contiguous. The merge layer refuses a batch whose own copy of them differs from the envelope's. |
 | **K2** | **Merge by content.** Folding is a join: the same operations, in any order and any number of times, give the same state. So a device that takes a new lane keeps its state, and a snapshot folds over batches already applied. What a snapshot holds beyond the truth cannot be taken out again. |
 | **K3** | **Write its state as a snapshot** (§5.4): every create and every tombstone; whole, the state of every object not deleted, and of every object that crossed out, with its cascade. It MUST drop all group state that compaction may drop. A reader counts no operation of a snapshot as anyone's act. |
-| **K4** | **Say what a tombstone is.** A **crossing** is an object that leaves the cart for another, with its children (its cascade); a delete is not one. A check-off writes no tombstone. A create carries no user text. |
+| **K4** | **Say what a tombstone is.** A **crossing** is an object that leaves the cart for another, with its children (its cascade); neither a delete nor a check-off is one. A create carries no user text. |
 | **K5** | **Record what it has applied:** per lane, the applied batch numbers as ranges, and the tip batch's hash; and keep each applied batch's arrival sequence. |
 | **K6** | **Rebuild in scratch state,** from an earlier snapshot and the batches after it, what a later snapshot should hold, and say whether that snapshot misses or disagrees. |
 | **K7** | **Say when it holds a batch it cannot fold.** |
@@ -571,7 +571,7 @@ membership ever listed, up to the entry that removed it. A removed member loses 
   later as an entry kind (§10.3).
 - **What a snapshot carries:** every create and every tombstone; whole, the state of every object not deleted, and of every
   object that crossed out with its cascade (K3, §12 limit 5). A crossing is an object that leaves the cart for another,
-  with its children; a check-off writes no tombstone.
+  with its children; a check-off is not one.
 
 ## 9. The service's API
 
