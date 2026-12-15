@@ -37,6 +37,7 @@ So every file added here is written to be read by anyone:
 The line between the two halves is a repo boundary, never a filter.
 
 - `SPEC.md`: the protocol, version 1.
+- `CART.md`: the cart vault, format 2: a draft, which no released build writes.
 - `CHECK.md`: how anyone can check, with an intercepting proxy, that what their device sends is ciphertext.
 - `SECURITY.md`: the audits Aeyo knows of, how one is listed, how to review the code with an AI, the range for
   testing, and where to report a problem.
