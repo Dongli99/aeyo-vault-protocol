@@ -1,5 +1,5 @@
 //! Format 2 (`CART.md`): the cart vault, whose members are accounts. Here are its keys (§4), the sealed batch envelope
-//! (§5) with its snapshot parts, the membership log's entry (§6.2), the request signature (§9.2) and the link (§7.4).
+//! (§5) with its snapshot parts, the membership log's entry (§6.2) and its slots (§6.3), the request signature (§9.2) and the link (§7.4).
 //!
 //! **What a device does is public;** the raw derivations are the crate's own, public only behind `vectors`, as format
 //! 1's are. Format 2 shares format 1's primitives and no label: every label of this module starts `"aeyo-cart/2 "`.
@@ -12,4 +12,5 @@ pub mod ids;
 pub mod keys;
 pub mod link;
 pub mod request;
+pub mod slot;
 pub mod snapshot;

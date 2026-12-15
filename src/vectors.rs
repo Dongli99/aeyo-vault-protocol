@@ -15,13 +15,48 @@ use crate::{
 };
 use rand_core::CryptoRng;
 
-/// Format 2's raw derivations (`CART.md` §4), the secrets of its keys, and its entry's signing calls.
+/// Format 2's raw derivations (`CART.md` §4), the secrets of its keys, and what its log's writer will call.
 pub mod cart {
-    use crate::cart::{
-        derive::{self, GenerationKeys},
-        entry::Entry,
-        keys::{InviteKeys, MemberKeys},
+    use super::Recipient;
+    use crate::{
+        Error,
+        cart::{
+            derive::{self, GenerationKeys},
+            entry::{Entry, SEALED_SECRET_LEN, Slot},
+            keys::{InviteKeys, MemberKeys},
+            slot::{self, EntrySecrets, Reader, SecretRefusal},
+        },
     };
+    use rand_core::CryptoRng;
+
+    /// §6.3's slots, sealed to keys given as bytes.
+    pub fn seal_slots(
+        vault_id: &[u8; 16],
+        index: u64,
+        new_generation: u32,
+        head: &[u8],
+        secret: &[u8; 32],
+        recipients: &[Recipient],
+        rng: &mut impl CryptoRng,
+    ) -> Result<Vec<Slot>, Error> {
+        let recipients: Vec<slot::Recipient> =
+            recipients.iter().map(|r| slot::Recipient { label: r.label, pk: r.pk }).collect();
+        slot::seal_slots(vault_id, index, new_generation, head, secret, &recipients, rng)
+    }
+
+    /// §6.2's sealed previous secret, under a `log_root` the caller names.
+    pub fn seal_previous_secret(log_root: &[u8; 32], aad: &[u8], secret: &[u8; 32]) -> [u8; SEALED_SECRET_LEN] {
+        slot::seal_previous_secret(log_root, aad, secret)
+    }
+
+    /// §6.3's opening of an entry's secrets, with the commitment the caller names for the previous generation.
+    pub fn open_entry_secrets(
+        entry: &Entry,
+        reader: &Reader,
+        previous_commitment: Option<&[u8; 32]>,
+    ) -> Result<Option<EntrySecrets>, SecretRefusal> {
+        slot::open_entry_secrets(entry, reader, previous_commitment)
+    }
 
     /// §6.2's proof of a join or a re-key, under a key given; nothing for the other kinds. Before the signature.
     pub fn prove(entry: &mut Entry, keys: &MemberKeys) {

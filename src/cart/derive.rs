@@ -3,7 +3,6 @@
 //! the salt is the cart vault's id.
 //!
 //! The envelope (§5) and the log (§6) are their callers in a build that ships; `vectors` exposes them for the tests.
-//! `previous_secret_key` and `slot_info` await the log.
 #![cfg_attr(not(feature = "vectors"), allow(dead_code))]
 
 use crate::derive::{expand32, hkdf_extract, labelled};
