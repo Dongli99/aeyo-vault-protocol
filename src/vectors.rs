@@ -15,6 +15,41 @@ use crate::{
 };
 use rand_core::CryptoRng;
 
+/// Format 2's raw derivations (`CART.md` §4), and the secrets of its keys.
+pub mod cart {
+    use crate::cart::{
+        derive::{self, GenerationKeys},
+        keys::{InviteKeys, MemberKeys},
+    };
+
+    /// §4.5's keys of one generation, from a secret the test names.
+    pub fn generation_keys(vault_id: &[u8; 16], generation: u32, secret: &[u8; 32]) -> GenerationKeys {
+        GenerationKeys::derive(vault_id, generation, secret)
+    }
+
+    pub fn object_key(batch_root: &[u8; 32], r: &[u8; 32]) -> [u8; 32] {
+        derive::object_key(batch_root, r)
+    }
+
+    pub fn previous_secret_key(log_root: &[u8; 32]) -> [u8; 32] {
+        derive::previous_secret_key(log_root)
+    }
+
+    pub fn slot_info(vault_id: &[u8; 16], index: u64, new_generation: u32, label: &[u8; 16]) -> Vec<u8> {
+        derive::slot_info(vault_id, index, new_generation, label)
+    }
+
+    /// The Ed25519 seed and the X25519 secret key.
+    pub fn member_secrets(keys: &MemberKeys) -> ([u8; 32], [u8; 32]) {
+        (keys.0.sign_seed, keys.0.hpke_secret)
+    }
+
+    /// The Ed25519 seed and the X25519 secret key.
+    pub fn invite_secrets(keys: &InviteKeys) -> ([u8; 32], [u8; 32]) {
+        (keys.0.sign_seed, keys.0.hpke_secret)
+    }
+}
+
 /// A recipient of a slot, with its HPKE key as bytes.
 #[derive(Clone, Copy)]
 pub struct Recipient {

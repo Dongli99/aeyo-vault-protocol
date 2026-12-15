@@ -1,4 +1,4 @@
-//! The sealing code of the Aeyo vault protocol (`SPEC.md`, version 1).
+//! The sealing code of the Aeyo vault protocol: version 1 (`SPEC.md`), and in `cart`, format 2's (`CART.md`).
 //!
 //! Every function here is deterministic given its inputs and its RNG argument: no I/O, no clock. **The crate draws every
 //! random value itself, from the `rng` argument, afresh for each object, a retry's included.** A caller passes one
@@ -14,6 +14,8 @@
 //! | `writer::write` | `G_new` (32), then each slot's HPKE seed (32), the code's slot first, then the members' in ascending id; an erase draws nothing |
 //! | `pairing::seal_pairing` | the HPKE seed (32) |
 //! | `envelope::seal_batch` | `r` (32) |
+//! | `cart::keys::InviteSecret::draw` | `s` (32) |
+//! | `cart::keys::draw_lane` | the lane (16) |
 //!
 //! **A key reaches a seal from a checked place only.** A secret is wrapped to a key a `log::State` holds, to a parsed QR
 //! code's key, or to the writer's own; a batch is sealed under `derive::GenerationKeys`, which only the crate makes, from
@@ -32,6 +34,7 @@ pub mod aead;
 #[cfg(not(feature = "vectors"))]
 mod aead;
 pub mod b64;
+pub mod cart;
 pub mod derive;
 #[cfg(feature = "vectors")]
 pub mod ecdsa;

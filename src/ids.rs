@@ -4,7 +4,7 @@
 use crate::envelope::hash;
 
 /// The first 16 bytes of `H(label ‖ key)`.
-fn derived(label: &[u8], key: &[u8]) -> [u8; 16] {
+pub(crate) fn derived(label: &[u8], key: &[u8]) -> [u8; 16] {
     hash(&[label, key].concat())[..16].try_into().expect("16 bytes")
 }
 

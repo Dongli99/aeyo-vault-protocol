@@ -48,7 +48,7 @@ pub(crate) fn hkdf(salt: &[u8], ikm: &[u8], info: &[u8], len: usize) -> Result<V
     hkdf_expand(&hkdf_extract(salt, ikm), info, len)
 }
 
-fn labelled(label: &[u8], generation: u32) -> Vec<u8> {
+pub(crate) fn labelled(label: &[u8], generation: u32) -> Vec<u8> {
     let mut info = label.to_vec();
     info.extend_from_slice(&generation.to_be_bytes());
     info
