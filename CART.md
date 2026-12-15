@@ -372,10 +372,10 @@ witnessed:** writers wrap to it, and only to keys from checked entries.
 
 **An invite is live** while it is in the seats and `now < not_after`, `now` the service's time (`SPEC.md` §9). Otherwise
 it answers, checking in this order: `410` erased; `409` with the head; `403` with reason `u8` (`1` used, `2` dropped, `3`
-expired, `4` the cart is full, `0` other) when the actor or its authority fails; `400`. **Reasons `1` to `3` say what
-became of the invite that is the actor:** a join spent its last use; another entry removed it; or it is seated past
-`not_after`. `4` says the entry would leave more than 32 seats, and every other failure is `0`. An entry other than the
-erase at generation `2^32 − 1` is `400`: there is no next generation.
+expired, `4` the cart is full, `0` other) when the actor or its authority fails, the actor first; `400`. **Reasons `1`
+to `3` say what became of the invite that is the actor:** a join spent its last use; another entry removed it; or it is
+seated past `not_after`. `4` says the entry would leave more than 32 seats, and every other failure is `0`. An entry
+other than the erase at generation `2^32 − 1` is `400`: there is no next generation.
 
 **An entry lands in one step:** appended, its generation current, its seats applied, and each membership it removes has
 **its end** recorded: the highest arrival sequence stored (§8). A key a re-key replaces is kept with that entry's index
@@ -384,10 +384,14 @@ erase at generation `2^32 − 1` is `400`: there is no next generation.
 ### 6.5 What members check
 
 As `SPEC.md` §6.5, from genesis on, with seats, keys, floors and uses derived from the log itself. **A device trusts a
-log only from an anchor it holds,** one of four: a founder's own genesis; a member's own last applied entry; a joiner's,
-from its link or QR code, where the log holds that hash at that index, that entry adds this invite's key, and the invite
-is a seat at the head (§7.5); a crosser's, from the relay's mark (§7.3), where the log holds the mark's hash at its index
-and the crosser's own invite is a seat at the head.
+log only from an anchor it holds,** one of four: its own last applied entry, which the log holds at its index (a
+founder's genesis among them); **its own key,** which the log lists for a membership; a joiner's, from its link or QR
+code, where the log holds that hash at that index, that entry adds this invite's key, and the invite is a seat at the
+head (§7.5); a crosser's, from the relay's mark (§7.3), where the log holds the mark's hash at its index and the
+crosser's own invite is a seat at the head. **Its own key** anchors a device that holds no entry: a sibling after a
+genesis `409` (§7.2), another device of a member's account, a new install. It holds because every entry that lists a
+key carries that key's signature or proof (genesis, join, re-key), which no one outside the account can make, over every
+entry before it. It fixes the log only up to that entry, so a device that holds an entry anchors from the entry.
 
 | Check | What must hold |
 |---|---|
@@ -620,6 +624,7 @@ characters.
 | `1` membership, superseded key | its id | a key a re-key replaced | read the log up to that re-key |
 | `1`, founding | the id genesis adds | the key genesis adds | `POST /v2/carts` |
 | `3` invite, live | its id | its signing key | read the log; append one join naming it. **No batch read.** |
+| `3` invite, used, dropped or expired | its id | its signing key | nothing: answered `403` with its reason (§6.4), which the joiner tells the person (§7.5) |
 
 A re-keyed membership's old key authenticates that log read and nothing else. `SPEC.md` §13.2's replay argument holds.
 Which of the authorisers above may do what is the service's to decide; a signature proves only who signed.
