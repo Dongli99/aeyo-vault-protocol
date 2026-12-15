@@ -130,6 +130,15 @@ pub enum Error {
     /// §13.3: a batch's `409` whose reason is neither `1` nor `2`.
     WireReasonUnknown,
 
+    /// `CART.md` §7.4: a link's text that does not start with the link prefix.
+    LinkNoPrefix,
+    /// `CART.md` §7.4: a link's text, after the prefix, longer than the 141 bytes' 188 characters.
+    LinkTextTooLong,
+    /// `CART.md` §7.4: a link whose version is not 2.
+    LinkUnknownVersion,
+    /// `CART.md` §7.4: a link shorter than its fields, or than the cart name its length names.
+    LinkTruncated,
+
     /// §8.1 Typing: a character that is not in the alphabet after folding.
     CodeInvalidCharacter,
     /// §8.1 Typing: not exactly 25 symbols.
