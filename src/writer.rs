@@ -164,8 +164,7 @@ impl Draft<'_> {
     fn finish(self) -> Result<Written, Refusal> {
         let bytes = self.entry.encode();
         let party = party_of(&self.entry.head.actor);
-        let entry = log::service_verdict(self.state, &bytes, &party, &|_| false).map_err(Refusal::Service)?;
-        let state = self.state.apply(&entry, &bytes);
+        let (entry, state) = log::service_accept(self.state, &bytes, &party, &|_| false).map_err(Refusal::Service)?;
         Ok(Written { entry, bytes, state, keys: self.keys })
     }
 }

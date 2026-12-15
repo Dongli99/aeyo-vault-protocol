@@ -633,6 +633,23 @@ pub fn service_verdict(
     Ok(entry)
 }
 
+/// `service_verdict`, with the log's state after the entry it accepts, so that a service holds that state and need not
+/// fold the log again for it.
+pub fn service_accept(
+    state: Option<&State>,
+    bytes: &[u8],
+    party: &Actor,
+    now: u64,
+    arrival: u64,
+) -> Result<(Entry, State), Reject> {
+    let entry = service_verdict(state, bytes, party, now, arrival)?;
+    let next = match state {
+        Some(state) => state.apply(&entry, bytes),
+        None => State::new(entry.head.vault_id).apply(&entry, bytes),
+    };
+    Ok((entry, next))
+}
+
 /// 409: the head has moved.
 fn moved(state: &State, index: u64, prev: &[u8]) -> Result<(), Reject> {
     if index != state.entries {

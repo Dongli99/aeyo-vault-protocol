@@ -398,6 +398,19 @@ pub fn service_verdict(
     Ok(entry)
 }
 
+/// `service_verdict`, with the log's state after the entry it accepts, so that a service holds that state and need not
+/// fold the log again for it.
+pub fn service_accept(
+    state: &State,
+    bytes: &[u8],
+    party: &Party,
+    code_key_held: &dyn Fn(&[u8; 32]) -> bool,
+) -> Result<(Entry, State), Reject> {
+    let entry = service_verdict(state, bytes, party, code_key_held)?;
+    let next = state.apply(&entry, bytes);
+    Ok((entry, next))
+}
+
 /// §6.4 on the first entry of a vault, which has no state to be judged on: the vault is the entry's own, an empty log
 /// of its id. The same verdict as `service_verdict`, so `POST /vaults` is answered as every other entry is.
 pub fn genesis_verdict(

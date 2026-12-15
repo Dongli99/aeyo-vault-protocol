@@ -43,6 +43,7 @@ pub fn everything_a_device_does(
     let _fold = State::fold([0; 16], &[], &Anchor::Code(&derived));
     let _open = log::open_log([0; 16], &[], &Anchor::Code(&derived), &Reader::code(&derived));
     let _genesis = log::genesis_verdict(&[], &Party::Code, &|_| false);
+    let _accepted = log::service_accept(&state, &[], &Party::Code, &|_| false);
     let _header = Header::parse(&[], &[0; 16]);
     let _signed = request::sign_code(&derived, "GET", "/v1/time", &[0; 16], b"");
     let _headers = request::HEADERS;
@@ -104,6 +105,7 @@ pub fn everything_a_device_does(
     let anchor = cart::log::Anchor::Invite { index: 1, hash: [0; 32], keys: &invite };
     if let Ok(state) = cart::log::State::fold(vault, &[], &anchor) {
         let _appended = cart::log::service_verdict(Some(&state), &[], &cart::entry::Actor::Member(id), 0, 0);
+        let _kept = cart::log::service_accept(Some(&state), &[], &cart::entry::Actor::Member(id), 0, 0);
         let _applied = cart::log::member_verdict(&state, &[], &cart::slot::Reader::member(id, &member));
         let _removed = cart::log::check_removal(&state, &[], &id);
         let _asked = (state.member_key_in(&id, 1), state.invite_standing(&id, 0), state.founding());
