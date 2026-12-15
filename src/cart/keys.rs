@@ -14,22 +14,31 @@ use crate::{
 use rand_core::CryptoRng;
 
 /// §4.3: `g*`, the generation started by the latest **root entry** of a private vault's log, or `0` where the log holds
-/// none. `log` is the entries a member has checked, from genesis, in order.
-///
-/// A root entry is genesis; a change that removes a device and whose actor, a member or the code, is not among the
-/// removed; or, after a self-removal, the first later change that is not one. A self-removal is a change whose actor
-/// is among the removed: the device that wrote it holds the new generation's secret, so its generation is skipped.
+/// none. `log` is as `root_generations` takes it.
 pub fn root_generation(log: &[Entry]) -> u32 {
-    let (mut root, mut skipped) = (0, false);
+    root_generations(log).pop().unwrap_or(0)
+}
+
+/// §4.3: the generation every **root entry** of a private vault's log starts, in order, so the last is `g*`. A device
+/// tries each root its account has had (§7.5). `log` is the entries a member has checked, from genesis, in order.
+///
+/// A root entry is genesis; a change that removes a device or sets new code keys, and whose actor, a member or the code,
+/// is not among the removed; or, after a self-removal, the first later change that is not one. A self-removal is a
+/// change whose actor is among the removed: the device that wrote it holds the new generation's secret, so its
+/// generation is skipped.
+pub fn root_generations(log: &[Entry]) -> Vec<u32> {
+    let (mut roots, mut skipped) = (Vec::new(), false);
     for head in log.iter().map(|e| &e.head) {
         if matches!(head.actor, Actor::Device(id) if head.removed.contains(&id)) {
             skipped = true;
-        } else if head.kind == Kind::Genesis || (head.kind == Kind::Change && (!head.removed.is_empty() || skipped)) {
-            root = head.new_generation();
+        } else if head.kind == Kind::Genesis
+            || (head.kind == Kind::Change && (!head.removed.is_empty() || head.sets_code_keys() || skipped))
+        {
+            roots.push(head.new_generation());
             skipped = false;
         }
     }
-    root
+    roots
 }
 
 /// §4.3: an account's root, which every membership key of the account comes from.

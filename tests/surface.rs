@@ -58,7 +58,7 @@ pub fn everything_a_device_does(
 
     // Format 2: what a device does with a cart vault's keys, its requests and its link.
     let root = AccountRoot::derive(keys);
-    let _root_entry = cart::keys::root_generation(&[]);
+    let _root_entries = (cart::keys::root_generation(&[]), cart::keys::root_generations(&[]));
     let j = JoinValue::for_share(&root, &[0; 16]);
     let _join = (JoinValue::for_invite(&root, &[0; 16]), JoinValue::for_relay(&root, b"id"), j.as_bytes());
     let member = MemberKeys::derive(&j, &root);

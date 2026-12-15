@@ -261,7 +261,18 @@ pub fn root_cases() -> Vec<RootCase> {
     let mut log = pair();
     let by = log.by_code();
     log.change(by, Some(&d), &[], Some(&new_code));
-    out.push(case("the code replaces itself and removes nothing: no root entry", log, &[&a, &b, &d]));
+    out.push(case("the code replaces itself and removes nothing: a root entry, rule 2", log, &[&a, &b, &d]));
+
+    let mut log = pair();
+    let by = log.by_code();
+    log.change(by, None, &[&b], Some(&new_code));
+    out.push(case("the code replaces itself and removes a device: a root entry, rule 2", log, &[&a, &b]));
+
+    let mut log = pair();
+    log.change(Who::Device(&b), None, &[&b], None);
+    let by = log.by_code();
+    log.change(by, None, &[], Some(&new_code));
+    out.push(case("a self-removal, then a code replacement: the replacement is one", log, &[&a, &b]));
 
     let mut log = pair();
     log.change(Who::Device(&a), None, &[], None);

@@ -72,8 +72,8 @@ cart's contents. The bytes a batch carries stay opaque to the sealing layer.
 |---|---|
 | **A member (an account)** | Writes only as itself; may admit, remove anyone, or leave. **The service sends it only its range** (§8), but its keys walk back to genesis (`SPEC.md` §4.2): *doesn't send*, never *can't read*. |
 | **An invite holder** | Reads the log and appends one join; is served no batch. **With the operator's ciphertext it reads every batch written before the invite died, at any later time: a link is a key.** Accepted. |
-| **A device removed from its account** | **New.** Holds the membership key until each cart's re-key lands (§7.6). Honest code sends a cart nothing once its account removes it (§7.1). Modified code can act as the account until then, and get ahead of the re-key (§12, limit 1). After it, the old key reads the log up to that re-key (§9.2). With crossover secrets (§7.3) it can take an unredeemed seat, loudly. |
-| **A stolen device, unlocked, with its passcode** | As `SPEC.md` §2.2, less the code: it can remove every other membership, **and nothing undoes that;** the removed keep copies and can share anew; no record a device had synced is lost. |
+| **A device removed from its account** | **New.** Holds the membership key until each cart's re-key lands (§7.6). Honest code sends a cart nothing once its account removes it (§7.1). Modified code can act as the account until then, and get ahead of the re-key (§12, limit 1). After it, the old key reads the log up to that re-key (§9.2). **With the recovery code (`SPEC.md` §8.4) it also derives every root the account has, and so every re-keyed membership key, until the code is replaced** (§4.3). With crossover secrets (§7.3) it can take an unredeemed seat, loudly. |
+| **A stolen device, unlocked, with its passcode** | As `SPEC.md` §2.2, less the code: it can remove every other membership, **and nothing undoes that;** the removed keep copies and can share anew; no record a device had synced is lost. **Where its thief reaches the recovery code (`SPEC.md` §8.4), removing the device does not end it:** the code derives every root until it is replaced (§4.3). |
 | **Malware that extracts a membership key** | **New: the key is software** (§4.3). It writes as the member until the account removes the infected device, which re-keys. |
 | **The relay operator, at the crossover** | **The crossover trusts Aeyo, once, to introduce the members.** An active operator can serve crossers a mark naming a vault it founded, and stay a hidden member: the anchor shows only that a log matches the mark. A passive one with a crossover secret silently reads until that invite dies. **The crossover also links each relay id to its membership** for the operator, **for good**. A later screen comparing key fingerprints needs no format change. Links and QR codes, sent outside Aeyo, lack the gap. |
 
@@ -95,7 +95,7 @@ cart's contents. The bytes a batch carries stay opaque to the sealing layer.
 **It never sees** (given an honest crossover, §2.2)**:** content, lanes or batch numbers, a generation secret, a root, a
 join value, or an invite secret (but the crossover's, accepted).
 
-**What still shows a device, accepted:** a re-key (a device removed, at one moment in all its account's carts); two
+**What still shows a device, accepted:** a re-key (a device removed or the code replaced, at one moment in all its account's carts); two
 devices of one account racing one join or genesis (§7.9); and traffic (`SPEC.md` §11): two waiting reads at once, two
 read cursors or two addresses under one key. The service is never told of a device by an identifier.
 
@@ -149,13 +149,15 @@ member id  = first 16 bytes of H("aeyo-cart/2 member id" || vault_id || first si
 entry**. A root entry is:
 
 1. genesis; or
-2. a change entry that removes at least one device and whose actor, a member **or the code**, is not among the removed;
-   or
+2. a change entry that removes at least one device **or sets new code keys,** and whose actor, a member **or the code**,
+   is not among the removed; or
 3. after a self-removal (`SPEC.md` §6.7 step 5), the first later change entry that is not itself a self-removal.
 
 A **self-removal** is a change entry whose actor is a device among those it removes. Every device of the account derives
 the root (`SPEC.md` §4.2). A removed device never derives the next: rule 2 gives it no slot, and rule 3 skips the
-generation it wrote.
+generation it wrote. **Nor does a replaced code:** every entry of the private vault has a slot for the code then current,
+so a holder of the code, a removed device with it in escrow included, derives each root until the code is replaced. The
+replacing entry wraps its secret to the new code alone, and is a root entry, so the old code derives none from it on.
 
 **Every membership key rotates with the root,** by a re-key (§7.6). The id is fixed by the **first** key, so a re-key
 reads as succession. A device keeps each root its account has had, to recognise older keys in a cart's log.
@@ -726,8 +728,8 @@ crossover `not_after`, a value.
    once (§7.6). The re-key itself cannot be undone. **What would reopen it:** an audit or the published claim requiring
    more. The upgrade, not drafted, is a new entry kind: a per-membership override public key derived from the recovery code
    (`SPEC.md` §8.2) and `j`, whose signature beats any re-key or leave, and which only that signature changes. It costs an
-   escrow read behind biometry (`SPEC.md` §8.4) at each share and join, 32 bytes a membership, and a re-key after a code
-   replacement.
+   escrow read behind biometry (`SPEC.md` §8.4) at each share and join and 32 bytes a
+   membership.
 2. **A leave keeps the crossover invites, and the last member out erases.** The erase wins (§7.8): a member who has not
    crossed keeps the copy the relay holds.
 3. **Invite expiry at a join is the service's to check,** by its own time, which members cannot check. They drop an expired

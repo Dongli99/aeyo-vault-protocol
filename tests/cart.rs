@@ -17,13 +17,15 @@ use aeyo_vault::{
     derive::GenerationKeys,
     entry::{Actor, Entry, ParseError},
     envelope as format_1,
-    vectors::cart as raw,
+    slot::Reader as PrivateReader,
+    vectors::{self as tools, cart as raw},
 };
 use common::{
     hex, load, unhex, unhex_n,
     vecgen::seed,
-    vecgen_cart::root_cases,
+    vecgen_cart::{Log, root_cases},
     vecgen_cart_log::{Signer, add_invite, the_log},
+    vecgen_log::{Who, code, dev, secret},
 };
 
 fn root(label: &str) -> AccountRoot {
@@ -77,6 +79,35 @@ fn a_removed_device_reaches_no_later_root() {
         }
     }
     assert!(removals >= 15, "the cases remove devices: {removals}");
+}
+
+/// §4.3: a phone is taken with its code. The account removes it, then replaces the code: the old code, which opens the
+/// removal's slot, derives no current root, since the replacement's generation goes to the new code alone.
+#[test]
+fn a_replaced_code_derives_no_current_root() {
+    let (a, stolen) = (dev("cart A"), dev("cart stolen"));
+    let (old_code, new_code) = (code("cart root code"), code("cart root code two"));
+    let mut log = Log::new(&old_code, &a);
+    log.change(Who::Device(&a), Some(&stolen), &[], None);
+    log.change(Who::Device(&a), None, &[&stolen], None);
+    let by = log.by_code();
+    log.change(by, None, &[], Some(&new_code));
+    let entries: Vec<Entry> = log.chain.bytes.iter().map(|b| Entry::parse(b).unwrap()).collect();
+    assert_eq!(keys::root_generations(&entries), [1, 3, 4]);
+
+    // The old code opens the removal's slot, and none after the replacement.
+    let opened = |i: usize| {
+        let previous = Some(&entries[i - 1].head.commitment);
+        tools::open_entry_secrets(&entries[i], &PrivateReader::code(&old_code), previous).ok().flatten()
+    };
+    let removal = opened(2).expect("the old code has a slot at the removal");
+    assert!(opened(3).is_none());
+
+    // What the account derives its keys from now, from the secret the replacement drew.
+    let g = keys::root_generation(&entries);
+    let current = GenerationKeys::from_secret(&entries[0].head.vault_id, g, &secret(&format!("cart root {}", g - 1)));
+    assert_eq!(current.commit(), &entries[g as usize - 1].head.commitment);
+    assert!(AccountRoot::derive(removal.new_keys()) != AccountRoot::derive(&current), "the old code has the root");
 }
 
 /// The longest link is 207 characters, inside a version-10 QR code at level M (213 bytes).
