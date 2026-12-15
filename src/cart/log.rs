@@ -8,7 +8,7 @@ use crate::{
     cart::{
         entry::{Actor, Entry, FORMAT_VERSION, InviteKind, Keys, Kind},
         ids,
-        keys::InviteKeys,
+        keys::{InviteKeys, MemberKeys},
         slot::{self, EntrySecrets, Reader, SecretRefusal},
     },
     eddsa,
@@ -297,10 +297,14 @@ impl State {
         self
     }
 
+    /// Whether the log ever listed `key` as a membership's signing key, under any of its terms, removed ones included.
+    fn lists_member_key(&self, key: &[u8; 32]) -> bool {
+        self.memberships.values().any(|m| m.terms.iter().any(|t| t.signing == *key))
+    }
+
     /// Whether the log ever listed `key` as a signing key: a membership's or an invite's.
     fn lists_key(&self, key: &[u8; 32]) -> bool {
-        self.memberships.values().any(|m| m.terms.iter().any(|t| t.signing == *key))
-            || self.invites.values().any(|i| i.signing == *key)
+        self.lists_member_key(key) || self.invites.values().any(|i| i.signing == *key)
     }
 
     /// The state after an entry that has passed its checks. `bytes` are the entry's full bytes.
@@ -397,13 +401,18 @@ impl State {
 
     /// Whether the log this state was folded from holds `anchor`.
     fn hold(&self, entries: &[&[u8]], anchor: &Anchor) -> Result<(), FoldStop> {
+        let unanchored_at = |at| FoldStop { at, reason: StopReason::Unanchored };
         let (index, anchor_hash) = match anchor {
-            Anchor::Genesis { hash } => (0, hash),
+            // No index to stop at: the whole log was read, and it lists no such key.
+            Anchor::Own { keys } => {
+                let listed = self.lists_member_key(keys.signing_public());
+                return if listed { Ok(()) } else { Err(unanchored_at(entries.len())) };
+            }
             Anchor::Applied { index, hash } | Anchor::Invite { index, hash, .. } | Anchor::Mark { index, hash, .. } => {
                 (*index, hash)
             }
         };
-        let unanchored = FoldStop { at: usize::try_from(index).unwrap_or(usize::MAX), reason: StopReason::Unanchored };
+        let unanchored = unanchored_at(usize::try_from(index).unwrap_or(usize::MAX));
         let held = usize::try_from(index)
             .ok()
             .and_then(|i| entries.get(i))
@@ -414,7 +423,7 @@ impl State {
             self.invites.get(&id).is_some_and(|i| i.death.is_none())
         };
         let holds = match anchor {
-            Anchor::Genesis { .. } | Anchor::Applied { .. } => true,
+            Anchor::Own { .. } | Anchor::Applied { .. } => true,
             Anchor::Invite { keys, .. } => {
                 let added = Entry::parse(held).ok().and_then(|e| e.head.added_invite);
                 added.is_some_and(|i| i.signing == *keys.signing_public()) && seated(keys)
@@ -427,10 +436,12 @@ impl State {
 
 /// What a device trusts a log from: something it holds that the log must agree with.
 pub enum Anchor<'a> {
-    /// A founder's own genesis entry, by its hash.
-    Genesis { hash: [u8; 32] },
-    /// The last entry this member applied, by its index and hash.
+    /// The last entry this member applied, by its index and hash: a founder's genesis among them.
     Applied { index: u64, hash: [u8; 32] },
+    /// The device's own membership keys, under any root it has had, which the log lists for a membership, current or
+    /// removed (§6.5): the anchor of a device that holds no entry. Every entry that lists a membership's key carries
+    /// that key's signature or proof, so such a log is one the account signed into.
+    Own { keys: &'a MemberKeys },
     /// A joiner's, from its link or QR code (§7.4, §7.5): the log holds this hash at this index, that entry adds this
     /// invite's key, and the invite is a seat at the head.
     Invite { index: u64, hash: [u8; 32], keys: &'a InviteKeys },

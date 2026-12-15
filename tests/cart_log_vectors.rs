@@ -80,9 +80,9 @@ fn the_log_as_state_and_the_drop_rules() {
                     let got = state_of(&logs, name, state["applied"].as_u64().unwrap());
                     assert_eq!(cart_state_json(&got), state["state"], "{name}");
                 }
-                // The founder's own genesis anchors the whole log.
+                // The founder's own genesis, its last applied entry, anchors the whole log.
                 let (vault_id, entries) = &logs[name];
-                let genesis = Anchor::Genesis { hash: Entry::parse(&entries[0]).unwrap().hash() };
+                let genesis = Anchor::Applied { index: 0, hash: Entry::parse(&entries[0]).unwrap().hash() };
                 let entries: Vec<&[u8]> = entries.iter().map(Vec::as_slice).collect();
                 let folded = State::fold(*vault_id, &entries, &genesis).unwrap();
                 assert_eq!(folded, state_of(&logs, name, entries.len() as u64), "{name}");
@@ -140,12 +140,15 @@ fn the_services_verdict() {
     }
 }
 
+fn member_keys_of(keys: &Value) -> MemberKeys {
+    let j = JoinValue::restore(&unhex_n(s(keys, "j")));
+    let root = aeyo_vault::cart::keys::AccountRoot::restore(&unhex_n(s(keys, "account_root")));
+    MemberKeys::derive(&j, &root)
+}
+
 fn reader_of(v: &Value) -> Reader {
     if let Some(m) = v.get("member") {
-        let keys = &m["keys"];
-        let j = JoinValue::restore(&unhex_n(s(keys, "j")));
-        let root = aeyo_vault::cart::keys::AccountRoot::restore(&unhex_n(s(keys, "account_root")));
-        return Reader::member(unhex_n(s(m, "membership_id")), &MemberKeys::derive(&j, &root));
+        return Reader::member(unhex_n(s(m, "membership_id")), &member_keys_of(&m["keys"]));
     }
     let i = &v["invite"];
     Reader::invite(&unhex_n(s(i, "vault_id")), &InviteKeys::derive(&InviteSecret::restore(&unhex_n(s(i, "s")))))
@@ -182,14 +185,15 @@ fn a_log_is_folded_only_from_its_anchor() {
     for v in vectors("cart-log-anchor.json", "cart-log-anchor") {
         let name = s(&v, "name");
         let a = &v["anchor"];
-        let hash: [u8; 32] = unhex_n(s(a, "hash"));
+        let hash = || -> [u8; 32] { unhex_n(s(a, "hash")) };
         let index = a["index"].as_u64();
         let keys = a["s"].as_str().map(|secret| InviteKeys::derive(&InviteSecret::restore(&unhex_n(secret))));
+        let member = a.get("keys").map(member_keys_of);
         let anchor = match s(a, "kind") {
-            "genesis" => Anchor::Genesis { hash },
-            "applied" => Anchor::Applied { index: index.unwrap(), hash },
-            "invite" => Anchor::Invite { index: index.unwrap(), hash, keys: keys.as_ref().unwrap() },
-            "mark" => Anchor::Mark { index: index.unwrap(), hash, keys: keys.as_ref().unwrap() },
+            "own" => Anchor::Own { keys: member.as_ref().unwrap() },
+            "applied" => Anchor::Applied { index: index.unwrap(), hash: hash() },
+            "invite" => Anchor::Invite { index: index.unwrap(), hash: hash(), keys: keys.as_ref().unwrap() },
+            "mark" => Anchor::Mark { index: index.unwrap(), hash: hash(), keys: keys.as_ref().unwrap() },
             other => panic!("unknown anchor {other}"),
         };
         let bytes = hexes(&v["entries"]);

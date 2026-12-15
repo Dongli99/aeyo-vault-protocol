@@ -1091,24 +1091,33 @@ fn service_and_member_vectors() -> (Value, Value) {
 
 // ---- cart-log-anchor.json: a log trusted only from an anchor the device holds ------------------------------------
 
-fn anchor_json(a: &Anchor, s: Option<&Ticket>) -> Value {
-    let (kind, index, hash) = match a {
-        Anchor::Genesis { hash } => ("genesis", None, hash),
-        Anchor::Applied { index, hash } => ("applied", Some(index), hash),
-        Anchor::Invite { index, hash, .. } => ("invite", Some(index), hash),
-        Anchor::Mark { index, hash, .. } => ("mark", Some(index), hash),
-    };
-    json!({ "kind": kind, "index": index, "hash": hex(hash), "s": s.map(|t| hex(t.s.as_bytes())) })
+/// What the device holds besides the anchor's own fields: an invite's secret, or its membership's keys.
+#[derive(Clone, Copy)]
+enum Held<'a> {
+    Nothing,
+    Invite(&'a Ticket),
+    Own(&'a Member),
 }
 
-fn fold_vector(
-    name: &str,
-    log: &CartLog,
-    bytes: &[Vec<u8>],
-    anchor: &Anchor,
-    s: Option<&Ticket>,
-    expected: &str,
-) -> Value {
+fn anchor_json(a: &Anchor, held: Held) -> Value {
+    let (kind, index, hash) = match a {
+        Anchor::Own { .. } => ("own", None, None),
+        Anchor::Applied { index, hash } => ("applied", Some(index), Some(hash)),
+        Anchor::Invite { index, hash, .. } => ("invite", Some(index), Some(hash)),
+        Anchor::Mark { index, hash, .. } => ("mark", Some(index), Some(hash)),
+    };
+    let s = match held {
+        Held::Invite(t) => Some(hex(t.s.as_bytes())),
+        _ => None,
+    };
+    let mut out = json!({ "kind": kind, "index": index, "hash": hash.map(|h| hex(h)), "s": s });
+    if let Held::Own(m) = held {
+        out["keys"] = m.json();
+    }
+    out
+}
+
+fn fold_vector(name: &str, log: &CartLog, bytes: &[Vec<u8>], anchor: &Anchor, held: Held, expected: &str) -> Value {
     let entries: Vec<&[u8]> = bytes.iter().map(Vec::as_slice).collect();
     let got = State::fold(log.vault_id, &entries, anchor);
     let (said, result) = match &got {
@@ -1125,7 +1134,7 @@ fn fold_vector(
     assert_eq!(said, expected, "{name}");
     json!({
         "name": name, "vault_id": hex(&log.vault_id), "entries": bytes.iter().map(|b| hex(b)).collect::<Vec<_>>(),
-        "anchor": anchor_json(anchor, s), "result": result,
+        "anchor": anchor_json(anchor, held), "result": result,
     })
 }
 
@@ -1135,8 +1144,8 @@ fn anchor_vectors() -> Value {
     let (joined, _) = joined();
     let mut v = vec![];
     let hash = |log: &CartLog, i: usize| log.built[i].entry.hash();
-    let mut case = |name: &str, log: &CartLog, anchor: Anchor, s: Option<&Ticket>, expected: &str| {
-        v.push(fold_vector(name, log, &log.bytes(), &anchor, s, expected));
+    let mut case = |name: &str, log: &CartLog, anchor: Anchor, held: Held, expected: &str| {
+        v.push(fold_vector(name, log, &log.bytes(), &anchor, held, expected));
     };
     let keys = |t: &Ticket| InviteKeys::derive(&t.s);
     let link = keys(&cast.invite_link);
@@ -1144,21 +1153,21 @@ fn anchor_vectors() -> Value {
     let cx1 = keys(&x.cx1);
     let cx2 = keys(&x.cx2);
 
-    // A founder's own genesis.
-    let founder = Anchor::Genesis { hash: hash(&main, 0) };
-    case("a founder's genesis", &main, founder, None, "folds");
-    let other = Anchor::Genesis { hash: hash(&main, 1) };
-    case("another hash than the genesis'", &main, other, None, "Unanchored");
+    // A founder's own genesis, its last applied entry.
+    let founder = Anchor::Applied { index: 0, hash: hash(&main, 0) };
+    case("a founder's genesis", &main, founder, Held::Nothing, "folds");
+    let other = Anchor::Applied { index: 0, hash: hash(&main, 1) };
+    case("another hash than the genesis'", &main, other, Held::Nothing, "Unanchored");
 
     // A member's own last applied entry.
     let applied = Anchor::Applied { index: 5, hash: hash(&main, 5) };
-    case("a member's last applied entry", &main, applied, None, "folds");
+    case("a member's last applied entry", &main, applied, Held::Nothing, "folds");
     let index = Anchor::Applied { index: 4, hash: hash(&main, 5) };
-    case("the applied entry at another index", &main, index, None, "Unanchored");
+    case("the applied entry at another index", &main, index, Held::Nothing, "Unanchored");
     let wrong = Anchor::Applied { index: 5, hash: [9; 32] };
-    case("an applied entry the log does not hold", &main, wrong, None, "Unanchored");
+    case("an applied entry the log does not hold", &main, wrong, Held::Nothing, "Unanchored");
     let past = Anchor::Applied { index: 40, hash: hash(&main, 5) };
-    case("an index past the log", &main, past, None, "Unanchored");
+    case("an index past the log", &main, past, Held::Nothing, "Unanchored");
 
     // A joiner's invite anchor, on the log as the joiner reads it.
     let seated = main.at(2);
@@ -1167,47 +1176,78 @@ fn anchor_vectors() -> Value {
         hash: hash(hash_of, index),
         keys,
     };
-    case("a joiner's invite, a seat", &seated, invite(1, &seated, &link), Some(&cast.invite_link), "folds");
+    case("a joiner's invite, a seat", &seated, invite(1, &seated, &link), Held::Invite(&cast.invite_link), "folds");
     let wrong = Anchor::Invite { index: 1, hash: [9; 32], keys: &link };
-    case("the invite anchor's hash is wrong", &seated, wrong, Some(&cast.invite_link), "Unanchored");
+    case("the invite anchor's hash is wrong", &seated, wrong, Held::Invite(&cast.invite_link), "Unanchored");
     let index = Anchor::Invite { index: 0, hash: hash(&seated, 1), keys: &link };
-    case("the invite anchor's index is wrong", &seated, index, Some(&cast.invite_link), "Unanchored");
+    case("the invite anchor's index is wrong", &seated, index, Held::Invite(&cast.invite_link), "Unanchored");
     let joined_main = main.at(3);
     case(
         "the invite is no longer a seat",
         &joined_main,
         invite(1, &joined_main, &link),
-        Some(&cast.invite_link),
+        Held::Invite(&cast.invite_link),
         "Unanchored",
     );
     let both = main.at(7);
-    case("an entry that adds another key", &both, invite(3, &both, &link_c), Some(&cast.invite_link_c), "Unanchored");
+    case(
+        "an entry that adds another key",
+        &both,
+        invite(3, &both, &link_c),
+        Held::Invite(&cast.invite_link_c),
+        "Unanchored",
+    );
 
     // A crosser's mark anchor: the first crossover invite, not necessarily its own.
     let mark = |index: usize, log: &CartLog, keys| Anchor::Mark { index: index as u64, hash: hash(log, index), keys };
-    case("a crosser's mark, its invite the second", &cross, mark(1, &cross, &cx2), Some(&x.cx2), "folds");
-    case("a crosser's mark, its invite the first", &cross, mark(1, &cross, &cx1), Some(&x.cx1), "folds");
+    case("a crosser's mark, its invite the second", &cross, mark(1, &cross, &cx2), Held::Invite(&x.cx2), "folds");
+    case("a crosser's mark, its invite the first", &cross, mark(1, &cross, &cx1), Held::Invite(&x.cx1), "folds");
     let wrong = Anchor::Mark { index: 1, hash: [9; 32], keys: &cx2 };
-    case("the mark's hash is wrong", &cross, wrong, Some(&x.cx2), "Unanchored");
+    case("the mark's hash is wrong", &cross, wrong, Held::Invite(&x.cx2), "Unanchored");
     let index = Anchor::Mark { index: 2, hash: hash(&cross, 1), keys: &cx2 };
-    case("the mark's index is wrong", &cross, index, Some(&x.cx2), "Unanchored");
-    case("a crosser whose invite is spent", &joined, mark(1, &joined, &cx1), Some(&x.cx1), "Unanchored");
+    case("the mark's index is wrong", &cross, index, Held::Invite(&x.cx2), "Unanchored");
+    case("a crosser whose invite is spent", &joined, mark(1, &joined, &cx1), Held::Invite(&x.cx1), "Unanchored");
+
+    // A device's own key, listed for a membership under any of its terms: the anchor of a device that holds no entry.
+    fn own(m: &Member) -> Anchor<'_> {
+        Anchor::Own { keys: &m.keys }
+    }
+    let sibling = main.at(1);
+    case("own key: a sibling after a genesis 409", &sibling, own(&cast.a), Held::Own(&cast.a), "folds");
+    let joined_b = main.at(3);
+    case("own key: a second device after a join", &joined_b, own(&cast.b), Held::Own(&cast.b), "folds");
+    let rekeyed = main.at(6);
+    case("own key: a re-keyed membership's new key", &rekeyed, own(&cast.b_next), Held::Own(&cast.b_next), "folds");
+    case("own key: a re-keyed membership's old key", &rekeyed, own(&cast.b), Held::Own(&cast.b), "folds");
+    case("own key: a removed membership's key", &main, own(&cast.c), Held::Own(&cast.c), "folds");
+    let d = member("cart log account D", JoinValue::for_invite(&account_root("cart log account D"), &[0; 16]));
+    case("own key: a key the log never listed", &main, own(&d), Held::Own(&d), "Unanchored");
+    let before = main.at(5);
+    let early = Held::Own(&cast.b_next);
+    case(
+        "own key: a re-keyed membership's new key, before its re-key",
+        &before,
+        own(&cast.b_next),
+        early,
+        "Unanchored",
+    );
+    case("own key: another vault's log", &cross, own(&cast.a), Held::Own(&cast.a), "Unanchored");
 
     // Where a fold stops.
-    let held = Anchor::Genesis { hash: hash(&main, 0) };
+    let held = Anchor::Applied { index: 0, hash: hash(&main, 0) };
     let mut bytes = main.bytes();
     let last = bytes[2].len() - 1;
     bytes[2][last] ^= 1;
-    v.push(fold_vector("a broken entry stops the fold", &main, &bytes, &held, None, "Broken"));
+    v.push(fold_vector("a broken entry stops the fold", &main, &bytes, &held, Held::Nothing, "Broken"));
     let mut bytes = main.bytes();
     bytes[2][1] = 8;
-    v.push(fold_vector("an unknown kind stops the fold", &main, &bytes, &held, None, "Unknown"));
+    v.push(fold_vector("an unknown kind stops the fold", &main, &bytes, &held, Held::Nothing, "Unknown"));
     let bytes = main.bytes()[1..].to_vec();
-    v.push(fold_vector("a log without its genesis", &main, &bytes, &held, None, "Broken"));
+    v.push(fold_vector("a log without its genesis", &main, &bytes, &held, Held::Nothing, "Broken"));
 
     file(
         "cart-log-anchor",
-        "CART.md §6.5, §7.5: a log folded from an anchor the device holds: its genesis' hash, its last applied entry, a joiner's invite anchor, or a crosser's mark anchor ('s' is the invite secret the device holds). The result is the head, or the entry at which the fold stops: 'Unanchored', 'Broken' or 'Unknown'.",
+        "CART.md §6.5, §7.5: a log folded from an anchor the device holds: its last applied entry ('applied', a founder's genesis at index 0 among them), its own membership keys ('own', from 'keys'), a joiner's invite anchor, or a crosser's mark anchor ('s' is the invite secret the device holds). The result is the head, or the entry at which the fold stops: 'Unanchored', 'Broken' or 'Unknown'. An 'own' anchor that holds no listed key stops after the last entry.",
         v,
     )
 }
