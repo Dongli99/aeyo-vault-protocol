@@ -15,6 +15,13 @@ Beside it goes what was changed because of it. What an audit found holds only fo
 **One review, which is not an audit:** on 2026-11-18, an AI model was given version 1's spec and sealing code as they
 stood that day, and the claim, and none of its authors' reasoning. It changed §7 and §8.4 (`SPEC.md` §15).
 
+**A second, of format 2, which is not an audit either:** on 2026-12-14, two AI models, working apart, were given format
+2's spec and code as they stood that day (`c325992`), the service's half of it, and the claim, and none of its authors'
+reasoning. Each re-derived the vectors it tried from the text, and all matched. They changed `CART.md` §4.3 (a change
+that sets new code keys is a root entry), §5.1 (a reader refuses a lane's first batch with a `prev`), the service (an
+envelope's length must be a size class, and an append holds the log's state), and the text of §2, §5.4, §6, §7, §9.2
+and §12.
+
 ## Reviewing it with an AI
 
 An AI model can read this whole repo, and that is a review anyone can run.
