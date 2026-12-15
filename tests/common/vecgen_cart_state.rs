@@ -15,6 +15,7 @@ use aeyo_vault::{
         ids,
         keys::{InviteKeys, JoinValue},
         log::{self, Anchor, Broken, LIFETIME_SKEW_MS, LINK_LIFETIME_MS, Outcome, QR_LIFETIME_MS, State},
+        rules,
         slot::Reader,
     },
     vectors::cart as raw,
@@ -1252,6 +1253,89 @@ fn anchor_vectors() -> Value {
     )
 }
 
+// ---- cart-rules.json: §6.1, §7.7 ---------------------------------------------------------------------------------
+
+fn rules_vectors() -> Value {
+    let logs = logs();
+    let (main, cast) = the_log();
+    let (crossed, x) = crossover_log();
+    let state =
+        |name: &str, applied: usize| state_of(&logs.iter().find(|(n, _)| *n == name).expect("a log").1, applied);
+    let ids = |v: &[[u8; 16]]| v.iter().map(|i| hex(i)).collect::<Vec<_>>();
+    let (a, b, c) = (cast.a_id, cast.b_id, cast.c_id);
+    let nobody = [9; 16];
+    let mut v = vec![];
+
+    // "every kind": A, B and C are seated after 8 entries; C is removed after 10; B left after 11; 12 is the erase.
+    let mut removal = |name: &str, applied: usize, chosen: &[[u8; 16]], expect: Vec<[u8; 16]>| {
+        let got = rules::removal_set(&state("every kind", applied), &a, chosen);
+        assert_eq!(got, expect, "{name}");
+        v.push(json!({
+            "op": "removal_set", "name": name, "log": "every kind", "applied": applied, "writer": hex(&a),
+            "chosen": ids(chosen), "result": ids(&got),
+        }));
+    };
+    removal("every other membership, in ascending order", 8, &[c, b], sorted(&[b, c]));
+    removal("one that joined meanwhile and was not chosen stays", 8, &[b], vec![b]);
+    removal("one already removed is left out", 10, &[b, c], vec![b]);
+    removal("the writer is never removed", 8, &[a, b], vec![b]);
+    removal("one that was never a member is left out", 8, &[nobody], vec![]);
+    removal("one chosen twice is removed once", 8, &[b, b], vec![b]);
+    removal("none chosen", 8, &[], vec![]);
+
+    let mut stops = |name: &str, applied: usize, writer: [u8; 16], expect: bool| {
+        let got = rules::writer_stops(&state("every kind", applied), &writer);
+        assert_eq!(got, expect, "{name}");
+        v.push(json!({
+            "op": "writer_stops", "name": name, "log": "every kind", "applied": applied, "writer": hex(&writer),
+            "result": got,
+        }));
+    };
+    stops("a membership that is still seated", 8, c, false);
+    stops("a membership that a removal removed stops", 10, c, true);
+    stops("a membership that left stops", 11, b, true);
+    stops("a membership the log never listed stops", 8, nobody, true);
+    stops("after the erase every writer stops", 12, a, true);
+
+    let mut due = |name: &str, entry: &Entry, expect: bool| {
+        let got = rules::rotation_due(entry);
+        assert_eq!(got, expect, "{name}");
+        v.push(json!({ "op": "rotation_due", "name": name, "entry": hex(&entry.encode()), "result": got }));
+    };
+    let entry = |log: &CartLog, at: usize| log.built[at].entry.clone();
+    due("a leave: its writer drew the generation", &entry(&main, 10), true);
+    due("a founder's leave", &entry(&crossed, 7), true);
+    due("the erase starts no generation", &entry(&main, 11), false);
+    for (at, what) in
+        [(0, "genesis"), (1, "an invite"), (2, "a join"), (4, "a rotate"), (5, "a re-key"), (9, "a remove")]
+    {
+        due(what, &entry(&main, at), false);
+    }
+
+    let mut expired = |name: &str, log_name: &str, applied: usize, now: u64, expect: Vec<[u8; 16]>| {
+        let got = rules::expired_invites(&state(log_name, applied), now);
+        assert_eq!(got, expect, "{name}");
+        v.push(json!({
+            "op": "expired_invites", "name": name, "log": log_name, "applied": applied, "now": now,
+            "result": ids(&got),
+        }));
+    };
+    let link = vec![cast.invite_link.id];
+    expired("a millisecond before not_after", "every kind", 2, NOT_AFTER - 1, vec![]);
+    expired("at not_after", "every kind", 2, NOT_AFTER, link);
+    expired("a used invite is no seat", "every kind", 3, u64::MAX, vec![]);
+    let crossover = "the crossover's vault, to its erase";
+    let both = sorted(&[x.cx1.id, x.cx2.id]);
+    expired("crossover invites expire too, in ascending order", crossover, 3, NOT_AFTER, both);
+    expired("the one a join used is left out", crossover, 4, NOT_AFTER, vec![x.cx2.id]);
+
+    file(
+        "cart-rules",
+        "CART.md §6.1, §7.7: what a writer decides from the log's state, named by a log in cart-log.json and the number of its entries applied. 'removal_set': the memberships an attempt removes, ascending: those 'chosen' that are still seated, never the 'writer'. 'writer_stops': whether the writer's membership is no longer seated. 'rotation_due': whether the head, an entry, is a leave that is not the erase. 'expired_invites': the seated invites whose not_after is at or before 'now', ascending.",
+        v,
+    )
+}
+
 pub fn all() -> Vec<(&'static str, Value)> {
     let (service, member) = service_and_member_vectors();
     vec![
@@ -1259,5 +1343,6 @@ pub fn all() -> Vec<(&'static str, Value)> {
         ("cart-log-anchor.json", anchor_vectors()),
         ("cart-log-service.json", service),
         ("cart-log-member.json", member),
+        ("cart-rules.json", rules_vectors()),
     ]
 }

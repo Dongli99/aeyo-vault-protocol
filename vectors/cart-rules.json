@@ -1,0 +1,237 @@
+{
+  "kind": "cart-rules",
+  "about": "CART.md §6.1, §7.7: what a writer decides from the log's state, named by a log in cart-log.json and the number of its entries applied. 'removal_set': the memberships an attempt removes, ascending: those 'chosen' that are still seated, never the 'writer'. 'writer_stops': whether the writer's membership is no longer seated. 'rotation_due': whether the head, an entry, is a leave that is not the erase. 'expired_invites': the seated invites whose not_after is at or before 'now', ascending.",
+  "vectors": [
+    {
+      "op": "removal_set",
+      "name": "every other membership, in ascending order",
+      "log": "every kind",
+      "applied": 8,
+      "writer": "9d95ed1262928e2973eb594174029665",
+      "chosen": [
+        "0ead0bbabe0cb3681b93c0bbd16c09e1",
+        "a2517d33ea7034bf5ab1e4c6f1ebce63"
+      ],
+      "result": [
+        "0ead0bbabe0cb3681b93c0bbd16c09e1",
+        "a2517d33ea7034bf5ab1e4c6f1ebce63"
+      ]
+    },
+    {
+      "op": "removal_set",
+      "name": "one that joined meanwhile and was not chosen stays",
+      "log": "every kind",
+      "applied": 8,
+      "writer": "9d95ed1262928e2973eb594174029665",
+      "chosen": [
+        "a2517d33ea7034bf5ab1e4c6f1ebce63"
+      ],
+      "result": [
+        "a2517d33ea7034bf5ab1e4c6f1ebce63"
+      ]
+    },
+    {
+      "op": "removal_set",
+      "name": "one already removed is left out",
+      "log": "every kind",
+      "applied": 10,
+      "writer": "9d95ed1262928e2973eb594174029665",
+      "chosen": [
+        "a2517d33ea7034bf5ab1e4c6f1ebce63",
+        "0ead0bbabe0cb3681b93c0bbd16c09e1"
+      ],
+      "result": [
+        "a2517d33ea7034bf5ab1e4c6f1ebce63"
+      ]
+    },
+    {
+      "op": "removal_set",
+      "name": "the writer is never removed",
+      "log": "every kind",
+      "applied": 8,
+      "writer": "9d95ed1262928e2973eb594174029665",
+      "chosen": [
+        "9d95ed1262928e2973eb594174029665",
+        "a2517d33ea7034bf5ab1e4c6f1ebce63"
+      ],
+      "result": [
+        "a2517d33ea7034bf5ab1e4c6f1ebce63"
+      ]
+    },
+    {
+      "op": "removal_set",
+      "name": "one that was never a member is left out",
+      "log": "every kind",
+      "applied": 8,
+      "writer": "9d95ed1262928e2973eb594174029665",
+      "chosen": [
+        "09090909090909090909090909090909"
+      ],
+      "result": []
+    },
+    {
+      "op": "removal_set",
+      "name": "one chosen twice is removed once",
+      "log": "every kind",
+      "applied": 8,
+      "writer": "9d95ed1262928e2973eb594174029665",
+      "chosen": [
+        "a2517d33ea7034bf5ab1e4c6f1ebce63",
+        "a2517d33ea7034bf5ab1e4c6f1ebce63"
+      ],
+      "result": [
+        "a2517d33ea7034bf5ab1e4c6f1ebce63"
+      ]
+    },
+    {
+      "op": "removal_set",
+      "name": "none chosen",
+      "log": "every kind",
+      "applied": 8,
+      "writer": "9d95ed1262928e2973eb594174029665",
+      "chosen": [],
+      "result": []
+    },
+    {
+      "op": "writer_stops",
+      "name": "a membership that is still seated",
+      "log": "every kind",
+      "applied": 8,
+      "writer": "0ead0bbabe0cb3681b93c0bbd16c09e1",
+      "result": false
+    },
+    {
+      "op": "writer_stops",
+      "name": "a membership that a removal removed stops",
+      "log": "every kind",
+      "applied": 10,
+      "writer": "0ead0bbabe0cb3681b93c0bbd16c09e1",
+      "result": true
+    },
+    {
+      "op": "writer_stops",
+      "name": "a membership that left stops",
+      "log": "every kind",
+      "applied": 11,
+      "writer": "a2517d33ea7034bf5ab1e4c6f1ebce63",
+      "result": true
+    },
+    {
+      "op": "writer_stops",
+      "name": "a membership the log never listed stops",
+      "log": "every kind",
+      "applied": 8,
+      "writer": "09090909090909090909090909090909",
+      "result": true
+    },
+    {
+      "op": "writer_stops",
+      "name": "after the erase every writer stops",
+      "log": "every kind",
+      "applied": 12,
+      "writer": "9d95ed1262928e2973eb594174029665",
+      "result": true
+    },
+    {
+      "op": "rotation_due",
+      "name": "a leave: its writer drew the generation",
+      "entry": "02052ba9058f387251bf5d38a33c1459c429000000000000000a48f9c7d79a43ed5afe75d7bc75c070954d39eb787a067b496c1f62881cc89b020000000a01a2517d33ea7034bf5ab1e4c6f1ebce63000000000000000079a784c0cf1baf8907e5a25e43f706a830ab2a4194303af6d863a906bd1c952f00000001a2517d33ea7034bf5ab1e4c6f1ebce6300019d95ed1262928e2973eb59417402966550716d5ba96a0e0b309013e3a9d57b67ec2e3d4f7bdb9b0ad6dfe63492fccc7a484ac8588b610d426c0ac3b09eb965059374525deacf3a069fc87cccc445b4ea8f1fb962b188cb532c5fc805cf048915693a62bf10bfa0759b924bcbdfb8f3866dfa01da3d9ce25a43784048749f47fcb61f21e555f2dd2b598f3934d0de6cfbe5f83d473106b8d39391b0f253867bd7ea37349fc497fc5930268326f6730b36ad62ec21e8e53794bba4d9f6fcee05184c09eb6fd1949aeb29b5c0e66f03860f",
+      "result": true
+    },
+    {
+      "op": "rotation_due",
+      "name": "a founder's leave",
+      "entry": "0205456bf5afdf3e8da423032830fc5b289200000000000000074222a49ae1cdfd98723522fe137ad952e866de483fbb641cfd9a63d42cbaed1e0000000701374c4dfe87e38d42a496cb505f6f0a1500000000000000007b1cb3db97fc8768d4d5d505574c55cd14f07a8e49232fd493920b7dbc9ab9b800000001374c4dfe87e38d42a496cb505f6f0a15018cb4b98a801a3a2007a46c812b95ba3b0241d3849a1fd1d9419014517a9b21b573c91028aa2799cca112431538cd8fad3ef12a901cab405f416376fed80cb53114655343b058842c5dd75290215f0e1acf030efd419fd12358dd79b8005615b69ab9c2ef332840dfc744329a529fce011785625667a9c399caea159455fdd31d30115b34698c60710e72411a8eb98b9438591d946f15792d02eef3f7416cdf711dc1018e24dc658bc4283342c94c8970e9e7925049e668f9beae322cc78edf6bd90ef3ba10ec5d865ac9e4561d76b2ef3ce79fd000a219cf29f9127246c50e5997bf16644a101e9af49b674647404bd6dd5bc80554fa88b7cc4953cd0413bcb78437393240d0943490702cfc5e737e2faaf5b3030639b7791bce694a901a3eee2caef57376b01136f62bac40e9cc237cacaabe7a7e2d07f69c800e02bfb8d41c02",
+      "result": true
+    },
+    {
+      "op": "rotation_due",
+      "name": "the erase starts no generation",
+      "entry": "02052ba9058f387251bf5d38a33c1459c429000000000000000bec9bfa0f459e9d202ed97f1dfcbba3f2c8b20e76fbfc76dab3b388db3b560f860000000b019d95ed1262928e2973eb59417402966500000000000000000000000000000000000000000000000000000000000000000000000000000000000000019d95ed1262928e2973eb59417402966500000d4f63918f012f5aa7f57020226de62b7023e2c71b21c28e4b48d23daf85a6b39466d739d2753fb86d57fad6d10532c8b806339db26def97cbc6a946c855120c",
+      "result": false
+    },
+    {
+      "op": "rotation_due",
+      "name": "genesis",
+      "entry": "02012ba9058f387251bf5d38a33c1459c4290000000000000000000000000000000000000000000000000000000000000000000000000000000000000001019d95ed1262928e2973eb59417402966500000000000000009042aae40e1f3c28c2d3234cfa39bd0423a43dfe3f114e81595dd9a71bea099a01897685cf7bc6b6eb220d947309c0c1bdcba8e4b1b44c6ed7bfeaa6b47e5385372e6fb100fd863413e056a15cdaf95595e4ffbb6d2efc51a0fcc6f025ca36580200000000019d95ed1262928e2973eb594174029665d62a95097f99168e00c4862a8851368c76b12c616006b0fbffb7b65e59a4521d75be86fcc258bcefb8bb845586c42208411b97bc1c0012b0ec2a1df672d0e8e235364fb05db89f04bcc9cd89b2f228874357de8ac5ae68aaf331a3adb867cdc7d2a9d4807a6f79b631e57d328d6c3015d4ea964e350c78d340b7e891b0b16f11fbc96bf8c88d92ca3230e00fe299bd06",
+      "result": false
+    },
+    {
+      "op": "rotation_due",
+      "name": "an invite",
+      "entry": "02022ba9058f387251bf5d38a33c1459c4290000000000000001fcbd82f990eb1b4a99ebbd2fe13636630a706aba1b25eba04247d45b7cb2909600000001019d95ed1262928e2973eb5941740296650000000000000005946acba83d22bc8fdf561f27505ae6fed7e0c8eeabf41cf1c7131aa48b012e3a000101000001a3185c5000011a1bcaec752c8872f3b54e67c798a3d846a811e2487e76977a1db767a02221e14f870d1091bc4bcf1ea3c25a10b925bbc2ff70a9179e41be3f8d4ee7777a297908e7133f53098c55fa61508938ca486dce69f383cb06a0136acb7ffbdd24b08d000000029d95ed1262928e2973eb59417402966508e0f34f8dd5b67caddc7e5ace519a8e0ff682b027cfafc221fa2aa2e31a6b173fda54ac25c197900300cc544fb84c69788bfacb25a85626dacce724952e53bdfefdfa1a13c68b2f7d23c4943083331de4519e9d80596bbe87de25746247169dbcd42ea3836ad56c9716157fa82dcac864bca07b95fb9694c129341323c5d75db4161a9346375a3dfbeadec604f4e0403aced0c1763727131a0fae70c3b0e01d886d23cdd06830a33f160bd43d84e29677c8683ed3d2c8b69a703e6b443c50a079d7e1422effa55713976a29aebb1470be25815269ade79aaf85f2ae8a7e7d8ddf1531b08ceff37d84253fb07a1ae70dde7ec43d68ab4f8f829507230ec02cd6cc2022358cf08287766baae6db3acec713ed7aeeb8701b5500fbf15111a1c102",
+      "result": false
+    },
+    {
+      "op": "rotation_due",
+      "name": "a join",
+      "entry": "02032ba9058f387251bf5d38a33c1459c4290000000000000002583e6411766deed159cc9818f0e14475d46150a26bfc6b16d55ee39b68760af70000000202e4519e9d80596bbe87de25746247169d0000000000000005811bb379070a6f5f45ee64f40b26b6803511708642b882a8ac77ccdd1230b7fb012888ddf646017a83703dc483633a59863440b089aa503d4982909c2a4656ea3a76e5bafe01f191d240bcb89d56d27bc778cc7248a5fbe58138738c67af12f22000000001e4519e9d80596bbe87de25746247169d029d95ed1262928e2973eb59417402966591c023533b5ec0b083eb26cdc6737680b39df3ee886779f2b20468d02df0610f34ea9a9e0fd2000067c91b1b95cb9e48203410293b98be6c759a4dfb79ee6b5fcf968ef7cf1c5f1e9a35f6e9864f1025a2517d33ea7034bf5ab1e4c6f1ebce6350fd6d35d31f426196dd4a180063ab8a8b8752dff3a286b29dc603c18586130385764a93024e471a21144c868b038b9df6b835cc509543c7084e69740c13140fd0e32689daa96dedfbddf176a61db7335febab1db9c3a0a2461bc45088674c12856db206714aa2ef23f36bfe5b8b438261bc96bcf427a2159457099b7bff2ff2ebdb4f65a9b5ca3154dda671d2f1c8ae8d551f8a361d79739c1fa2d90b9a28a7bf9f4589069d6de7ff9909622e7ccee0986826e9a06e2bcb25beddbc74b74f0cfa18464743a94da583e5d35fe26525fcf9d388aadaf1fa644e868ec321e8b78a3d393d8770532ff5954c5bebab4098de5d7d293bf31973f45cf24c44be47500c",
+      "result": false
+    },
+    {
+      "op": "rotation_due",
+      "name": "a rotate",
+      "entry": "02042ba9058f387251bf5d38a33c1459c4290000000000000004eef793ff4621c58c165476ebab362ccaf6726afe179f194cea8a70b419765ed700000004019d95ed1262928e2973eb5941740296650000000000000000d4f32cf6fa7bb533fda2e4b22b31b39e7c053cc88cd9be655dc50ea07ab30cb2000000000141ebb32481d9a03292fa190c16bbbbb4029d95ed1262928e2973eb5941740296659a0ac3853dfc178152906ddd251d7b16e14110b820ea23c8df8aa758a68ff0260c9f26ed23b5938964e359c46df1a778e6d1d274e5b80165fce38bdafc66a6982b2819d996b30ba507c01792b80208aba2517d33ea7034bf5ab1e4c6f1ebce6369975f98e079d2afd7749d4fbf90dd07a46d7ca6d9bca5ee4e0e8e4f40471e0a6707a43a9bfbd598e31436c7d5d4cd4c3eb21e474b65b5cf3081e584a2e72cfd47539aa2a8a67f6d655cb8457f3202a5540bcb61bc5ac055e7cbfb45848328caed569d6df9f8298c4fd0720e3884579db17f726042de50826c3ab6c93c996be9599d3f39328bad573546afb2ffb1d7c0bd588d0bda4a7962efb405c3fd73a762713ed2e5b7dbf4f3ce45102a0c60227395109ebbf837c99763a0353c82080304",
+      "result": false
+    },
+    {
+      "op": "rotation_due",
+      "name": "a re-key",
+      "entry": "02072ba9058f387251bf5d38a33c1459c4290000000000000005cc50c23c8efa62f12c861e745b1143621fc479a33c630f881d945c88cd0c333a0000000501a2517d33ea7034bf5ab1e4c6f1ebce63000000000000000560a8f137d7655ad35e2c943bb1df6fb5286430d6b419ee392a540c3de0532437000001130b23c031dc760c6b3dfc0a70397b422311742efb0010e128e1126b07adb709af3e5af0d7565f412118169383c06655fa8a2a0004e75976a9a3edd7a7a9ca5e0000029d95ed1262928e2973eb594174029665ab644e4ac9fb420331e0779b3ba606d7b361522d79a97bd6ae55f019fc10a638b281e6aa122e706927d735b6b9b95adc061c6031e5dd4b575e3e9981abd451dbe34e01ad1a8fe312936321a469764efba2517d33ea7034bf5ab1e4c6f1ebce63ea9ee7262381709e696d2e1ec7ac63b9b9cee1472b25ac74eb9d498fd37770052d625af40f9830d75a75d889fbd16b1ce63813b88232b39d8c93182742f1b443545dc7afaf2d0a61ab7052cbaedc0b1fb453d44b70f3cbe04f06174ade01a3496ff304c2b4f815c2c015e1034112d270d2e166bd1ffccaf0a34d3fb410062100305a14f8cb4000ff99f2da7809672b067f8d66f5b10565837770d78c6dd6597477a14e412bad96fcf4d302d762bddd7da26efeff2660c99c862956de11b08908017e542dbf901fd9e5ee9e39adda5661dfd78eccd95bfd805662cfec939303f1b541d92adc07dfa55bea46c7c589c7d65d99d90761853fdbc87d24f1c1fdd50a",
+      "result": false
+    },
+    {
+      "op": "rotation_due",
+      "name": "a remove",
+      "entry": "02062ba9058f387251bf5d38a33c1459c4290000000000000009fe03141531a06ab0f2e5bac300157101bb5f08c71d57cb676a1d03cd4f9bb9fe00000009019d95ed1262928e2973eb5941740296650000000000000000ded9207ac0047d3c90707288f9541ecacec7348d094ec30ef2255e97674e4827000000010ead0bbabe0cb3681b93c0bbd16c09e101bac8dbe038c931e15beea3a0ac858201029d95ed1262928e2973eb594174029665821ca0fcd6580264bd930f2ca557cf129709e670d35bdc35ff27910629a9fc5ca8bfbe4e29f7cfa4905edd5bea75602775a841ba47e965051683cc99b94b4b51a6aba2c916619b77f979a5360da3e396a2517d33ea7034bf5ab1e4c6f1ebce6394de272a809edd06c23c32bce63a71d2e46fb25bed8fc3e5c0f4e3759265b174380dd32b7a005edbb98e1f5e7987b3934e43be9b5634c8021771eff30a8ab3b64a2f7f80809d1191b3d650cba3f81e5a57957b68bd28b102e8b56962e930ddb7cae94f379d59c26736e1cc5370401b54ebb0eee0922867e0bf7c860a4ee6fd2430b4278d6030337138cd259f5a20d2de772a9dd9467bbfc3a25b9808a1efc29505e00b16ff6eb9da539711a2cc4255c54f9b507cdea604bb5fbbc10efc030703",
+      "result": false
+    },
+    {
+      "op": "expired_invites",
+      "name": "a millisecond before not_after",
+      "log": "every kind",
+      "applied": 2,
+      "now": 1799999999999,
+      "result": []
+    },
+    {
+      "op": "expired_invites",
+      "name": "at not_after",
+      "log": "every kind",
+      "applied": 2,
+      "now": 1800000000000,
+      "result": [
+        "e4519e9d80596bbe87de25746247169d"
+      ]
+    },
+    {
+      "op": "expired_invites",
+      "name": "a used invite is no seat",
+      "log": "every kind",
+      "applied": 3,
+      "now": 18446744073709551615,
+      "result": []
+    },
+    {
+      "op": "expired_invites",
+      "name": "crossover invites expire too, in ascending order",
+      "log": "the crossover's vault, to its erase",
+      "applied": 3,
+      "now": 1800000000000,
+      "result": [
+        "316667916abe4c95749caac4b110e369",
+        "85625667a9c399caea159455fdd31d30"
+      ]
+    },
+    {
+      "op": "expired_invites",
+      "name": "the one a join used is left out",
+      "log": "the crossover's vault, to its erase",
+      "applied": 4,
+      "now": 1800000000000,
+      "result": [
+        "85625667a9c399caea159455fdd31d30"
+      ]
+    }
+  ]
+}

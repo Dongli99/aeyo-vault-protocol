@@ -61,6 +61,7 @@ which no vector file holds: the 4,096 bytes (`tests/cart_log_vectors.rs`).
 | `cart-log-anchor.json` | `cart-log-anchor` | §6.5, §7.5: a log trusted only from each of the four anchors, each anchor refused, and folds that stop |
 | `cart-log-service.json` | `cart-log-service` | §6.4: the service's verdict on an entry, `410` then `409` then `403` then `400`, each rule broken alone and the order with two |
 | `cart-log-member.json` | `cart-log-member` | §6.5: a member's verdict with what it opens, and a removed member's check of its own removal |
+| `cart-rules.json` | `cart-rules` | §6.1, §7.7: which memberships a removal removes, whether the writer stops, whether a rotation is due, which invites have expired |
 
 **Two conventions.** An X25519 secret is given as RFC 7748 §5 clamps it; RFC 9180 Appendix A lists the same scalar
 before clamping, and the two behave the same in X25519. A signature is the 64 bytes `r ‖ s`.

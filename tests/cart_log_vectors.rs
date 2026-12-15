@@ -9,6 +9,7 @@ use aeyo_vault::{
         ids,
         keys::{InviteKeys, InviteSecret, JoinValue, MemberKeys},
         log::{self, Anchor, Broken, FoldStop, Forbidden, Invalid, Outcome, Reject, Standing, State, StopReason},
+        rules,
         slot::Reader,
         writer::{self, Plan},
     },
@@ -320,4 +321,33 @@ fn an_entry_at_the_last_generation_has_no_next_one() {
     );
     assert_eq!(at_the_last(3, rotate.entry, &cast.a), Err(Reject::Invalid(Invalid::GenerationExhausted)));
     assert_eq!(at_the_last(11, main.built[11].entry.clone(), &cast.a), Ok(()));
+}
+
+/// §6.1, §7.7: the four rules, over the logs of `cart-log.json`.
+#[test]
+fn the_rules_a_writer_decides_by() {
+    let logs = logs();
+    for v in vectors("cart-rules.json", "cart-rules") {
+        let name = s(&v, "name");
+        let state = || state_of(&logs, s(&v, "log"), v["applied"].as_u64().unwrap());
+        match s(&v, "op") {
+            "removal_set" => {
+                let got = rules::removal_set(&state(), &unhex_n(s(&v, "writer")), &ids_of(&v["chosen"]));
+                assert_eq!(got, ids_of(&v["result"]), "{name}");
+            }
+            "writer_stops" => {
+                let got = rules::writer_stops(&state(), &unhex_n(s(&v, "writer")));
+                assert_eq!(got, v["result"].as_bool().unwrap(), "{name}");
+            }
+            "rotation_due" => {
+                let got = rules::rotation_due(&Entry::parse(&unhex(s(&v, "entry"))).unwrap());
+                assert_eq!(got, v["result"].as_bool().unwrap(), "{name}");
+            }
+            "expired_invites" => {
+                let got = rules::expired_invites(&state(), v["now"].as_u64().unwrap());
+                assert_eq!(got, ids_of(&v["result"]), "{name}");
+            }
+            other => panic!("{name}: op {other}"),
+        }
+    }
 }
