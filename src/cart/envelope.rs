@@ -279,7 +279,8 @@ fn read_inner(inner: &[u8]) -> Result<Inner<'_>, Error> {
 ///
 /// A hold is decided from the bytes alone, wherever they are first known: a version or kind this build does not know is
 /// held before anything else is read of it. Where an envelope breaks more than one rule, the first in this order is its
-/// reason: vault id, seal, layout, `n`, size class, padding, signature, lane tag, lane's membership.
+/// reason: vault id, seal, layout, `n` (0, or 1 with a `prev` that is not zeros), size class, padding, signature, lane
+/// tag, lane's membership.
 pub fn open_batch(
     envelope: &[u8],
     vault_id: &[u8; 16],
@@ -313,6 +314,9 @@ pub fn open_batch(
     };
     if inner.n == 0 {
         return Verdict::Refuse(Error::BatchNumberZero);
+    }
+    if inner.n == 1 && inner.prev != [0u8; 32] {
+        return Verdict::Refuse(Error::FirstBatchPrevNotZero);
     }
     let unpadded = (HEADER_LEN + inner.signed_len + SIGNATURE_LEN + aead::TAG_LEN) as u64;
     if envelope.len() as u64 != size_class(unpadded) {

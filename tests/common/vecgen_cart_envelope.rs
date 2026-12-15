@@ -379,6 +379,14 @@ fn envelope_vectors() -> Value {
         &f.vault_id,
         refuse("BatchNumberZero"),
     ));
+    let chained = inner_prefix(1, &f.lane, 1, &prev, &body, &[]);
+    v.push(broken(
+        "refuse: a lane's first batch with a prev that is not zeros",
+        f.envelope(1, &r, &chained),
+        ok.clone(),
+        &f.vault_id,
+        refuse("FirstBatchPrevNotZero"),
+    ));
     let mut inner = f.signed_and_padded(&good_prefix);
     inner[good_prefix.len() + 10] ^= 1;
     v.push(inner_only("refuse: a signature that does not verify", inner, refuse("EnvelopeSignatureInvalid")));

@@ -49,7 +49,7 @@ cart's contents. The bytes a batch carries stay opaque to the sealing layer.
 | **K2** | **Merge by content.** Folding is a join: the same operations, in any order and any number of times, give the same state. So a device that takes a new lane keeps its state, and a snapshot folds over batches already applied. What a snapshot holds beyond the truth cannot be taken out again. |
 | **K3** | **Write its state as a snapshot** (§5.4): every create and every tombstone; whole, the state of every object not deleted, and of every object that crossed out, with its cascade. It MUST drop all group state that compaction may drop. A reader counts no operation of a snapshot as anyone's act. |
 | **K4** | **Say what a tombstone is.** A **crossing** is an object that leaves the cart for another, with its children (its cascade); neither a delete nor a check-off is one. A create carries no user text. |
-| **K5** | **Record what it has applied:** per lane, the applied batch numbers as ranges, and the tip batch's hash; and keep each applied batch's arrival sequence. |
+| **K5** | **Record what it has applied:** per lane, the applied batch numbers as ranges, and the hash of the batch at the highest of them, the tip (§5.4); and keep each applied batch's arrival sequence. |
 | **K6** | **Rebuild in scratch state,** from an earlier snapshot and the batches after it, what a later snapshot should hold, and say whether that snapshot misses or disagrees. |
 | **K7** | **Say when it holds a batch it cannot fold.** |
 | **K8** | **Copy a cart's content** into a private cart whose ids derive from the vault id and the membership id, so that a leave's and a removal's copies, on any device of the account, are one; and copy a private cart into a cart vault, as its first batch. |
@@ -228,7 +228,7 @@ envelope = clear header (86) || ChaCha20-Poly1305 ciphertext of the padded inner
 | padding | variable | zeros to the size class (`SPEC.md` §5.4) |
 
 `SPEC.md` §5.1's hold-and-refuse rules apply to this layout. Added: **a member MUST refuse** an envelope whose lane tag is
-not its `(lane, n)`'s, or whose lane it has seen under another membership.
+not its `(lane, n)`'s, whose lane it has seen under another membership, or whose `n` is 1 with a `prev` that is not zeros.
 
 ### 5.2 What is signed
 
@@ -273,6 +273,12 @@ be 0. A record holds a range because its writer has applied a batch of its lane,
 refuses** a part outside 1 to `parts`, and every break of these rules. The membership beside each lane lets a joiner
 attribute what it reads to the member who wrote it, before its invite too. The list names no batch that was left
 unapplied, so a device holding a batch it cannot fold writes no snapshot.
+
+**The tip is the batch hash of the lane's highest applied number,** the last range's `last`; a hole below it does not
+change it. It is the one number a reader can check from: the lane's next batch names that hash in `prev`, and a second
+batch at that number would differ from it, while the end of an earlier range would leave the next batch unchecked. **A
+reader that meets batch `last + 1` of a covered lane checks its `prev` against the tip;** a disagreement is a clone at a
+member (§5.3). The batches beside a hole stay unchecked until the reader holds them.
 
 ## 6. The membership log
 
