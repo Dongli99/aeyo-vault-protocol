@@ -21,7 +21,7 @@ use common::{
     Draws, Script,
     vecgen::seed,
     vecgen_cart_envelope::account_root,
-    vecgen_cart_log::{CartLog, Ticket, the_log, ticket},
+    vecgen_cart_log::{self, CartLog, Ticket, the_log, ticket},
     vecgen_cart_state::{ARRIVAL, NOW, crossover_log, full_log, logs, opening, two_uses_log},
 };
 use std::collections::BTreeSet;
@@ -41,8 +41,9 @@ fn ring() -> Ring {
     let mut members: Vec<MemberKeys> = members.map(|m| m.keys.clone()).to_vec();
     members.extend([full.a.keys.clone(), full.b.keys.clone()]);
     let tickets = [cast.invite_link, cast.invite_qr, cast.invite_link_c, cast.invite_dropped];
+    let other = ticket(&vecgen_cart_log::crossover_log().vault_id, "cart log crossover invite");
     let tickets =
-        tickets.into_iter().chain([x.cx1, x.cx2, x.link1, x.link2, two.t]).chain(full.tickets).collect::<Vec<_>>();
+        tickets.into_iter().chain([x.cx1, x.cx2, x.link1, x.link2, two.t, other]).chain(full.tickets).collect();
     Ring { members, tickets }
 }
 
@@ -135,7 +136,8 @@ fn assert_everyone_opens(ring: &Ring, before: &State, on: Option<&State>, w: &Wr
 fn every_entry_of_the_vector_logs_is_written_with_the_generators_draws() {
     let ring = ring();
     let (mut kinds, mut count) = (BTreeSet::new(), 0);
-    for (name, log) in logs() {
+    // The logs of the state vectors, and the opening the entry vectors write.
+    for (name, log) in logs().into_iter().chain([("the entry vectors' opening", vecgen_cart_log::crossover_log())]) {
         let mut state = raw::empty_state(log.vault_id);
         for (at, built) in log.built.iter().enumerate() {
             let name = format!("{name}, entry {at}");

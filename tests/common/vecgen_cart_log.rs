@@ -365,7 +365,7 @@ pub fn the_log() -> (CartLog, Cast) {
 }
 
 /// A vault's opening at the crossover: genesis and a crossover invite, with no snapshot.
-fn crossover_log() -> CartLog {
+pub fn crossover_log() -> CartLog {
     let root = account_root("cart log account A");
     let a = Member::new("cart log account A", JoinValue::for_relay(&root, b"0f8a3c5e-1b2d-4e6f-9a0b-c1d2e3f40516"));
     let vault_id = ids::vault_id(a.keys.signing_public());
