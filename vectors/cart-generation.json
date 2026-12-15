@@ -1,0 +1,112 @@
+{
+  "kind": "cart-generation",
+  "about": "CART.md §4.5: PRK_g = HKDF-Extract(vault_id, G_g); batch_root, log_root and commit are HKDF-Expand(PRK_g, label || u32(g), 32); the object key; the sealed previous secret's key; a slot's HPKE info (§6.3); and the lane tag.",
+  "vectors": [
+    {
+      "op": "generation",
+      "name": "generation 1",
+      "vault_id": "b486a3f82a42ff45cc13f8da5bb060eb",
+      "generation": 1,
+      "secret": "6d78e71f1ecc6ec53e29bdd5b4ec44cc75731e82d779c27c9a5173ebc94195d1",
+      "prk": "f985f958307743379e9a287b15e4d5e44b9460ca6680dd342d636c5122936121",
+      "batch_root": "25110fb63ca4a085bdb098106ea6b5696714ff405318d7988b9ecdd9f75b8a66",
+      "log_root": "ec7da2f13a6ead3c04910f822743dfce4969cf164fe7db79c080dafdbfb33047",
+      "commit": "a13ea8e4f51be81839a83c033212a88a6a663111bbc4308f4112ad323d58e9fc",
+      "r": "051ceefc5b53c2f871e70fee80b9ae2c37e377caaafbbed7e10bbeb0dfdc10e1",
+      "object_key": "8c39efcf8e764c35d27e7c9540f1baf46d749ae303d4a653be8e192a4e591b28",
+      "previous_secret_key": "7274f42b75e70c831460db5fd1db50bafcb185f91296bcd7d0dfae0e5ce20bd9"
+    },
+    {
+      "op": "generation",
+      "name": "the same secret, generation 2",
+      "vault_id": "b486a3f82a42ff45cc13f8da5bb060eb",
+      "generation": 2,
+      "secret": "6d78e71f1ecc6ec53e29bdd5b4ec44cc75731e82d779c27c9a5173ebc94195d1",
+      "prk": "f985f958307743379e9a287b15e4d5e44b9460ca6680dd342d636c5122936121",
+      "batch_root": "ba440fc23fb01e84a4e0203cd8eb2ed54bc87685bf941d1da9b3b5bff3ac9be6",
+      "log_root": "de281dd6f3413dd3f4dec5bc6df2f477dcb475d82bcd1027be2ed7fecd5650ad",
+      "commit": "44ce436b9663531160de0e75297bca5561bbcfec3ab904e6ae195064ecf8e4a5",
+      "r": "051ceefc5b53c2f871e70fee80b9ae2c37e377caaafbbed7e10bbeb0dfdc10e1",
+      "object_key": "4c0ca75cbb1ebf10447e4c2bd3d5d8f37d69a3d9e4bdd4efe0aef0ae981aa75a",
+      "previous_secret_key": "ff514903fe0ab7941f1224b47e3955be70243cb3c3bcc886cad6ab3c5b17bce8"
+    },
+    {
+      "op": "generation",
+      "name": "the same secret, another vault",
+      "vault_id": "9875eafb03c4bbe99f6708df7795bc7a",
+      "generation": 1,
+      "secret": "6d78e71f1ecc6ec53e29bdd5b4ec44cc75731e82d779c27c9a5173ebc94195d1",
+      "prk": "254164e097a710768dff27ec70bd52ab803f79c9d544d44dec94b24ce10a2b9e",
+      "batch_root": "284819e703367017e06899a093c1b64539432130da11ea670117247ce37a4bd4",
+      "log_root": "9af6e2957a5b2ca536d07bbb7a997c800386085f8ecf1af383e42e7b7d1a55be",
+      "commit": "8b52d37a6a4b43482ef484ea8db400e4f987e73e7655bdcf976e7d2802b21ae4",
+      "r": "051ceefc5b53c2f871e70fee80b9ae2c37e377caaafbbed7e10bbeb0dfdc10e1",
+      "object_key": "b28a9a9b94fdd781ad983765ec187d9d5b354377faa3f47e64a555301bed17f3",
+      "previous_secret_key": "61de0bd94001a35f8a43154d26260be2d3863846994707a113a9335d181cdad3"
+    },
+    {
+      "op": "generation",
+      "name": "generation 2^32 - 1",
+      "vault_id": "b486a3f82a42ff45cc13f8da5bb060eb",
+      "generation": 4294967295,
+      "secret": "ec58a1a540549fb1ae5047e9ab3ba689398261b5e0556c038ddb3abdb681a85f",
+      "prk": "1669eaf2b3678d9f1be1a81bec2f5cfa856d161396157d595d3d7f4e04e06763",
+      "batch_root": "ebb3803b109dd38f6707a59200ef48d9fc39f0184187c41f5d0f36fca6c1c2a9",
+      "log_root": "18753b4c63d455eb25460a2505b994dd1237b58fd55445e2f96ee27ac88a08e3",
+      "commit": "a7a38f01afc4397b6ca946d070b0ac7c5daa1b6484a5773add63795d7dc88611",
+      "r": "051ceefc5b53c2f871e70fee80b9ae2c37e377caaafbbed7e10bbeb0dfdc10e1",
+      "object_key": "61ca500167a081a1b0242acfd3297ff9e11ed9bc9ba9deb23431dcb3fe880230",
+      "previous_secret_key": "bbb590925093eac025164cd88170d3f7b3600388a586c8506f1ebabc56a0f3de"
+    },
+    {
+      "op": "slot_info",
+      "name": "a slot",
+      "vault_id": "b486a3f82a42ff45cc13f8da5bb060eb",
+      "index": "3",
+      "generation": 4,
+      "label": "e17369f3fcddf9b020309ebdda7340e3",
+      "info": "6165796f2d636172742f3220736c6f74b486a3f82a42ff45cc13f8da5bb060eb000000000000000300000004e17369f3fcddf9b020309ebdda7340e3"
+    },
+    {
+      "op": "slot_info",
+      "name": "the largest index and generation",
+      "vault_id": "b486a3f82a42ff45cc13f8da5bb060eb",
+      "index": "18446744073709551615",
+      "generation": 4294967295,
+      "label": "e17369f3fcddf9b020309ebdda7340e3",
+      "info": "6165796f2d636172742f3220736c6f74b486a3f82a42ff45cc13f8da5bb060ebffffffffffffffffffffffffe17369f3fcddf9b020309ebdda7340e3"
+    },
+    {
+      "op": "lane_tag",
+      "name": "batch 1",
+      "vault_id": "b486a3f82a42ff45cc13f8da5bb060eb",
+      "lane": "4afbc664bd218d7f57d91a5845b3237a",
+      "n": "1",
+      "tag": "baddcbde9a02711363fd3232be4fdbc4"
+    },
+    {
+      "op": "lane_tag",
+      "name": "batch 2 of the same lane",
+      "vault_id": "b486a3f82a42ff45cc13f8da5bb060eb",
+      "lane": "4afbc664bd218d7f57d91a5845b3237a",
+      "n": "2",
+      "tag": "27719be070b8f1a136b19bc723624496"
+    },
+    {
+      "op": "lane_tag",
+      "name": "the largest number",
+      "vault_id": "b486a3f82a42ff45cc13f8da5bb060eb",
+      "lane": "4afbc664bd218d7f57d91a5845b3237a",
+      "n": "18446744073709551615",
+      "tag": "35e0eb91c82da1119e7a650b5311cbeb"
+    },
+    {
+      "op": "lane_tag",
+      "name": "the same lane and number in another vault",
+      "vault_id": "9875eafb03c4bbe99f6708df7795bc7a",
+      "lane": "4afbc664bd218d7f57d91a5845b3237a",
+      "n": "1",
+      "tag": "5a08b7d5c7b94bfca91f57139b7debc2"
+    }
+  ]
+}

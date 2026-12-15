@@ -1,0 +1,300 @@
+{
+  "kind": "cart-request",
+  "about": "CART.md §9.2: the signed bytes of a request, its signature under the principal's Ed25519 key and its Aeyo-Auth header ('verify', with the key it is verified under), and the header's strict parse ('auth_parse'). The negatives change one field after signing.",
+  "vectors": [
+    {
+      "op": "verify",
+      "name": "a membership reads the log: no body",
+      "method": "GET",
+      "target": "/v2/carts/nUV-2ckw4CNBMuZzMDXsHQ/log?from=0",
+      "vault_id": "9d457ed9c930e0234132e6733035ec1d",
+      "authoriser": 1,
+      "principal_id": "b99a14979af8af61747eec29998b18e3",
+      "body": "",
+      "key": "df7f47a947122c09ed9c207d984c297863ef4dcbc9a292b913ed1eb6dfb54814",
+      "signed_bytes": "6165796f2d636172742f3220726571756573740003474554002b2f76322f63617274732f6e55562d32636b7734434e424d755a7a4d44587348512f6c6f673f66726f6d3d309d457ed9c930e0234132e6733035ec1d01b99a14979af8af61747eec29998b18e3e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "3864dd6173bec3eb97b57a73f783df1e24a083f88ee993c49b19e4be23e0d2b53fbfa27f36b2f51307ba998b359bc7be1e3317823a7373463e1279e917f60c01",
+      "aeyo_auth": "AbmaFJea-K9hdH7sKZmLGOM4ZN1hc77D65e1enP3g98eJKCD-I7pk8SbGeS-I-DStT-_on82svUTB7qZizWbx74eMxeCOnNzRj4SeekX9gwB",
+      "result": "ok"
+    },
+    {
+      "op": "verify",
+      "name": "a membership uploads a batch",
+      "method": "POST",
+      "target": "/v2/carts/nUV-2ckw4CNBMuZzMDXsHQ/batches",
+      "vault_id": "9d457ed9c930e0234132e6733035ec1d",
+      "authoriser": 1,
+      "principal_id": "b99a14979af8af61747eec29998b18e3",
+      "body": "86af50353078a57714b15b98ecae8cf348cef36b4b0371473463dead5eeb9e8c32bafa34ad0400e533bc2b571694d7f2753bdaa3dc3a549e80a723efcc8aa2b9c7831572db83a996b47e088365f22e957474ceff50c1524775038165fd3ee129d1a10ebdddf1b647c38efd9932fca00310cb8db7c2d26afb6f2287742f7cd24317fff5c2e5eae5170e948e071f7de23580a880033f2dcc7626136720fbf064d1272b0a83ff6622af90f923d12f8b0d159dc4500d228918e85a11259005df25b532633d3bedb72218",
+      "key": "df7f47a947122c09ed9c207d984c297863ef4dcbc9a292b913ed1eb6dfb54814",
+      "signed_bytes": "6165796f2d636172742f3220726571756573740004504f535400282f76322f63617274732f6e55562d32636b7734434e424d755a7a4d44587348512f626174636865739d457ed9c930e0234132e6733035ec1d01b99a14979af8af61747eec29998b18e3c8747a2b38389b5c6c3adfbb1edddf6e9eb6f3987ad93e08e52bda36cf435407",
+      "signature": "e87755f9075c47383be5e2cd1705bbc56262eb9c62a99fdcf0f84fbe1761dd15112d8326bf32b0af54327a8ddbe74db5fd084ce623eb8e7c102ba61df7efe203",
+      "aeyo_auth": "AbmaFJea-K9hdH7sKZmLGOPod1X5B1xHODvl4s0XBbvFYmLrnGKpn9zw-E--F2HdFREtgya_MrCvVDJ6jdvnTbX9CEzmI-uOfBArph337-ID",
+      "result": "ok"
+    },
+    {
+      "op": "verify",
+      "name": "a founding membership: POST /v2/carts",
+      "method": "POST",
+      "target": "/v2/carts",
+      "vault_id": "9d457ed9c930e0234132e6733035ec1d",
+      "authoriser": 1,
+      "principal_id": "b99a14979af8af61747eec29998b18e3",
+      "body": "7fb65e1c15036b9b47032f253a9a17a4e5d5e5e77b0ad5bdf8247bd78d84d90c84448a59f0bf3c1cfafae6e97ffc566d399d568a21ca49ed7e3bba3a7d06e3a791ba6e92081003f746ca328545139418248f3770bab6f1d734ae97a93c0c5aeed451a09f4bc3ac92ac5c5798bacc3e88a1416d30e6f77ba23cf373961bbd21e36ed0a905ddb09015a577e1142e0803a99af8d94372aeb8cf65b2e1a4a4e360f7417f02cad5615946244d888392d293e83233d33f341c1fd5165016d77839297f85ef303fb51e8f65fee154f00035af7c9a591d888a5c0015541113f84142df1d520d0c0c1986189f60d66538c32e6d20a329c7e0b758b0c1a1bc08474f841438e37c9701117a214a7ea582c0f64a4809791c271b92e3f323132cd31a30516395c445e30bc0555307bede60b35a004a1bd5b8fa1557e2e3cd29f509754e4d0929ff89a8aba6f885682fce6222303e7e5b38db1319cdb1746f6a7572e2d1",
+      "key": "df7f47a947122c09ed9c207d984c297863ef4dcbc9a292b913ed1eb6dfb54814",
+      "signed_bytes": "6165796f2d636172742f3220726571756573740004504f535400092f76322f63617274739d457ed9c930e0234132e6733035ec1d01b99a14979af8af61747eec29998b18e3d6a00c62135e5a8fc0d9004f82a58019ee2a65a843ddc2f40d5d1f97e4dff198",
+      "signature": "3e0c2401618d4cb7db5af98cb0a93500d376be34c89f3230fcecf8a54967d0ceb114ae64e7eceb74945fe22b855a8983712e20081bbdf58ecae090d85360d20b",
+      "aeyo_auth": "AbmaFJea-K9hdH7sKZmLGOM-DCQBYY1Mt9ta-YywqTUA03a-NMifMjD87PilSWfQzrEUrmTn7Ot0lF_iK4VaiYNxLiAIG731jsrgkNhTYNIL",
+      "result": "ok"
+    },
+    {
+      "op": "verify",
+      "name": "an invite reads the log",
+      "method": "GET",
+      "target": "/v2/carts/nUV-2ckw4CNBMuZzMDXsHQ/log?from=0",
+      "vault_id": "9d457ed9c930e0234132e6733035ec1d",
+      "authoriser": 3,
+      "principal_id": "bace1473e536486193e83891a0bf360d",
+      "body": "",
+      "key": "a418cbd024847746f8ddf3208d39c3e6c5a29001aa0bc30a0674135f3edc61ef",
+      "signed_bytes": "6165796f2d636172742f3220726571756573740003474554002b2f76322f63617274732f6e55562d32636b7734434e424d755a7a4d44587348512f6c6f673f66726f6d3d309d457ed9c930e0234132e6733035ec1d03bace1473e536486193e83891a0bf360de3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "052f4ce99df2a4a67c5bc50a0210960b2babd3a216a93738ea95e8840551ea4693c268c51e0ac858c3abc2b1617d46d4b9e156685eafeaa6f13340bf1a6f7a02",
+      "aeyo_auth": "A7rOFHPlNkhhk-g4kaC_Ng0FL0zpnfKkpnxbxQoCEJYLK6vTohapNzjqleiEBVHqRpPCaMUeCshYw6vCsWF9RtS54VZoXq_qpvEzQL8ab3oC",
+      "result": "ok"
+    },
+    {
+      "op": "verify",
+      "name": "an invite appends its join",
+      "method": "POST",
+      "target": "/v2/carts/nUV-2ckw4CNBMuZzMDXsHQ/log",
+      "vault_id": "9d457ed9c930e0234132e6733035ec1d",
+      "authoriser": 3,
+      "principal_id": "bace1473e536486193e83891a0bf360d",
+      "body": "1e7dbdb3061fa0910ea417b0c82e4bbc36c0ddd3144a445b9f8cd2cbb841fb5861146ebe4127ddf3856ea09ffffe9f648b35b5df7cf7e689348c03a86c88a1702f70e363db8aa90f88ed90480e1fd10a5598bcb93ad07274b751a11412e341c701abd11a",
+      "key": "a418cbd024847746f8ddf3208d39c3e6c5a29001aa0bc30a0674135f3edc61ef",
+      "signed_bytes": "6165796f2d636172742f3220726571756573740004504f535400242f76322f63617274732f6e55562d32636b7734434e424d755a7a4d44587348512f6c6f679d457ed9c930e0234132e6733035ec1d03bace1473e536486193e83891a0bf360d33b170f7490a529ecafcbff1d2df24b5b4d15fb5c6f3eb4054df5b358da8ce08",
+      "signature": "17dbb08e6c87dcacb20b12df44fad430293e522874341abd47187e8664502f2e8e57e0a94a8c2ba26a4179e65b7ffcb110e04e878892e62c29b9df9c61c20808",
+      "aeyo_auth": "A7rOFHPlNkhhk-g4kaC_Ng0X27CObIfcrLILEt9E-tQwKT5SKHQ0Gr1HGH6GZFAvLo5X4KlKjCuiakF55lt__LEQ4E6HiJLmLCm535xhwggI",
+      "result": "ok"
+    },
+    {
+      "op": "verify",
+      "name": "another method",
+      "method": "POST",
+      "target": "/v2/carts/nUV-2ckw4CNBMuZzMDXsHQ/log?from=0",
+      "vault_id": "9d457ed9c930e0234132e6733035ec1d",
+      "authoriser": 1,
+      "principal_id": "b99a14979af8af61747eec29998b18e3",
+      "body": "",
+      "key": "df7f47a947122c09ed9c207d984c297863ef4dcbc9a292b913ed1eb6dfb54814",
+      "signed_bytes": "6165796f2d636172742f3220726571756573740004504f5354002b2f76322f63617274732f6e55562d32636b7734434e424d755a7a4d44587348512f6c6f673f66726f6d3d309d457ed9c930e0234132e6733035ec1d01b99a14979af8af61747eec29998b18e3e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "3864dd6173bec3eb97b57a73f783df1e24a083f88ee993c49b19e4be23e0d2b53fbfa27f36b2f51307ba998b359bc7be1e3317823a7373463e1279e917f60c01",
+      "aeyo_auth": "AbmaFJea-K9hdH7sKZmLGOM4ZN1hc77D65e1enP3g98eJKCD-I7pk8SbGeS-I-DStT-_on82svUTB7qZizWbx74eMxeCOnNzRj4SeekX9gwB",
+      "result": {
+        "error": "Ed25519EquationFails"
+      }
+    },
+    {
+      "op": "verify",
+      "name": "another target",
+      "method": "GET",
+      "target": "/v2/carts/nUV-2ckw4CNBMuZzMDXsHQ/log?from=1",
+      "vault_id": "9d457ed9c930e0234132e6733035ec1d",
+      "authoriser": 1,
+      "principal_id": "b99a14979af8af61747eec29998b18e3",
+      "body": "",
+      "key": "df7f47a947122c09ed9c207d984c297863ef4dcbc9a292b913ed1eb6dfb54814",
+      "signed_bytes": "6165796f2d636172742f3220726571756573740003474554002b2f76322f63617274732f6e55562d32636b7734434e424d755a7a4d44587348512f6c6f673f66726f6d3d319d457ed9c930e0234132e6733035ec1d01b99a14979af8af61747eec29998b18e3e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "3864dd6173bec3eb97b57a73f783df1e24a083f88ee993c49b19e4be23e0d2b53fbfa27f36b2f51307ba998b359bc7be1e3317823a7373463e1279e917f60c01",
+      "aeyo_auth": "AbmaFJea-K9hdH7sKZmLGOM4ZN1hc77D65e1enP3g98eJKCD-I7pk8SbGeS-I-DStT-_on82svUTB7qZizWbx74eMxeCOnNzRj4SeekX9gwB",
+      "result": {
+        "error": "Ed25519EquationFails"
+      }
+    },
+    {
+      "op": "verify",
+      "name": "another vault",
+      "method": "GET",
+      "target": "/v2/carts/nUV-2ckw4CNBMuZzMDXsHQ/log?from=0",
+      "vault_id": "9c457ed9c930e0234132e6733035ec1d",
+      "authoriser": 1,
+      "principal_id": "b99a14979af8af61747eec29998b18e3",
+      "body": "",
+      "key": "df7f47a947122c09ed9c207d984c297863ef4dcbc9a292b913ed1eb6dfb54814",
+      "signed_bytes": "6165796f2d636172742f3220726571756573740003474554002b2f76322f63617274732f6e55562d32636b7734434e424d755a7a4d44587348512f6c6f673f66726f6d3d309c457ed9c930e0234132e6733035ec1d01b99a14979af8af61747eec29998b18e3e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "3864dd6173bec3eb97b57a73f783df1e24a083f88ee993c49b19e4be23e0d2b53fbfa27f36b2f51307ba998b359bc7be1e3317823a7373463e1279e917f60c01",
+      "aeyo_auth": "AbmaFJea-K9hdH7sKZmLGOM4ZN1hc77D65e1enP3g98eJKCD-I7pk8SbGeS-I-DStT-_on82svUTB7qZizWbx74eMxeCOnNzRj4SeekX9gwB",
+      "result": {
+        "error": "Ed25519EquationFails"
+      }
+    },
+    {
+      "op": "verify",
+      "name": "another body",
+      "method": "POST",
+      "target": "/v2/carts/nUV-2ckw4CNBMuZzMDXsHQ/batches",
+      "vault_id": "9d457ed9c930e0234132e6733035ec1d",
+      "authoriser": 1,
+      "principal_id": "b99a14979af8af61747eec29998b18e3",
+      "body": "87af50353078a57714b15b98ecae8cf348cef36b4b0371473463dead5eeb9e8c32bafa34ad0400e533bc2b571694d7f2753bdaa3dc3a549e80a723efcc8aa2b9c7831572db83a996b47e088365f22e957474ceff50c1524775038165fd3ee129d1a10ebdddf1b647c38efd9932fca00310cb8db7c2d26afb6f2287742f7cd24317fff5c2e5eae5170e948e071f7de23580a880033f2dcc7626136720fbf064d1272b0a83ff6622af90f923d12f8b0d159dc4500d228918e85a11259005df25b532633d3bedb72218",
+      "key": "df7f47a947122c09ed9c207d984c297863ef4dcbc9a292b913ed1eb6dfb54814",
+      "signed_bytes": "6165796f2d636172742f3220726571756573740004504f535400282f76322f63617274732f6e55562d32636b7734434e424d755a7a4d44587348512f626174636865739d457ed9c930e0234132e6733035ec1d01b99a14979af8af61747eec29998b18e3891e292490d13ce487551c6f960c028b80f251551e719f28ecd91c1a5a90cef0",
+      "signature": "e87755f9075c47383be5e2cd1705bbc56262eb9c62a99fdcf0f84fbe1761dd15112d8326bf32b0af54327a8ddbe74db5fd084ce623eb8e7c102ba61df7efe203",
+      "aeyo_auth": "AbmaFJea-K9hdH7sKZmLGOPod1X5B1xHODvl4s0XBbvFYmLrnGKpn9zw-E--F2HdFREtgya_MrCvVDJ6jdvnTbX9CEzmI-uOfBArph337-ID",
+      "result": {
+        "error": "Ed25519EquationFails"
+      }
+    },
+    {
+      "op": "verify",
+      "name": "another principal",
+      "method": "POST",
+      "target": "/v2/carts/nUV-2ckw4CNBMuZzMDXsHQ/batches",
+      "vault_id": "9d457ed9c930e0234132e6733035ec1d",
+      "authoriser": 1,
+      "principal_id": "b89a14979af8af61747eec29998b18e3",
+      "body": "86af50353078a57714b15b98ecae8cf348cef36b4b0371473463dead5eeb9e8c32bafa34ad0400e533bc2b571694d7f2753bdaa3dc3a549e80a723efcc8aa2b9c7831572db83a996b47e088365f22e957474ceff50c1524775038165fd3ee129d1a10ebdddf1b647c38efd9932fca00310cb8db7c2d26afb6f2287742f7cd24317fff5c2e5eae5170e948e071f7de23580a880033f2dcc7626136720fbf064d1272b0a83ff6622af90f923d12f8b0d159dc4500d228918e85a11259005df25b532633d3bedb72218",
+      "key": "df7f47a947122c09ed9c207d984c297863ef4dcbc9a292b913ed1eb6dfb54814",
+      "signed_bytes": "6165796f2d636172742f3220726571756573740004504f535400282f76322f63617274732f6e55562d32636b7734434e424d755a7a4d44587348512f626174636865739d457ed9c930e0234132e6733035ec1d01b89a14979af8af61747eec29998b18e3c8747a2b38389b5c6c3adfbb1edddf6e9eb6f3987ad93e08e52bda36cf435407",
+      "signature": "e87755f9075c47383be5e2cd1705bbc56262eb9c62a99fdcf0f84fbe1761dd15112d8326bf32b0af54327a8ddbe74db5fd084ce623eb8e7c102ba61df7efe203",
+      "aeyo_auth": "AbiaFJea-K9hdH7sKZmLGOPod1X5B1xHODvl4s0XBbvFYmLrnGKpn9zw-E--F2HdFREtgya_MrCvVDJ6jdvnTbX9CEzmI-uOfBArph337-ID",
+      "result": {
+        "error": "Ed25519EquationFails"
+      }
+    },
+    {
+      "op": "verify",
+      "name": "the invite's authoriser on a membership's signature",
+      "method": "POST",
+      "target": "/v2/carts/nUV-2ckw4CNBMuZzMDXsHQ/batches",
+      "vault_id": "9d457ed9c930e0234132e6733035ec1d",
+      "authoriser": 3,
+      "principal_id": "b99a14979af8af61747eec29998b18e3",
+      "body": "86af50353078a57714b15b98ecae8cf348cef36b4b0371473463dead5eeb9e8c32bafa34ad0400e533bc2b571694d7f2753bdaa3dc3a549e80a723efcc8aa2b9c7831572db83a996b47e088365f22e957474ceff50c1524775038165fd3ee129d1a10ebdddf1b647c38efd9932fca00310cb8db7c2d26afb6f2287742f7cd24317fff5c2e5eae5170e948e071f7de23580a880033f2dcc7626136720fbf064d1272b0a83ff6622af90f923d12f8b0d159dc4500d228918e85a11259005df25b532633d3bedb72218",
+      "key": "df7f47a947122c09ed9c207d984c297863ef4dcbc9a292b913ed1eb6dfb54814",
+      "signed_bytes": "6165796f2d636172742f3220726571756573740004504f535400282f76322f63617274732f6e55562d32636b7734434e424d755a7a4d44587348512f626174636865739d457ed9c930e0234132e6733035ec1d03b99a14979af8af61747eec29998b18e3c8747a2b38389b5c6c3adfbb1edddf6e9eb6f3987ad93e08e52bda36cf435407",
+      "signature": "e87755f9075c47383be5e2cd1705bbc56262eb9c62a99fdcf0f84fbe1761dd15112d8326bf32b0af54327a8ddbe74db5fd084ce623eb8e7c102ba61df7efe203",
+      "aeyo_auth": "A7maFJea-K9hdH7sKZmLGOPod1X5B1xHODvl4s0XBbvFYmLrnGKpn9zw-E--F2HdFREtgya_MrCvVDJ6jdvnTbX9CEzmI-uOfBArph337-ID",
+      "result": {
+        "error": "Ed25519EquationFails"
+      }
+    },
+    {
+      "op": "verify",
+      "name": "the membership's authoriser on an invite's signature",
+      "method": "POST",
+      "target": "/v2/carts/nUV-2ckw4CNBMuZzMDXsHQ/log",
+      "vault_id": "9d457ed9c930e0234132e6733035ec1d",
+      "authoriser": 1,
+      "principal_id": "bace1473e536486193e83891a0bf360d",
+      "body": "1e7dbdb3061fa0910ea417b0c82e4bbc36c0ddd3144a445b9f8cd2cbb841fb5861146ebe4127ddf3856ea09ffffe9f648b35b5df7cf7e689348c03a86c88a1702f70e363db8aa90f88ed90480e1fd10a5598bcb93ad07274b751a11412e341c701abd11a",
+      "key": "a418cbd024847746f8ddf3208d39c3e6c5a29001aa0bc30a0674135f3edc61ef",
+      "signed_bytes": "6165796f2d636172742f3220726571756573740004504f535400242f76322f63617274732f6e55562d32636b7734434e424d755a7a4d44587348512f6c6f679d457ed9c930e0234132e6733035ec1d01bace1473e536486193e83891a0bf360d33b170f7490a529ecafcbff1d2df24b5b4d15fb5c6f3eb4054df5b358da8ce08",
+      "signature": "17dbb08e6c87dcacb20b12df44fad430293e522874341abd47187e8664502f2e8e57e0a94a8c2ba26a4179e65b7ffcb110e04e878892e62c29b9df9c61c20808",
+      "aeyo_auth": "AbrOFHPlNkhhk-g4kaC_Ng0X27CObIfcrLILEt9E-tQwKT5SKHQ0Gr1HGH6GZFAvLo5X4KlKjCuiakF55lt__LEQ4E6HiJLmLCm535xhwggI",
+      "result": {
+        "error": "Ed25519EquationFails"
+      }
+    },
+    {
+      "op": "verify",
+      "name": "another membership's key",
+      "method": "POST",
+      "target": "/v2/carts/nUV-2ckw4CNBMuZzMDXsHQ/batches",
+      "vault_id": "9d457ed9c930e0234132e6733035ec1d",
+      "authoriser": 1,
+      "principal_id": "b99a14979af8af61747eec29998b18e3",
+      "body": "86af50353078a57714b15b98ecae8cf348cef36b4b0371473463dead5eeb9e8c32bafa34ad0400e533bc2b571694d7f2753bdaa3dc3a549e80a723efcc8aa2b9c7831572db83a996b47e088365f22e957474ceff50c1524775038165fd3ee129d1a10ebdddf1b647c38efd9932fca00310cb8db7c2d26afb6f2287742f7cd24317fff5c2e5eae5170e948e071f7de23580a880033f2dcc7626136720fbf064d1272b0a83ff6622af90f923d12f8b0d159dc4500d228918e85a11259005df25b532633d3bedb72218",
+      "key": "a418cbd024847746f8ddf3208d39c3e6c5a29001aa0bc30a0674135f3edc61ef",
+      "signed_bytes": "6165796f2d636172742f3220726571756573740004504f535400282f76322f63617274732f6e55562d32636b7734434e424d755a7a4d44587348512f626174636865739d457ed9c930e0234132e6733035ec1d01b99a14979af8af61747eec29998b18e3c8747a2b38389b5c6c3adfbb1edddf6e9eb6f3987ad93e08e52bda36cf435407",
+      "signature": "e87755f9075c47383be5e2cd1705bbc56262eb9c62a99fdcf0f84fbe1761dd15112d8326bf32b0af54327a8ddbe74db5fd084ce623eb8e7c102ba61df7efe203",
+      "aeyo_auth": "AbmaFJea-K9hdH7sKZmLGOPod1X5B1xHODvl4s0XBbvFYmLrnGKpn9zw-E--F2HdFREtgya_MrCvVDJ6jdvnTbX9CEzmI-uOfBArph337-ID",
+      "result": {
+        "error": "Ed25519EquationFails"
+      }
+    },
+    {
+      "op": "verify",
+      "name": "a changed signature",
+      "method": "POST",
+      "target": "/v2/carts/nUV-2ckw4CNBMuZzMDXsHQ/log",
+      "vault_id": "9d457ed9c930e0234132e6733035ec1d",
+      "authoriser": 3,
+      "principal_id": "bace1473e536486193e83891a0bf360d",
+      "body": "1e7dbdb3061fa0910ea417b0c82e4bbc36c0ddd3144a445b9f8cd2cbb841fb5861146ebe4127ddf3856ea09ffffe9f648b35b5df7cf7e689348c03a86c88a1702f70e363db8aa90f88ed90480e1fd10a5598bcb93ad07274b751a11412e341c701abd11a",
+      "key": "a418cbd024847746f8ddf3208d39c3e6c5a29001aa0bc30a0674135f3edc61ef",
+      "signed_bytes": "6165796f2d636172742f3220726571756573740004504f535400242f76322f63617274732f6e55562d32636b7734434e424d755a7a4d44587348512f6c6f679d457ed9c930e0234132e6733035ec1d03bace1473e536486193e83891a0bf360d33b170f7490a529ecafcbff1d2df24b5b4d15fb5c6f3eb4054df5b358da8ce08",
+      "signature": "16dbb08e6c87dcacb20b12df44fad430293e522874341abd47187e8664502f2e8e57e0a94a8c2ba26a4179e65b7ffcb110e04e878892e62c29b9df9c61c20808",
+      "aeyo_auth": "A7rOFHPlNkhhk-g4kaC_Ng0W27CObIfcrLILEt9E-tQwKT5SKHQ0Gr1HGH6GZFAvLo5X4KlKjCuiakF55lt__LEQ4E6HiJLmLCm535xhwggI",
+      "result": {
+        "error": "Ed25519REncoding"
+      }
+    },
+    {
+      "op": "auth_parse",
+      "name": "a membership's header",
+      "text": "AbmaFJea-K9hdH7sKZmLGOM4ZN1hc77D65e1enP3g98eJKCD-I7pk8SbGeS-I-DStT-_on82svUTB7qZizWbx74eMxeCOnNzRj4SeekX9gwB",
+      "result": {
+        "authoriser": 1,
+        "principal_id": "b99a14979af8af61747eec29998b18e3"
+      }
+    },
+    {
+      "op": "auth_parse",
+      "name": "an invite's header",
+      "text": "A7rOFHPlNkhhk-g4kaC_Ng0X27CObIfcrLILEt9E-tQwKT5SKHQ0Gr1HGH6GZFAvLo5X4KlKjCuiakF55lt__LEQ4E6HiJLmLCm535xhwggI",
+      "result": {
+        "authoriser": 3,
+        "principal_id": "bace1473e536486193e83891a0bf360d"
+      }
+    },
+    {
+      "op": "auth_parse",
+      "name": "one character short",
+      "text": "AbmaFJea-K9hdH7sKZmLGOM4ZN1hc77D65e1enP3g98eJKCD-I7pk8SbGeS-I-DStT-_on82svUTB7qZizWbx74eMxeCOnNzRj4SeekX9gw",
+      "result": {
+        "error": "Base64Length"
+      }
+    },
+    {
+      "op": "auth_parse",
+      "name": "one character long",
+      "text": "AbmaFJea-K9hdH7sKZmLGOM4ZN1hc77D65e1enP3g98eJKCD-I7pk8SbGeS-I-DStT-_on82svUTB7qZizWbx74eMxeCOnNzRj4SeekX9gwBA",
+      "result": {
+        "error": "Base64Length"
+      }
+    },
+    {
+      "op": "auth_parse",
+      "name": "a character outside the alphabet: +",
+      "text": "AbmaFJea-K9hdH7sKZmLGOM4ZN1hc77D65e1enP3g98eJKCD-I7pk8SbGeS-I-DStT-_on82svUTB7qZizWbx74eMxeCOnNzRj4SeekX9gw+",
+      "result": {
+        "error": "Base64Character"
+      }
+    },
+    {
+      "op": "auth_parse",
+      "name": "an authoriser of 0",
+      "text": "ALmaFJea-K9hdH7sKZmLGOM4ZN1hc77D65e1enP3g98eJKCD-I7pk8SbGeS-I-DStT-_on82svUTB7qZizWbx74eMxeCOnNzRj4SeekX9gwB",
+      "result": {
+        "error": "AuthoriserUnknown"
+      }
+    },
+    {
+      "op": "auth_parse",
+      "name": "an authoriser of 2",
+      "text": "ArmaFJea-K9hdH7sKZmLGOM4ZN1hc77D65e1enP3g98eJKCD-I7pk8SbGeS-I-DStT-_on82svUTB7qZizWbx74eMxeCOnNzRj4SeekX9gwB",
+      "result": {
+        "error": "AuthoriserUnknown"
+      }
+    },
+    {
+      "op": "auth_parse",
+      "name": "an authoriser of 4",
+      "text": "BLmaFJea-K9hdH7sKZmLGOM4ZN1hc77D65e1enP3g98eJKCD-I7pk8SbGeS-I-DStT-_on82svUTB7qZizWbx74eMxeCOnNzRj4SeekX9gwB",
+      "result": {
+        "error": "AuthoriserUnknown"
+      }
+    }
+  ]
+}

@@ -30,6 +30,7 @@ pub fn s<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_else(|| panic!("missing string {key} in {v}"))
 }
 pub mod vecgen;
+pub mod vecgen_cart;
 pub mod vecgen_log;
 pub mod vecgen_wire;
 

@@ -1,0 +1,320 @@
+{
+  "kind": "cart-link",
+  "about": "CART.md §7.4: a link written ('encode', whose 'held' fields are what a reader gets back), what a writer refuses ('encode_refused'), a body a reader refuses ('parse_refused') and a text it refuses ('text_refused').",
+  "vectors": [
+    {
+      "op": "encode",
+      "name": "a short link",
+      "given": {
+        "vault_id": "2d507826a7e481359ab92f1d166d2549",
+        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
+        "anchor_index": "1",
+        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
+        "colour": "34c759",
+        "cart_name": "Groceries",
+        "inviter_name": "Ada"
+      },
+      "held": {
+        "vault_id": "2d507826a7e481359ab92f1d166d2549",
+        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
+        "anchor_index": "1",
+        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
+        "colour": "34c759",
+        "cart_name": "Groceries",
+        "inviter_name": "Ada"
+      },
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c7590947726f636572696573416461",
+      "text": "https://aeyo.app/j#Ai1QeCan5IE1mrkvHRZtJUl3Es7S-s-J9OlatSKW3mTknVlFOOxoUMJ28gEfhGd5zQAAAAAAAAABM_pjpAb_TNKSIaJYpPfJiiv19BuIwBHroGqJiZuEiWk0x1kJR3JvY2VyaWVzQWRh"
+    },
+    {
+      "op": "encode",
+      "name": "at its longest: two names of 24 bytes, 141 bytes and 207 characters",
+      "given": {
+        "vault_id": "2d507826a7e481359ab92f1d166d2549",
+        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
+        "anchor_index": "1",
+        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
+        "colour": "34c759",
+        "cart_name": "abcdefghijklmnopqrstuvwx",
+        "inviter_name": "ABCDEFGHIJKLMNOPQRSTUVWX"
+      },
+      "held": {
+        "vault_id": "2d507826a7e481359ab92f1d166d2549",
+        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
+        "anchor_index": "1",
+        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
+        "colour": "34c759",
+        "cart_name": "abcdefghijklmnopqrstuvwx",
+        "inviter_name": "ABCDEFGHIJKLMNOPQRSTUVWX"
+      },
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c759186162636465666768696a6b6c6d6e6f7071727374757677784142434445464748494a4b4c4d4e4f505152535455565758",
+      "text": "https://aeyo.app/j#Ai1QeCan5IE1mrkvHRZtJUl3Es7S-s-J9OlatSKW3mTknVlFOOxoUMJ28gEfhGd5zQAAAAAAAAABM_pjpAb_TNKSIaJYpPfJiiv19BuIwBHroGqJiZuEiWk0x1kYYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4QUJDREVGR0hJSktMTU5PUFFSU1RVVldY"
+    },
+    {
+      "op": "encode",
+      "name": "a cart name of 25 bytes is cut to 24",
+      "given": {
+        "vault_id": "2d507826a7e481359ab92f1d166d2549",
+        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
+        "anchor_index": "1",
+        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
+        "colour": "34c759",
+        "cart_name": "abcdefghijklmnopqrstuvwxy",
+        "inviter_name": "Ada"
+      },
+      "held": {
+        "vault_id": "2d507826a7e481359ab92f1d166d2549",
+        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
+        "anchor_index": "1",
+        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
+        "colour": "34c759",
+        "cart_name": "abcdefghijklmnopqrstuvwx",
+        "inviter_name": "Ada"
+      },
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c759186162636465666768696a6b6c6d6e6f707172737475767778416461",
+      "text": "https://aeyo.app/j#Ai1QeCan5IE1mrkvHRZtJUl3Es7S-s-J9OlatSKW3mTknVlFOOxoUMJ28gEfhGd5zQAAAAAAAAABM_pjpAb_TNKSIaJYpPfJiiv19BuIwBHroGqJiZuEiWk0x1kYYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4QWRh"
+    },
+    {
+      "op": "encode",
+      "name": "a name is cut on a character boundary: 8 three-byte characters fit, a ninth does not",
+      "given": {
+        "vault_id": "2d507826a7e481359ab92f1d166d2549",
+        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
+        "anchor_index": "1",
+        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
+        "colour": "34c759",
+        "cart_name": "買い物リスト食料品",
+        "inviter_name": "Ada"
+      },
+      "held": {
+        "vault_id": "2d507826a7e481359ab92f1d166d2549",
+        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
+        "anchor_index": "1",
+        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
+        "colour": "34c759",
+        "cart_name": "買い物リスト食料",
+        "inviter_name": "Ada"
+      },
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c75918e8b2b7e38184e789a9e383aae382b9e38388e9a39fe69699416461",
+      "text": "https://aeyo.app/j#Ai1QeCan5IE1mrkvHRZtJUl3Es7S-s-J9OlatSKW3mTknVlFOOxoUMJ28gEfhGd5zQAAAAAAAAABM_pjpAb_TNKSIaJYpPfJiiv19BuIwBHroGqJiZuEiWk0x1kY6LK344GE54mp44Oq44K544OI6aOf5paZQWRh"
+    },
+    {
+      "op": "encode",
+      "name": "names of one byte",
+      "given": {
+        "vault_id": "2d507826a7e481359ab92f1d166d2549",
+        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
+        "anchor_index": "1",
+        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
+        "colour": "34c759",
+        "cart_name": "a",
+        "inviter_name": "b"
+      },
+      "held": {
+        "vault_id": "2d507826a7e481359ab92f1d166d2549",
+        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
+        "anchor_index": "1",
+        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
+        "colour": "34c759",
+        "cart_name": "a",
+        "inviter_name": "b"
+      },
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c759016162",
+      "text": "https://aeyo.app/j#Ai1QeCan5IE1mrkvHRZtJUl3Es7S-s-J9OlatSKW3mTknVlFOOxoUMJ28gEfhGd5zQAAAAAAAAABM_pjpAb_TNKSIaJYpPfJiiv19BuIwBHroGqJiZuEiWk0x1kBYWI"
+    },
+    {
+      "op": "encode_refused",
+      "name": "an empty cart name",
+      "given": {
+        "vault_id": "2d507826a7e481359ab92f1d166d2549",
+        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
+        "anchor_index": "1",
+        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
+        "colour": "34c759",
+        "cart_name": "",
+        "inviter_name": "Ada"
+      },
+      "error": "NameLength"
+    },
+    {
+      "op": "encode_refused",
+      "name": "an empty inviter's name",
+      "given": {
+        "vault_id": "2d507826a7e481359ab92f1d166d2549",
+        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
+        "anchor_index": "1",
+        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
+        "colour": "34c759",
+        "cart_name": "Groceries",
+        "inviter_name": ""
+      },
+      "error": "NameLength"
+    },
+    {
+      "op": "encode_refused",
+      "name": "a zero byte in the cart name",
+      "given": {
+        "vault_id": "2d507826a7e481359ab92f1d166d2549",
+        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
+        "anchor_index": "1",
+        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
+        "colour": "34c759",
+        "cart_name": "Gro\u0000ceries",
+        "inviter_name": "Ada"
+      },
+      "error": "NameHasZeroByte"
+    },
+    {
+      "op": "encode_refused",
+      "name": "a zero byte in the inviter's name",
+      "given": {
+        "vault_id": "2d507826a7e481359ab92f1d166d2549",
+        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
+        "anchor_index": "1",
+        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
+        "colour": "34c759",
+        "cart_name": "Groceries",
+        "inviter_name": "A\u0000a"
+      },
+      "error": "NameHasZeroByte"
+    },
+    {
+      "op": "parse_refused",
+      "name": "no body",
+      "body": "",
+      "error": "LinkTruncated"
+    },
+    {
+      "op": "parse_refused",
+      "name": "version 1, a pairing code's",
+      "body": "012d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c7590947726f636572696573416461",
+      "error": "LinkUnknownVersion"
+    },
+    {
+      "op": "parse_refused",
+      "name": "version 3",
+      "body": "032d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c7590947726f636572696573416461",
+      "error": "LinkUnknownVersion"
+    },
+    {
+      "op": "parse_refused",
+      "name": "short of the fixed fields",
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c759",
+      "error": "LinkTruncated"
+    },
+    {
+      "op": "parse_refused",
+      "name": "short of the fields before the colour",
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd00",
+      "error": "LinkTruncated"
+    },
+    {
+      "op": "parse_refused",
+      "name": "a cart name longer than the body",
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c7590947726f63657269",
+      "error": "LinkTruncated"
+    },
+    {
+      "op": "parse_refused",
+      "name": "no inviter's name",
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c7590947726f636572696573",
+      "error": "NameLength"
+    },
+    {
+      "op": "parse_refused",
+      "name": "a cart name of length 0",
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c75900416461",
+      "error": "NameLength"
+    },
+    {
+      "op": "parse_refused",
+      "name": "a cart name of length 25",
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c7591961616161616161616161616161616161616161616161616161416461",
+      "error": "NameLength"
+    },
+    {
+      "op": "parse_refused",
+      "name": "an inviter's name of 25 bytes",
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c759016162626262626262626262626262626262626262626262626262",
+      "error": "NameLength"
+    },
+    {
+      "op": "parse_refused",
+      "name": "a cart name that is not UTF-8",
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c75902c328416461",
+      "error": "NameNotUtf8"
+    },
+    {
+      "op": "parse_refused",
+      "name": "a cart name cut inside a character",
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c75902e8b2416461",
+      "error": "NameNotUtf8"
+    },
+    {
+      "op": "parse_refused",
+      "name": "an inviter's name that is not UTF-8",
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c7590161ff",
+      "error": "NameNotUtf8"
+    },
+    {
+      "op": "parse_refused",
+      "name": "a zero byte in the cart name",
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c75903610062416461",
+      "error": "NameHasZeroByte"
+    },
+    {
+      "op": "parse_refused",
+      "name": "a zero byte in the inviter's name",
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c7590161410061",
+      "error": "NameHasZeroByte"
+    },
+    {
+      "op": "text_refused",
+      "name": "no prefix",
+      "text": "Ai1QeCan5IE1mrkvHRZtJUl3Es7S-s-J9OlatSKW3mTknVlFOOxoUMJ28gEfhGd5zQAAAAAAAAABM_pjpAb_TNKSIaJYpPfJiiv19BuIwBHroGqJiZuEiWk0x1kYYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4QUJDREVGR0hJSktMTU5PUFFSU1RVVldY",
+      "error": "LinkNoPrefix"
+    },
+    {
+      "op": "text_refused",
+      "name": "a pairing code's prefix",
+      "text": "https://aeyo.app/p#Ai1QeCan5IE1mrkvHRZtJUl3Es7S-s-J9OlatSKW3mTknVlFOOxoUMJ28gEfhGd5zQAAAAAAAAABM_pjpAb_TNKSIaJYpPfJiiv19BuIwBHroGqJiZuEiWk0x1kYYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4QUJDREVGR0hJSktMTU5PUFFSU1RVVldY",
+      "error": "LinkNoPrefix"
+    },
+    {
+      "op": "text_refused",
+      "name": "the prefix in capitals",
+      "text": "HTTPS://aeyo.app/j#Ai1QeCan5IE1mrkvHRZtJUl3Es7S-s-J9OlatSKW3mTknVlFOOxoUMJ28gEfhGd5zQAAAAAAAAABM_pjpAb_TNKSIaJYpPfJiiv19BuIwBHroGqJiZuEiWk0x1kYYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4QUJDREVGR0hJSktMTU5PUFFSU1RVVldY",
+      "error": "LinkNoPrefix"
+    },
+    {
+      "op": "text_refused",
+      "name": "a character more than the longest link",
+      "text": "https://aeyo.app/j#Ai1QeCan5IE1mrkvHRZtJUl3Es7S-s-J9OlatSKW3mTknVlFOOxoUMJ28gEfhGd5zQAAAAAAAAABM_pjpAb_TNKSIaJYpPfJiiv19BuIwBHroGqJiZuEiWk0x1kYYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4QUJDREVGR0hJSktMTU5PUFFSU1RVVldYA",
+      "error": "LinkTextTooLong"
+    },
+    {
+      "op": "text_refused",
+      "name": "padding",
+      "text": "https://aeyo.app/j#Ai1QeCan5IE1mrkvHRZtJUl3Es7S-s-J9OlatSKW3mTknVlFOOxoUMJ28gEfhGd5zQAAAAAAAAABM_pjpAb_TNKSIaJYpPfJiiv19BuIwBHroGqJiZuEiWk0x1kYYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4QUJDREVGR0hJSktMTU5PUFFSU1RVVlc=",
+      "error": "Base64Character"
+    },
+    {
+      "op": "text_refused",
+      "name": "a bit past the last byte",
+      "text": "https://aeyo.app/j#Ai1QeCan5IE1mrkvHRZtJUl3Es7S-s-J9OlatSKW3mTknVlFOOxoUMJ28gEfhGd5zQAAAAAAAAABM_pjpAb_TNKSIaJYpPfJiiv19BuIwBHroGqJiZuEiWk0x1kYYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4QUJDREVGR0hJSktMTU5PUFFSU1RVVld",
+      "error": "Base64TrailingBits"
+    },
+    {
+      "op": "text_refused",
+      "name": "a space after the text",
+      "text": "https://aeyo.app/j#Ai1QeCan5IE1mrkvHRZtJUl3Es7S-s-J9OlatSKW3mTknVlFOOxoUMJ28gEfhGd5zQAAAAAAAAABM_pjpAb_TNKSIaJYpPfJiiv19BuIwBHroGqJiZuEiWk0x1kYYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4QUJDREVGR0hJSktMTU5PUFFSU1RVVlc ",
+      "error": "Base64Character"
+    },
+    {
+      "op": "text_refused",
+      "name": "nothing after the prefix",
+      "text": "https://aeyo.app/j#",
+      "error": "LinkTruncated"
+    }
+  ]
+}

@@ -40,5 +40,15 @@ second implementation, such as the vault service, can be held to the same ones. 
 | `wire.json` | `wire` | §13.3: the bodies the endpoints name, written and read both ways, and each body a parser refuses |
 | `qr-text.json` | `qr-text` | §7: the QR payload as the text a scanner returns, with its link prefix, at its longest, and each text refused |
 
+**Format 2's files** (`CART.md`) are named `cart-*.json`; their sections are `CART.md`'s.
+
+| File | Kind | What it pins |
+|---|---|---|
+| `cart-keys.json` | `cart-keys` | §4.2 to §4.4: the account root, the join value in each of its three contexts, the membership's and invite's keys and ids, the vault id, and the draws of `s` and a lane |
+| `cart-generation.json` | `cart-generation` | §4.5, §6.3: a generation's derivations, the object key, the previous secret's key, a slot's `info`, lane tags |
+| `cart-root.json` | `cart-root` | §4.3: the generation the latest root entry starts, over version 1 logs, one per rule and its negatives |
+| `cart-request.json` | `cart-request` | §9.2: signed bytes, `Aeyo-Auth` for each authoriser, verification and each refusal |
+| `cart-link.json` | `cart-link` | §7.4: the link and its text, at its longest, a name cut, and each thing a writer or reader refuses |
+
 **Two conventions.** An X25519 secret is given as RFC 7748 §5 clamps it; RFC 9180 Appendix A lists the same scalar
 before clamping, and the two behave the same in X25519. A signature is the 64 bytes `r ‖ s`.

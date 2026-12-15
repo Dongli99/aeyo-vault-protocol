@@ -975,6 +975,7 @@ pub fn all() -> Vec<(&'static str, Value)> {
     ];
     files.extend(super::vecgen_log::all());
     files.extend(super::vecgen_wire::all());
+    files.extend(super::vecgen_cart::all());
     files
 }
 

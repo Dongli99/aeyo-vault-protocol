@@ -7,6 +7,11 @@ use std::{path::PathBuf, process::Command};
 /// What a caller of the shipped crate can do: everything a device needs, and none of the test tools.
 const CONTROL: &str = r#"
 use aeyo_vault::{
+    cart::{
+        self,
+        keys::{AccountRoot, InviteKeys, InviteSecret, JoinValue, MemberKeys},
+        link::Link,
+    },
     derive::GenerationKeys,
     envelope::{self, Batch, Header},
     ids,
@@ -44,6 +49,34 @@ pub fn everything_a_device_does(rng: &mut impl CryptoRng, p256: &[u8; 65], keys:
     let _verdict = log::member_verdict(&state, &[], &Reader::device(&me));
     let batch = Batch { vault_id: [0; 16], d: [0; 16], n: 1, prev: [0; 32], payload: b"" };
     let _sealed = envelope::seal_batch(&batch, keys, &[0; 64], rng);
+
+    // Format 2: what a device does with a cart vault's keys, its requests and its link.
+    let root = AccountRoot::derive(keys);
+    let _root_entry = cart::keys::root_generation(&[]);
+    let j = JoinValue::for_share(&root, &[0; 16]);
+    let _join = (JoinValue::for_invite(&root, &[0; 16]), JoinValue::for_relay(&root, b"id"), j.as_bytes());
+    let member = MemberKeys::derive(&j, &root);
+    let vault = cart::ids::vault_id(member.signing_public());
+    let id = cart::ids::member_id(&vault, member.signing_public());
+    let secret = InviteSecret::draw(rng);
+    let invite = InviteKeys::derive(&secret);
+    let _invite = (cart::ids::invite_id(&vault, invite.signing_public()), invite.hpke_public(), member.hpke_public());
+    let _lane = (cart::keys::draw_lane(rng), cart::ids::lane_tag(&vault, &[0; 16], 1));
+    let auth = cart::request::sign_member(&member, id, "GET", "/v2/carts", &vault, b"").unwrap();
+    let _invited = cart::request::sign_invite(&invite, "GET", "/v2/carts", &vault, b"");
+    let _parsed = cart::request::Auth::parse(&auth.encode());
+    let _checked = cart::request::verify(&auth, "GET", "/v2/carts", &vault, b"", member.signing_public());
+    let link = Link {
+        vault_id: vault,
+        secret,
+        anchor_index: 1,
+        anchor_hash: [0; 32],
+        colour: [0; 3],
+        cart_name: "Groceries".into(),
+        inviter_name: "Ada".into(),
+    };
+    let _text = link.text().map(|text| Link::parse_text(&text));
+    let _bytes = Link::parse(&[]);
 }
 "#;
 
@@ -69,6 +102,39 @@ const CLOSED: &[(&str, &str, &str)] = &[
     ),
     ("State::new", "pub fn f() { let _ = aeyo_vault::log::State::new([0; 16]); }", "new"),
     ("a State's fields", "pub fn f(s: &aeyo_vault::log::State) -> usize { s.members.len() }", "members"),
+    (
+        "the cart's generation derivation",
+        "pub fn f() { let _ = aeyo_vault::cart::derive::GenerationKeys::derive; }",
+        "derive",
+    ),
+    ("the cart's object key", "pub fn f() { let _ = aeyo_vault::cart::derive::object_key; }", "object_key"),
+    (
+        "the cart's previous secret key",
+        "pub fn f() { let _ = aeyo_vault::cart::derive::previous_secret_key; }",
+        "previous_secret_key",
+    ),
+    ("the cart's slot info", "pub fn f() { let _ = aeyo_vault::cart::derive::slot_info; }", "slot_info"),
+    (
+        "a cart GenerationKeys's fields",
+        "pub fn f(k: &aeyo_vault::cart::derive::GenerationKeys) -> [u8; 32] { k.log_root }",
+        "log_root",
+    ),
+    (
+        "a MemberKeys's secrets",
+        "pub fn f(k: &aeyo_vault::cart::keys::MemberKeys) -> [u8; 32] { k.0.sign_seed }",
+        "private",
+    ),
+    (
+        "an InviteKeys's secrets",
+        "pub fn f(k: &aeyo_vault::cart::keys::InviteKeys) -> [u8; 32] { k.0.hpke_secret }",
+        "private",
+    ),
+    (
+        "an AccountRoot from fields",
+        "pub fn f() { let _ = aeyo_vault::cart::keys::AccountRoot([0; 32]); }",
+        "AccountRoot",
+    ),
+    ("the cart's test tools", "pub fn f() { let _ = aeyo_vault::vectors::cart::member_secrets; }", "vectors"),
     ("the aead module", "pub fn f() { let _ = aeyo_vault::aead::seal_object; }", "aead"),
     ("the hpke_seal module", "pub fn f() { let _ = aeyo_vault::hpke_seal::derive_keypair; }", "hpke_seal"),
     ("the eddsa module", "pub fn f() { let _ = aeyo_vault::eddsa::sign; }", "eddsa"),

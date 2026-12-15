@@ -518,3 +518,132 @@ fn the_sealed_parts_open_under_their_own_keys_and_no_other() {
     }
     assert_eq!(opened, 2);
 }
+
+/// `CART.md` §4 and §9.2: the cart vault's derivations and the signed bytes of its requests, written out from the text.
+#[test]
+fn cart_derivations_and_signed_bytes_from_the_cart_spec_text() {
+    use ring::signature::KeyPair;
+    let label = |l: &str, g: u64| [l.as_bytes(), &u32::try_from(g).unwrap().to_be_bytes()].concat();
+    let number = |v: &Value, k: &str| v[k].as_u64().unwrap_or_else(|| s(v, k).parse().unwrap());
+    let ed_public =
+        |seed: &[u8]| signature::Ed25519KeyPair::from_seed_unchecked(seed).unwrap().public_key().as_ref().to_vec();
+    let joined = |l: &str, parts: &[&[u8]]| derived_id(l, &parts.concat());
+    // The two key pairs a PRK gives (§4.3, §4.4).
+    let pairs = |v: &Value, prk: &[u8], kind: &str| {
+        let seed = expand(prk, format!("aeyo-cart/2 {kind} signing").as_bytes(), 32);
+        assert_eq!(hex(&seed), s(v, "sign_seed"));
+        assert_eq!(hex(&ed_public(&seed)), s(v, "signing_public"));
+        let ikm = expand(prk, format!("aeyo-cart/2 {kind} hpke").as_bytes(), 32);
+        assert_eq!(hex(&ikm), s(v, "hpke_ikm"));
+        let (mut secret, public) = derive_keypair(&ikm);
+        assert_eq!(hex(&public), s(v, "hpke_public"));
+        // The vectors give an X25519 secret as RFC 7748 §5 clamps it.
+        secret[0] &= 248;
+        secret[31] = (secret[31] & 127) | 64;
+        assert_eq!(hex(&secret), s(v, "hpke_secret"));
+    };
+
+    let mut keys = 0;
+    for v in load("cart-keys.json")["vectors"].as_array().unwrap() {
+        match s(v, "op") {
+            "account_root" => {
+                let prk = extract(&b(v, "private_vault_id"), &b(v, "secret"));
+                assert_eq!(hex(&prk), s(v, "prk"));
+                let root = expand(&prk, &label("aeyo-cart/2 account root", number(v, "generation")), 32);
+                assert_eq!(hex(&root), s(v, "account_root"));
+            }
+            "join_value" => {
+                let prk = extract(b"aeyo-cart/2 join value", &b(v, "account_root"));
+                let info = [s(v, "context").as_bytes(), &b(v, "id")].concat();
+                assert_eq!(hex(&expand(&prk, &info, 32)), s(v, "j"));
+            }
+            "member" => {
+                let prk = extract(&b(v, "j"), &b(v, "account_root"));
+                assert_eq!(hex(&prk), s(v, "prk"));
+                pairs(v, &prk, "member");
+                let first = b(v, "first_signing_public");
+                let vault = derived_id("aeyo-cart/2 vault id", &first);
+                assert_eq!(hex(&vault), s(v, "vault_id"));
+                assert_eq!(hex(&joined("aeyo-cart/2 member id", &[&vault, &first])), s(v, "member_id"));
+            }
+            "invite" => {
+                let prk = extract(b"aeyo-cart/2 invite", &b(v, "s"));
+                assert_eq!(hex(&prk), s(v, "prk"));
+                pairs(v, &prk, "invite");
+                let id = joined("aeyo-cart/2 invite id", &[&b(v, "vault_id"), &b(v, "signing_public")]);
+                assert_eq!(hex(&id), s(v, "invite_id"));
+            }
+            "draw_s" => assert_eq!(s(v, "s"), s(v, "rng")),
+            "draw_lane" => assert_eq!(s(v, "lane"), s(v, "rng")),
+            other => panic!("no op {other}"),
+        }
+        keys += 1;
+    }
+
+    let mut generations = 0;
+    for v in load("cart-generation.json")["vectors"].as_array().unwrap() {
+        match s(v, "op") {
+            "generation" => {
+                let g = number(v, "generation");
+                let prk = extract(&b(v, "vault_id"), &b(v, "secret"));
+                assert_eq!(hex(&prk), s(v, "prk"));
+                let batch_root = expand(&prk, &label("aeyo-cart/2 batch", g), 32);
+                let log_root = expand(&prk, &label("aeyo-cart/2 log", g), 32);
+                assert_eq!(hex(&batch_root), s(v, "batch_root"));
+                assert_eq!(hex(&log_root), s(v, "log_root"));
+                assert_eq!(hex(&expand(&prk, &label("aeyo-cart/2 commitment", g), 32)), s(v, "commit"));
+                let object = expand(&extract(&b(v, "r"), &batch_root), b"aeyo-cart/2 object key", 32);
+                assert_eq!(hex(&object), s(v, "object_key"));
+                let previous = expand(&log_root, b"aeyo-cart/2 log previous secret", 32);
+                assert_eq!(hex(&previous), s(v, "previous_secret_key"));
+            }
+            "slot_info" => {
+                let info = [
+                    b"aeyo-cart/2 slot".as_slice(),
+                    &b(v, "vault_id"),
+                    &number(v, "index").to_be_bytes(),
+                    &u32::try_from(number(v, "generation")).unwrap().to_be_bytes(),
+                    &b(v, "label"),
+                ]
+                .concat();
+                assert_eq!(hex(&info), s(v, "info"));
+            }
+            "lane_tag" => {
+                let n = number(v, "n").to_be_bytes();
+                let tag = joined("aeyo-cart/2 lane tag", &[&b(v, "vault_id"), &b(v, "lane"), &n]);
+                assert_eq!(hex(&tag), s(v, "tag"));
+            }
+            other => panic!("no op {other}"),
+        }
+        generations += 1;
+    }
+
+    let mut requests = 0;
+    for v in load("cart-request.json")["vectors"].as_array().unwrap() {
+        if s(v, "op") != "verify" {
+            continue;
+        }
+        let (method, target, body) = (s(v, "method"), s(v, "target"), b(v, "body"));
+        let authoriser = u8::try_from(number(v, "authoriser")).unwrap();
+        let principal = b(v, "principal_id");
+        let message = [
+            b"aeyo-cart/2 request".as_slice(),
+            &(method.len() as u16).to_be_bytes(),
+            method.as_bytes(),
+            &(target.len() as u16).to_be_bytes(),
+            target.as_bytes(),
+            &b(v, "vault_id"),
+            &[authoriser],
+            &principal,
+            &sha256(&body),
+        ]
+        .concat();
+        assert_eq!(hex(&message), s(v, "signed_bytes"), "{}", s(v, "name"));
+        let signature = b(v, "signature");
+        assert_eq!(ed_verify(&b(v, "key"), &message, &signature), v["result"] == "ok", "{}", s(v, "name"));
+        let header = [&[authoriser][..], &principal, &signature].concat();
+        assert_eq!(base64url(&header), s(v, "aeyo_auth"));
+        requests += 1;
+    }
+    assert!(keys >= 17 && generations >= 10 && requests >= 14, "{keys} {generations} {requests}");
+}
