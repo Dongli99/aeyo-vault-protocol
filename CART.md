@@ -456,30 +456,65 @@ record is never deleted: its `ended` is set).
    re-key, or another member's leave) is written again, with a fresh `s` and the same floor and snapshot.
 
 **The crossover** moves a relay cart into a cart vault, once. Its invites are kind 3, floor 0, with no snapshot and no
-owner authentication, written only at the vault's opening (§6.4). The **relay's mark** is the record the relay holds for a
-crossing cart and serves to its members: the vault id, an invite secret for each other member, and the anchor. **Each
-member is served its own invite secret only,** to that member's own relay credential (`X-Sub-Key`).
+owner authentication, written only at the vault's opening (§6.4). The **relay's mark** is the record the relay holds
+for a crossing cart and serves to its members: the vault id, an invite secret for each other member, and the anchor.
+**Each member is served its own invite secret only,** to that member's own relay credential (`X-Sub-Key`). **The relay
+cart's id is its exact text** (§4.2): a device refuses any other, since one character in another case is another `j`,
+and so another vault for the same account.
 
-1. The device stores the record and writes genesis, as §7.2. **On `409`,** another's genesis (a resend of its own bytes
-   gets `201`), **it writes no invite** and waits for the mark; if none comes, the next member starts over.
-2. Once its genesis lands (its state remembers), it draws one `s` per other relay member, **at most 31** (a full cart
+1. The device stores the record, with the relay cart's id, and writes genesis, as §7.2. **Whose genesis landed is read
+   from the log, not from the answer:** the genesis at index 0 is this device's when it holds those very bytes, the ones
+   it stored before sending them, and another device's otherwise. A genesis holds fresh random bytes, so equal bytes
+   are this device's, and a lost answer or a restart loses nothing. **Under another device's genesis it draws no
+   secrets** and waits for them in the record, or for the mark; if none comes, the next member starts over.
+2. Under its own genesis, while the opening lasts, it draws one `s` per other relay member, **at most 31** (a full cart
    writes the rest no link until a seat frees), stores them with the cart's record in the private vault, and waits for
-   acceptance.
-3. It writes each invite, then the mark. **A retry, or a sibling that finds the secrets in the record, starts here** with
-   them, writes no genesis, and skips invites already seated.
-4. **Once the mark lands, the device deletes the secrets from the record.** They are needed only until then, and a device
-   later removed from the account must not keep a way into the uncrossed members' seats. **This holds against honest code
-   only:** the private vault keeps every batch (`SPEC.md` §10.2), so every device the account has while those invites
-   live, one added or removed after the mark included, can read them until each invite dies.
+   acceptance. **The record's secrets have three states:** never written, held, and cleared (written as an explicit
+   null). A device that read *cleared* as *never* would draw a second set, and seat every member twice.
+3. **What it does next is read afresh, each time, from the record, the log and whose genesis it is,** never from a step
+   it remembers. An invite is *listed* when the log ever listed it, used or not:
 
-`not_after` is a build constant past the relay's retirement. **The relay's mark also carries the anchor,** the first
-crossover invite entry's index and hash, 40 bytes. A member the mark holds no secret for reads *"ask a member for a
-link"*. **If the mark's vault is one this account is seated in, the device carries on there** and never erases it.
+   | The secrets | The log | Next |
+   |---|---|---|
+   | cleared | any | the crossover is done |
+   | held | every secret's invite listed | the mark |
+   | held | one not listed, the opening open | that invite |
+   | held | one not listed, the opening over | it erases (below) |
+   | never, with other members | no crossover invite, the opening over | it erases (below) |
+   | never, with other members | the opening open, the genesis its own | step 2 |
+   | never | anything else | another device has the opening: it looks again later |
 
-**Two members crossing at once** each found a vault, since their founding keys differ, and each writes its invites before
-its mark. **The relay keeps the first mark it is given.** A founder whose mark is refused erases its own vault, which holds
-only itself and invites no one has been served, by leaving it (§7.8), and crosses by the mark the relay serves it, as
-any crosser does (§7.5).
+   **A retry, or a sibling that finds the secrets in the record, starts here** with them, writes no genesis, and skips
+   invites already listed.
+
+   **With no other relay member, no secret is owed:** any device of the account gives the mark at once, whatever the
+   opening, and none erases for want of an invite.
+4. **Each invite is composed afresh, from the log and its secret, and never stored:** its id is fixed by `s`, so the log
+   says whether it landed (§7.6 step 1). `not_after` is a build constant past the relay's retirement.
+5. It gives the relay the mark. **The relay answers with the mark it holds after the attempt,** as it serves this
+   member: one that names this vault landed, now or before; one that names another vault means another member's landed
+   first (below). A first mark, a resend and a sibling's are told apart by the vault id alone, so a lost answer costs one
+   more attempt.
+6. **Once the mark lands, the device clears the secrets in the record,** and so does any device of the account that learns
+   the mark names this vault, since the one that gave it may be gone. They are needed only until then, and a device
+   later removed from the account must not keep a way into the uncrossed members' seats. **This holds against honest
+   code only:** the private vault keeps every batch (`SPEC.md` §10.2), so every device the account has while those
+   invites live, one added or removed after the mark included, can read them until each invite dies.
+
+**The relay's mark also carries the anchor,** the first crossover invite entry's index and hash, 40 bytes. A vault with
+no other member has no crossover invite: its anchor is the genesis entry's, which no one reads. A member the mark holds
+no secret for, and whose account holds no seat in the mark's vault (§7.5 step 1), reads *"ask a member for a link"*.
+**If the mark's vault is one this account is seated in, the device carries on there** and never erases it.
+
+**An opening that cannot finish, or that lost, ends by erasing.** **Two members crossing at once** each found a vault,
+since their founding keys differ, and each writes its invites before its mark. **The relay keeps the first mark it is
+given.** A founder whose mark names another vault erases its own, which holds only itself and invites no one has been
+served, by leaving it with no copy kept (§7.8), and crosses by the mark the relay serves it, as any crosser does (§7.5).
+An opening that is over (§6.4) before every secret's invite is listed (a root change re-keys the founding membership,
+§7.6) erases the same way, and so does one over with no secrets stored. **Since the mark goes only once every invite is
+listed, no device of the account gave it,** so no member was served a secret into that vault. The founder starts over:
+by the mark the relay serves, or by a new crossing, whose `j` its current root derives. Starting over costs one vault
+id and seats everyone; a mark with the invites there are would leave the rest needing a link for good.
 
 **Revocation,** by any member, is a rotate removing the invite. **If a join took the invite first,** the member is told who
 joined and offered their removal (§7.7).
@@ -541,8 +576,10 @@ canonical base64url (`SPEC.md` §0); a version other than `2`; a body shorter th
 
 **A crosser** does the same with `s` and the vault id from the mark, and `j` (`"relay"`). In step 1 it reads first as the
 membership that `j` gives. **If it is seated while its own account's crossover invite is still a seat**, it writes a rotate
-removing that invite. In step 2 it accepts only a log holding the mark's anchor, with its own invite a seat at the head. It
-has no snapshot, and reads from 0.
+removing that invite, **before anything else in that cart; a device that already holds the cart asks its own log first,
+and sends nothing when that invite is gone.** In step 2 it accepts only a log holding the mark's anchor, with its own
+invite a seat at the head. It has no snapshot, and reads from 0. **A member whose mark holds no secret is in only by
+step 1.**
 
 **A device that holds a membership's record and none of its cart** (another device of the account, a new install, a
 recovered phone) **takes the cart up,** writing no entry to do it. It reads the log from index 0 as the membership,
@@ -570,10 +607,10 @@ cannot fold.
 
 1. **The device that writes the root entry,** once it lands in the private vault, writes in the same act one re-key in
    **every** cart its account is in. **Any device of the account, the writer included,** finding a cart that lists an
-   older derivation of its key writes one too; one lands, and the rest meet `403` and find their key listed. **Two entries
-   are not persisted before their first send** (`SPEC.md` §13.3): a re-key, and the rotate that follows a leave or drops
-   expired invites (§6.1, §7.7). The cart's state owes each, not one device's act, so each is composed afresh from the
-   log, which says whether one landed.
+   older derivation of its key writes one too; one lands, and the rest meet `403` and find their key listed. **Three
+   entries are not persisted before their first send** (`SPEC.md` §13.3): a re-key, the rotate that follows a leave or
+   drops expired invites (§6.1, §7.7), and a crossover invite, whose `s` the record holds (§7.3). The cart's state owes
+   each, not one device's act, so each is composed afresh from the log, which says whether one landed.
 2. **The entry:** signed by the listed (old) key; new keys from the current root; proof by the new key; floor unchanged;
    every `link` and `qr` invite removed; slots for every seat, its own to its new HPKE key. **Whatever the answer, or
    none,** the writer reads the log, as the old key up to the re-key that replaced it, then as the key that entry lists
@@ -627,7 +664,7 @@ membership ever listed, up to the entry that removed it. A removed member loses 
 | Two members remove each other; two last members leave | The second meets `403`, or `409` and, after fetching again, its leave becomes the erase. Copies are kept. |
 | A revocation races a join | Revocation first: the join gets `403` reason 2. Join first: §7.3's notice; the joiner keeps what it read. |
 | A leave races a removal of the same account | The leave meets `403`. Both copies have the same ids: one cart. |
-| Two devices of one account cross one cart | One genesis. The same stored secrets give the same invite ids, listed once (§7.3). |
+| Two devices of one account cross one cart | One genesis, whose bytes say which device wrote it. Only that device draws the secrets; the rest find them in the record, and the same secrets give the same invite ids, listed once (§7.3). |
 | Two members cross one cart at once | Two vaults; the relay keeps the first mark, and the other founder erases its vault and crosses by it (§7.3). No cost. |
 
 ## 8. The floor and the range rule
