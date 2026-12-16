@@ -50,7 +50,7 @@ cart's contents. The bytes a batch carries stay opaque to the sealing layer.
 | **K3** | **Write its state as a snapshot** (§5.4): every create and every tombstone; whole, the state of every object not deleted, and of every object that crossed out, with its cascade. It MUST drop all group state that compaction may drop. A reader counts no operation of a snapshot as anyone's act. **Its coverage is not the merge layer's:** the sealing side writes it from K5's records. |
 | **K4** | **Say what a tombstone is.** A **crossing** is an object that leaves the cart for another, with its children (its cascade); neither a delete nor a check-off is one. A create carries no user text. |
 | **K5** | **Nothing here: K5 is the sealing side's.** The device that opens batches records what it has applied: per lane, the applied batch numbers as ranges, and the hash of the batch at the highest of them, the tip (§5.4); and each applied batch's arrival sequence. The merge layer keeps no second copy. |
-| **K6** | **Rebuild in scratch state,** from an earlier snapshot and the batches after it, what a later snapshot should hold, and say whether that snapshot misses or disagrees. |
+| **K6** | **Rebuild in scratch state,** from an earlier snapshot and the batches after it, what a later snapshot should hold, and say whether that snapshot agrees with it. |
 | **K7** | **Say when it holds a batch it cannot fold.** |
 | **K8** | **Copy a cart's content** into a private cart whose ids derive from the vault id and the membership id, so that a leave's and a removal's copies, on any device of the account, are one; and copy a private cart into a cart vault, as its first batch. |
 | **K9** | **Carry each member's display name** as an object of the cart, which can be deleted. The log holds no name. |
@@ -461,8 +461,9 @@ record is never deleted: its `ended` is set).
    (link) or 10 minutes (QR code) from its attested time, `uses` 1, the last part's batch hash. **On `409`** it signs a
    fresh entry with the same `s`, floor and snapshot: later batches reach the joiner above the floor anyway.
 5. On `201` it shows the link or QR code (§7.4). After a restart past `201` it shows it again, or revokes it; it keeps `s`
-   until the invite dies. On `403` reason 4 it says the cart is full. **An invite that died before its link was shown** (a
-   re-key, or another member's leave) is written again, with a fresh `s` and the same floor and snapshot.
+   until the invite dies. A cart full by then is told on `409`: the entry signed again finds no seat. **An invite that
+   died before its link was shown** (a re-key, or another member's leave) is written again, with a fresh `s` and the same
+   floor and snapshot.
 
 **The crossover** moves a relay cart into a cart vault, once. Its invites are kind 3, floor 0, with no snapshot and no
 owner authentication, written only at the vault's opening (§6.4). The **relay's mark** is the record the relay holds
