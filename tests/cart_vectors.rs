@@ -69,7 +69,7 @@ fn keys_and_ids() {
                 let j = match s(&v, "context") {
                     "share" => JoinValue::for_share(&root, &id.clone().try_into().unwrap()),
                     "invite" => JoinValue::for_invite(&root, &id.clone().try_into().unwrap()),
-                    "relay" => JoinValue::for_relay(&root, &id),
+                    "relay" => JoinValue::for_relay(&root, std::str::from_utf8(&id).unwrap()).unwrap(),
                     other => panic!("{name}: no context {other}"),
                 };
                 expect(name, &v, "j", j.as_bytes());

@@ -84,12 +84,12 @@ fn keys_vectors() -> Value {
     let cart: [u8; 16] = seed("cart private cart id");
     let other: [u8; 16] = seed("cart private cart id two");
     let invite: [u8; 16] = seed("cart invite id");
-    let relay = b"0f8a3c5e-1b2d-4e6f-9a0b-c1d2e3f40516";
+    let relay = "0f8a3c5e-1b2d-4e6f-9a0b-c1d2e3f40516";
     v.push(join_vector("at a share", &a, "share", &cart, &JoinValue::for_share(&a, &cart)));
     v.push(join_vector("the same account, another cart", &a, "share", &other, &JoinValue::for_share(&a, &other)));
     v.push(join_vector("another account, the same cart id", &b, "share", &cart, &JoinValue::for_share(&b, &cart)));
     v.push(join_vector("at a join", &a, "invite", &invite, &JoinValue::for_invite(&a, &invite)));
-    v.push(join_vector("at the crossover", &a, "relay", relay, &JoinValue::for_relay(&a, relay)));
+    v.push(join_vector("at the crossover", &a, "relay", relay.as_bytes(), &JoinValue::for_relay(&a, relay).unwrap()));
 
     // Two devices of one account hold one root and one private cart id, so they derive one founding key and one vault.
     let j = JoinValue::for_share(&a, &cart);

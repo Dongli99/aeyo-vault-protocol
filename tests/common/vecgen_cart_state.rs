@@ -54,7 +54,7 @@ fn member(label: &str, j: JoinValue) -> Member {
 }
 
 fn relay_member(label: &str) -> Member {
-    member(label, JoinValue::for_relay(&account_root(label), b"0f8a3c5e-1b2d-4e6f-9a0b-c1d2e3f40516"))
+    member(label, JoinValue::for_relay(&account_root(label), "0f8a3c5e-1b2d-4e6f-9a0b-c1d2e3f40516").unwrap())
 }
 
 fn sorted(ids: &[[u8; 16]]) -> Vec<[u8; 16]> {

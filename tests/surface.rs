@@ -60,7 +60,7 @@ pub fn everything_a_device_does(
     let root = AccountRoot::derive(keys);
     let _root_entries = (cart::keys::root_generation(&[]), cart::keys::root_generations(&[]));
     let j = JoinValue::for_share(&root, &[0; 16]);
-    let _join = (JoinValue::for_invite(&root, &[0; 16]), JoinValue::for_relay(&root, b"id"), j.as_bytes());
+    let _join = (JoinValue::for_invite(&root, &[0; 16]), JoinValue::for_relay(&root, "0f8a3c5e-1b2d-4e6f-9a0b-c1d2e3f40516"), j.as_bytes());
     let member = MemberKeys::derive(&j, &root);
     let vault = cart::ids::vault_id(member.signing_public());
     let id = cart::ids::member_id(&vault, member.signing_public());

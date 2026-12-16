@@ -90,9 +90,11 @@ impl JoinValue {
         JoinValue::derive(root, b"invite", invite_id)
     }
 
-    /// At the crossover, from the relay cart's id: the ASCII text the relay holds, not the bytes it encodes.
-    pub fn for_relay(root: &AccountRoot, relay_cart_id: &[u8]) -> JoinValue {
-        JoinValue::derive(root, b"relay", relay_cart_id)
+    /// At the crossover, from the relay cart's id: the ASCII text the relay holds, not the bytes it encodes (§4.2).
+    /// `None` unless the text is a UUID in its exact form: 36 characters, hyphens at 8, 13, 18 and 23, and lower-case
+    /// hex elsewhere. One character in another case is another `j`, so another vault for the same account.
+    pub fn for_relay(root: &AccountRoot, relay_cart_id: &str) -> Option<JoinValue> {
+        relay_id_exact(relay_cart_id).then(|| JoinValue::derive(root, b"relay", relay_cart_id.as_bytes()))
     }
 
     fn derive(root: &AccountRoot, context: &[u8], id: &[u8]) -> JoinValue {
@@ -108,6 +110,16 @@ impl JoinValue {
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
+}
+
+/// §4.2: a relay cart id as the relay writes it, lower-case, hyphenated.
+fn relay_id_exact(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(at, b)| match at {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(b),
+        })
 }
 
 /// An Ed25519 and an X25519 key pair, both from one PRK: the same shape for a membership and an invite.
