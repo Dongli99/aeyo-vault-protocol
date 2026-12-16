@@ -902,6 +902,10 @@ batch refused goes on to fetch and apply what the other devices wrote, and repor
 uploads are the accepted cost of an over-quota vault; a stalled fetch never was. A `409` is not a refusal in this sense:
 §10.1 and §10.3 say what follows it.
 
+**A `5xx`, or a response without `Aeyo-Time`, is no answer,** whatever its status: every response of the service carries the
+time (§9.1), so something in front of the service sent that one, such as a proxy's block page. The device waits and sends
+again. Taken as the service's, a stray `200` would count a batch as stored that reached no one.
+
 **A write whose answer is lost.** A genesis, a log entry, an envelope and a pairing message are writes. A device
 persists each write's bytes before the first send, and keeps them until the write is answered or found. After no answer
 it resends exactly those bytes, and the service answers a byte-identical resend as it answered the first: `201`, with

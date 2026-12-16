@@ -22,6 +22,13 @@ that sets new code keys is a root entry), §5.1 (a reader refuses a lane's first
 envelope's length must be a size class, and an append holds the log's state), and the text of §2, §5.4, §6, §7, §9.2
 and §12.
 
+**A third, of the device's side of format 2, which is not an audit either:** on 2026-12-16, two AI models, working apart, were
+given format 2's spec as it stood that day (`04c4d2d`), the code that keeps a shared cart on a device and the service's half,
+neither of which is in this repo, and none of its authors' reasoning. Every failing test they gave was run again, and failed
+as they said. They changed `CART.md` §5.4 (a coverage's ranges are never counted out: one range no one could have written
+stopped a reader at every launch), §7.3, §7.5 and §7.7, the limits in §12, `cart::snapshot::merged`, and `SPEC.md` §13.3 (a
+response without `Aeyo-Time` is no answer).
+
 ## Reviewing it with an AI
 
 An AI model can read this whole repo, and that is a review anyone can run.
