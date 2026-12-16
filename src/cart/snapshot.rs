@@ -101,6 +101,26 @@ impl Coverage {
         Ok(())
     }
 
+    /// §5.4's layout of a coverage alone, checked as a sealer checks it: what a device keeps beside a snapshot part it has
+    /// yet to seal, so a seal after a restart signs the same coverage.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
+        self.check()?;
+        let mut out = vec![];
+        self.encode(&mut out)?;
+        Ok(out)
+    }
+
+    /// The same bytes read back, with every §5.4 rule a reader checks, and no byte left over.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Coverage, Error> {
+        let mut c = Cursor::new(bytes, Error::EnvelopeFieldsOverrun);
+        let coverage = Coverage::read(&mut c)?;
+        coverage.check()?;
+        if !c.rest.is_empty() {
+            return Err(Error::EnvelopeFieldsOverrun);
+        }
+        Ok(coverage)
+    }
+
     fn read(c: &mut Cursor) -> Result<Coverage, Error> {
         let count = c.u32()?;
         // Nothing is reserved for a count: each record takes bytes, so a count the plaintext cannot hold fails at the

@@ -299,6 +299,34 @@ fn coverage_of_more_ranges_than_it_can_count_is_refused() {
     assert_eq!(seal(65536, &mut common::Script::new([])), Err(Error::CoverageTooLarge));
 }
 
+/// A coverage's bytes read back as the coverage, and what a reader of an envelope refuses is refused here too.
+#[test]
+fn a_coverage_kept_as_bytes_reads_back_as_itself() {
+    let r = |first, last| Range { first, last };
+    let lane = |membership: u8, lane: u8, ranges| LaneCoverage {
+        membership_id: [membership; 16],
+        lane: [lane; 16],
+        tip: [9; 32],
+        ranges,
+    };
+    let coverage = Coverage { lanes: vec![lane(1, 2, vec![r(1, 3), r(5, 5)]), lane(1, 3, vec![r(2, 2)])] };
+    let bytes = coverage.to_bytes().unwrap();
+    assert_eq!(Coverage::from_bytes(&bytes), Ok(coverage.clone()));
+    assert_eq!(Coverage::from_bytes(&Coverage::default().to_bytes().unwrap()), Ok(Coverage::default()), "no lane");
+    assert_eq!(
+        Coverage::from_bytes(&[bytes.as_slice(), &[0]].concat()),
+        Err(Error::EnvelopeFieldsOverrun),
+        "a byte over"
+    );
+    assert_eq!(Coverage::from_bytes(&bytes[..bytes.len() - 1]), Err(Error::EnvelopeFieldsOverrun), "a byte short");
+    let touching = Coverage { lanes: vec![lane(1, 2, vec![r(1, 2), r(3, 3)])] };
+    assert_eq!(touching.to_bytes(), Err(Error::CoverageRangeOrder), "the writer refuses what breaks §5.4");
+    let mut broken = bytes.clone();
+    // The first lane's first range's `last`, set below its `first`: offset 4 + 16 + 16 + 32 + 2 + 8.
+    broken[78..86].copy_from_slice(&0u64.to_be_bytes());
+    assert_eq!(Coverage::from_bytes(&broken), Err(Error::CoverageRangeInvalid), "the reader checks too");
+}
+
 /// §7.4, §7.5: a link is made from the invite entry and its secret alone, so it cannot carry an anchor the joiner would
 /// refuse: the vault id, the index and `H` are the entry's, and another kind of entry or another secret's invite is
 /// refused.
