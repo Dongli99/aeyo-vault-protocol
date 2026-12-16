@@ -359,7 +359,7 @@ fn a_link_cannot_carry_a_foreign_anchor() {
 
 #[test]
 fn a_lanes_numbers_are_its_ranges_and_its_holes_are_what_lies_below_its_highest() {
-    use aeyo_vault::cart::snapshot::{holes, ranges};
+    use aeyo_vault::cart::snapshot::{holes, merged, ranges};
     let r = |first, last| Range { first, last };
     assert_eq!(ranges([5, 1, 2, 2, 0, 4, 9]), vec![r(1, 2), r(4, 5), r(9, 9)], "sorted, merged, 0 left out");
     assert_eq!(ranges([]), vec![]);
@@ -396,4 +396,20 @@ fn a_lanes_numbers_are_its_ranges_and_its_holes_are_what_lies_below_its_highest(
     assert_eq!(holes(&[r(7, 7), r(1, 5), r(3, 4), r(6, 6)]), vec![], "covered 1 to 5, then 6 and 7 applied");
     assert_eq!(holes(&[r(8, 8), r(1, 5)]), vec![r(6, 7)]);
     assert_eq!(holes(&[r(u64::MAX, u64::MAX), r(1, 1)]), vec![r(2, u64::MAX - 1)], "the last number overflows nothing");
+
+    // Ranges a reader holds, merged as ranges: never counted out, and the last number overflows nothing.
+    assert_eq!(merged(&[]), vec![]);
+    assert_eq!(
+        merged(&[r(7, 7), r(1, 5), r(3, 4), r(6, 6), r(9, 9)]),
+        vec![r(1, 7), r(9, 9)],
+        "touching merges, a gap stays"
+    );
+    assert_eq!(merged(&[r(0, 3), r(5, 4), r(2, 2)]), vec![r(2, 2)], "a range from 0, or inverted, is left out");
+    assert_eq!(
+        merged(&[r(1, 1 << 62), r(2, 3), r(1 << 62, u64::MAX)]),
+        vec![r(1, u64::MAX)],
+        "as wide as u64, at once"
+    );
+    assert_eq!(merged(&[r(u64::MAX, u64::MAX), r(1, u64::MAX - 1)]), vec![r(1, u64::MAX)]);
+    assert!(seal(merged(&[r(9, 9), r(1, 2), r(2, 5)])).is_ok(), "what `merged` gives, §5.4's checks accept");
 }

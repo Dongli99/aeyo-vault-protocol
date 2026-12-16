@@ -14,12 +14,21 @@ pub struct Range {
 /// §5.4: a set of batch numbers as a lane's ranges: ascending, neither overlapping nor touching, so one set has one list.
 /// The numbers may come in any order and more than once; 0 is no batch number, and is left out.
 pub fn ranges(numbers: impl IntoIterator<Item = u64>) -> Vec<Range> {
-    let numbers: BTreeSet<u64> = numbers.into_iter().filter(|&n| n > 0).collect();
+    merged(&numbers.into_iter().map(|n| Range { first: n, last: n }).collect::<Vec<_>>())
+}
+
+/// §5.4: the same for ranges a reader holds, applied numbers (each a range of one) and a coverage's ranges together, in
+/// any order and overlapping or touching. **Ranges stay ranges:** no number is counted out, so a range as wide as `u64`
+/// costs what a range of one does, and arithmetic on `last` saturates. A range that starts at 0 or ends before it starts
+/// is left out.
+pub fn merged(held: &[Range]) -> Vec<Range> {
+    let mut spans: Vec<Range> = held.iter().copied().filter(|r| r.first >= 1 && r.first <= r.last).collect();
+    spans.sort_by_key(|r| r.first);
     let mut out: Vec<Range> = vec![];
-    for n in numbers {
+    for r in spans {
         match out.last_mut() {
-            Some(r) if r.last + 1 == n => r.last = n,
-            _ => out.push(Range { first: n, last: n }),
+            Some(o) if r.first <= o.last.saturating_add(1) => o.last = o.last.max(r.last),
+            _ => out.push(r),
         }
     }
     out
