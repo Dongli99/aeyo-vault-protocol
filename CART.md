@@ -32,10 +32,10 @@ format 2 input.
 | M6, M12 | **Changed:** a snapshot at each invite, and after a failed check, carrying which batches are applied (§5.4). Nothing is pruned. |
 | M7 | **Changed:** no code; the erase is the last leave; **nothing wipes** (§7.8). |
 | §2, §3, §6 | **Replaced** (§2, §6, §7). Kept: the hash chain, commitments, previous secrets, slots, fresh entries. |
-| §4 | **Device keys are not used;** the owner-authentication gate (§4.2 to §4.6) is kept, with format 2's labels. |
-| §5 | **Changed** layouts; §5.3 is kept, except that a batch is signed each time it is sealed (§5.2); §5.4 is kept, F = 4096. |
+| §4 | **Device keys are not used;** the owner-authentication gate (`SPEC.md` §4.1) is kept, and so are `SPEC.md` §4.2 to §4.6, with format 2's labels. |
+| §5 | **Changed** layouts; `SPEC.md` §5.3 is kept, except that a batch is signed each time it is sealed (§5.2); `SPEC.md` §5.4 is kept, F = 4096. |
 | §7, §8 | **Not used:** the join replaces pairing; the private vault's recovery code is the recovery. |
-| §10, §13 | **Changed** for lane tags, the floor, the range rule, the waiting read and a removed reader's head (§8, §9); §13.1 is kept, under `/v2`. |
+| §10, §13 | **Changed** for lane tags, the floor, the range rule, the waiting read and a removed reader's head (§8, §9); `SPEC.md` §13.1 is kept, under `/v2`. |
 | §15 | Not reopened: O1 holds for the one erase, O2 to O4 concern the code, O5 holds. |
 
 ### 1.2 What format 2 needs of the merge layer
@@ -45,7 +45,7 @@ cart's contents. The bytes a batch carries stay opaque to the sealing layer.
 
 | | The merge layer must |
 |---|---|
-| **K1** | **Take the lane as a batch's author.** A batch's author is its 16-byte lane (§5.3) and its number `n`, from 1, contiguous. The merge layer refuses a batch whose own copy of them differs from the envelope's. |
+| **K1** | **Take the lane as a batch's author.** A batch's author is its 16-byte lane (§5.3) and its number `n`, from 1, contiguous. The merge layer refuses a batch whose own copy of them differs from the envelope's. A snapshot part carries no author of its own, since its operations are no one's act (K3), so this refusal applies to the batches the merge layer authors. |
 | **K2** | **Merge by content.** Folding is a join: the same operations, in any order and any number of times, give the same state. So a device that takes a new lane keeps its state, and a snapshot folds over batches already applied. What a snapshot holds beyond the truth cannot be taken out again. |
 | **K3** | **Write its state as a snapshot** (§5.4): every create and every tombstone; whole, the state of every object not deleted, and of every object that crossed out, with its cascade. It MUST drop all group state that compaction may drop. A reader counts no operation of a snapshot as anyone's act. **Its coverage is not the merge layer's:** the sealing side writes it from K5's records. |
 | **K4** | **Say what a tombstone is.** A **crossing** is an object that leaves the cart for another, with its children (its cascade); neither a delete nor a check-off is one. A create carries no user text. |
