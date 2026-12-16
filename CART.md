@@ -47,9 +47,9 @@ cart's contents. The bytes a batch carries stay opaque to the sealing layer.
 |---|---|
 | **K1** | **Take the lane as a batch's author.** A batch's author is its 16-byte lane (§5.3) and its number `n`, from 1, contiguous. The merge layer refuses a batch whose own copy of them differs from the envelope's. |
 | **K2** | **Merge by content.** Folding is a join: the same operations, in any order and any number of times, give the same state. So a device that takes a new lane keeps its state, and a snapshot folds over batches already applied. What a snapshot holds beyond the truth cannot be taken out again. |
-| **K3** | **Write its state as a snapshot** (§5.4): every create and every tombstone; whole, the state of every object not deleted, and of every object that crossed out, with its cascade. It MUST drop all group state that compaction may drop. A reader counts no operation of a snapshot as anyone's act. |
+| **K3** | **Write its state as a snapshot** (§5.4): every create and every tombstone; whole, the state of every object not deleted, and of every object that crossed out, with its cascade. It MUST drop all group state that compaction may drop. A reader counts no operation of a snapshot as anyone's act. **Its coverage is not the merge layer's:** the sealing side writes it from K5's records. |
 | **K4** | **Say what a tombstone is.** A **crossing** is an object that leaves the cart for another, with its children (its cascade); neither a delete nor a check-off is one. A create carries no user text. |
-| **K5** | **Record what it has applied:** per lane, the applied batch numbers as ranges, and the hash of the batch at the highest of them, the tip (§5.4); and keep each applied batch's arrival sequence. |
+| **K5** | **Nothing here: K5 is the sealing side's.** The device that opens batches records what it has applied: per lane, the applied batch numbers as ranges, and the hash of the batch at the highest of them, the tip (§5.4); and each applied batch's arrival sequence. The merge layer keeps no second copy. |
 | **K6** | **Rebuild in scratch state,** from an earlier snapshot and the batches after it, what a later snapshot should hold, and say whether that snapshot misses or disagrees. |
 | **K7** | **Say when it holds a batch it cannot fold.** |
 | **K8** | **Copy a cart's content** into a private cart whose ids derive from the vault id and the membership id, so that a leave's and a removal's copies, on any device of the account, are one; and copy a private cart into a cart vault, as its first batch. |
@@ -76,7 +76,8 @@ cart's contents. The bytes a batch carries stay opaque to the sealing layer.
 | **A device removed from its account** | **New.** Holds the membership key until each cart's re-key lands (§7.6). Honest code sends a cart nothing once its account removes it (§7.1). Modified code can act as the account until then, and get ahead of the re-key (§12, limit 1). After it, the old key reads the log up to that re-key (§9.2). **With the recovery code (`SPEC.md` §8.4) it also derives every root the account has, and so every re-keyed membership key, until the code is replaced** (§4.3). With a dishonest service it can show a new install of the account a forked log, since its own-key anchor (§6.5) accepts a key under any root the account has had, as `SPEC.md` §2.3 accepts a removal hidden with a removed device's help. With crossover secrets (§7.3) it can take an unredeemed seat, loudly. |
 | **A stolen device, unlocked, with its passcode** | As `SPEC.md` §2.2, less the code: it can remove every other membership, **and nothing undoes that;** the removed keep copies and can share anew; no record a device had synced is lost. **Where its thief reaches the recovery code (`SPEC.md` §8.4), removing the device does not end it:** the code derives every root until it is replaced (§4.3). |
 | **Malware that extracts a membership key** | **New: the key is software** (§4.3). It writes as the member until the account removes the infected device, which re-keys. |
-| **The relay operator, at the crossover** | **The crossover trusts Aeyo, once, to introduce the members.** An active operator can serve crossers a mark naming a vault it founded, and stay a hidden member: the anchor shows only that a log matches the mark. A passive one with a crossover secret silently reads until that invite dies. **The crossover also links each relay id to its membership** for the operator, **for good**. A later screen comparing key fingerprints needs no format change. Links and QR codes, sent outside Aeyo, lack the gap. |
+| **The relay operator, at the crossover** | **The crossover trusts Aeyo, once, to introduce the members.** An active operator can serve crossers a mark naming a vault it founded, and stay a hidden member: the anchor shows only that a log matches the mark. A passive one with a crossover secret silently reads until that invite dies. **The crossover also links each relay id to its membership** for the operator, **for good**. A later screen comparing key fingerprints needs no format change. Links and QR codes, sent outside Aeyo, lack the gap; a link opened in a browser meets the next row. |
+| **The link page's operator** | **Serves the page a link opens in a browser,** whose script can read the fragment, `s` included (§7.4). An honest page sends nothing; a hostile one can send `s` from each link opened in a browser, one person at a time, and no app build can single that out. With the operator's ciphertext, that reads as an invite holder does (above). |
 
 **Outside the model (`SPEC.md` §2.4):** a member's modified code.
 
@@ -438,7 +439,8 @@ becomes a personal copy made from its local state.
    may have changed since step 1; **if that root is not the current one, it re-keys at once after genesis** (§7.6).
 3. The merge layer's copy of the cart's content (K8) is its first batch.
 
-A share's record whose vault answers `403` while its private cart still exists is resumed from step 2, or deleted.
+A share's record whose vault answers `403` while its private cart still exists is resumed from step 2, or ended (a
+record is never deleted: its `ended` is set).
 
 ### 7.3 Invite
 
@@ -455,7 +457,7 @@ A share's record whose vault answers `403` while its private cart still exists i
 **The crossover** moves a relay cart into a cart vault, once. Its invites are kind 3, floor 0, with no snapshot and no
 owner authentication, written only at the vault's opening (§6.4). The **relay's mark** is the record the relay holds for a
 crossing cart and serves to its members: the vault id, an invite secret for each other member, and the anchor. **Each
-member is served its own invite secret only.**
+member is served its own invite secret only,** to that member's own relay credential (`X-Sub-Key`).
 
 1. The device stores the record and writes genesis, as §7.2. **On `409`,** another's genesis (a resend of its own bytes
    gets `201`), **it writes no invite** and waits for the mark; if none comes, the next member starts over.
@@ -502,7 +504,9 @@ so whoever forwards a link can relabel it, and the joiner is shown what it says.
 
 **At most 141 bytes,** 188 base64url characters, **207 with the prefix**, within a version-10 QR code at error-correction
 level M (213 bytes, `SPEC.md` §7). The QR code carries the same text as the link. All of it is after the `#`, which a
-browser never sends. The format has no "no colour" value: a cart without one is written with the colour the app shows.
+browser never sends. **The page at that address can read it,** since its script sees the fragment: whoever serves the
+page can read `s` from every link opened in a browser (§2.2). The format has no "no colour" value: a cart without one
+is written with the colour the app shows.
 
 **A writer** cuts a name on a character boundary to at most 24 bytes; what remains must be 1 to 24 bytes with no zero
 byte. **A reader refuses** a text without the prefix; a text after it that is longer than 188 characters or is not
@@ -515,7 +519,7 @@ canonical base64url (`SPEC.md` §0); a version other than `2`; a body shorter th
    membership (§9.2), trying each root's derivation. **Only a read that finds it seated, under a key a root derives, means
    in:** the cart opens and the invite stays unspent. Otherwise it derives the invite's keys and id, and reads the log as
    the invite. On `403` it tells the person, by the reason, that the invite was used, dropped or expired. **Every terminal
-   refusal** (`403` or `410`, here or in step 5) **deletes the device's own record** for this invite, if that membership
+   refusal** (`403` or `410`, here or in step 5) **ends the device's own record** for this invite, if that membership
    was never listed.
 2. It checks every entry from genesis (§6.5), and **accepts the log only if it holds the anchor** at its index and hash,
    that entry adds this invite's key, and the invite is a seat at the head.
@@ -526,7 +530,7 @@ canonical base64url (`SPEC.md` §0); a version other than `2`; a body shorter th
    seated, or its entry found (`SPEC.md` §13.3), the join landed. If not, and the private vault holds another device's
    record for this invite that passes step 1's test, it adopts that (their roots differed). Otherwise it resends after a
    lost answer (`SPEC.md` §13.3), re-signs after a `409` if the invite is live, and if the invite is used, dropped or
-   expired (`403` reason 3, mid-join) tells the person.
+   expired (`403` reasons 1 to 3, mid-join) tells the person.
 6. On `201` it reads batches `after = floor` as the membership, applies **the** snapshot the invite names (the part with
    that hash and those before it in its lane, chained by `prev`), and every batch above the floor. Its lane records start
    from the coverage, so **it never treats a covered `(lane, n)` as missing;** until it has the whole snapshot it reports
@@ -601,7 +605,7 @@ membership ever listed, up to the entry that removed it. A removed member loses 
 | Two devices of one account create one cart | One vault id: the second meets `409` and carries on (§7.2). No cost. |
 | A share is interrupted by a root entry | Genesis with the root whose key gives the record's vault id, then a re-key at once (§7.2). No cost. |
 | Two devices of one account redeem one invite | Same root: one membership; the second finds itself seated. Different roots: the loser adopts the winner's record from the private vault (§7.5). No cost. |
-| Two people hold one invite | The second is told *"already used"* (reason 1), deletes its record and asks again: visible. |
+| Two people hold one invite | The second is told *"already used"* (reason 1), ends its record and asks again: visible. |
 | An invite expires mid-join | `403` reason 3, or `409` then a dropped invite. One more link. |
 | A removal races a join | Removal first: the join is refused. Join first: the removal re-signs (§7.7). |
 | A leave or re-key races an invite | The loser re-signs on the new head; a `link` or `qr` invite survives only if written after. A crossover invite can no longer be written: the opening is over (§6.4). |
