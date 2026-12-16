@@ -579,7 +579,10 @@ membership that `j` gives. **If it is seated while its own account's crossover i
 removing that invite, **before anything else in that cart; a device that already holds the cart asks its own log first,
 and sends nothing when that invite is gone.** In step 2 it accepts only a log holding the mark's anchor, with its own
 invite a seat at the head. It has no snapshot, and reads from 0. **A member whose mark holds no secret is in only by
-step 1.**
+step 1.** **And a mark brings back no account whose membership of the vault is over:** where step 1 finds that the account
+left or was removed, by its record or by the log, the device stops there and sends nothing more. A device redeems unasked,
+at any connection, and an act no one asked for undoes neither a person's leave nor a removal. A link, which a person
+opens, does.
 
 **A device that holds a membership's record and none of its cart** (another device of the account, a new install, a
 recovered phone) **takes the cart up,** writing no entry to do it. It reads the log from index 0 as the membership,
@@ -832,5 +835,5 @@ crossover `not_after`, a value.
    every object the snapshot carries whole, never an earlier edit, and never the content of what a person deleted by hand.
    This rests on a create carrying no user text (K4).
 6. **A removed member can come back with its own unused crossover invite,** which a removal keeps (§6.1): one who
-   joined by a link and has not used its own secret joins again, once and visibly, and reads from floor 0. Removing it
-   again ends it, since that invite is spent.
+   joined by a link and has not used its own secret can join again, once and visibly, and reads from floor 0. An honest
+   device does not (§7.5). Removing it again ends it, since that invite is spent.
