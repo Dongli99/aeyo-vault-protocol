@@ -875,8 +875,9 @@ page     = head || u16 count, then each as u64 arrival sequence || u32 length ||
   any exists. **A batch read** returns the batches whose arrival sequence is greater than `seq`, in ascending order, as
   many as the service puts in one response, at most 256, and at least one where any exists; a read with `wait`, at most
   one batch. The page's size is the service's, not a value the device chooses. **An empty page ends a read;** a short
-  one does not. **A lookup** returns the envelope stored at each `(d, n)` it names, and nothing for one the service
-  lacks.
+  one does not. **A lookup** returns the envelope stored at each `(d, n)` it names, as many as the service puts in one
+  response and at least one where any is stored, and nothing for one the service lacks: a device that receives some asks
+  again for the rest.
 - **What a device names.** Each value a device names is the one its state fixes, so that none is a choice:
   - a batch read names the device's **fetch position**, the last arrival sequence of the pages it has applied, or 0
     before any; a read whose page it could not apply yet (its head is past the device's log) is sent again as it was;
