@@ -278,6 +278,14 @@ refuses** a part outside 1 to `parts`, and every break of these rules. The membe
 attribute what it reads to the member who wrote it, before its invite too. The list names no batch that was left
 unapplied, so a device holding a batch it cannot fold writes no snapshot.
 
+**A snapshot may be taken over a hole,** a batch of a lane the device holds later batches of and not that one: once the
+device has asked for it by a lookup in this run (§9.3), the ranges say what it lacks, and the snapshot goes. A batch held
+for an inner version this device cannot read still blocks it (§7.3). **A reader keeps ranges as ranges:** it merges
+them, never counts the numbers in them out, and its arithmetic on `last` saturates, so a range to `2^64 - 1` costs it
+nothing. **A covered `(lane, n)` is not skipped when it arrives:** it is applied and folded like any batch, since folding
+twice is harmless (K2); only the tip's check stands. **A lane is its coverage's:** where a reader takes a coverage, rows it
+holds of a covered lane under another membership are dropped in that commit.
+
 **The tip is the batch hash of the lane's highest applied number,** the last range's `last`; a hole below it does not
 change it. It is the one number a reader can check from: the lane's next batch names that hash in `prev`, and a second
 batch at that number would differ from it, while the end of an earlier range would leave the next batch unchecked. **A
@@ -444,8 +452,9 @@ record is never deleted: its `ended` is set).
 
 ### 7.3 Invite
 
-1. The person confirms, with owner authentication. A device holding a batch it cannot fold, or owing this cart a re-key
-   (§7.6), writes no snapshot and no invite.
+1. The person confirms, with owner authentication. A device holding a batch it cannot fold or holds for an inner version
+   it cannot read, or owing this cart a re-key (§7.6), writes no snapshot and no invite. **A hole does not block it** once
+   this run's lookup asked for it: the coverage's ranges say what is missing (§5.4).
 2. **It uploads its pending batches, fetches to the end, and takes `F`, its fetch position.**
 3. It uploads a snapshot of its state at `F`, all parts (§5.4), capturing no operation in between.
 4. It draws `s`, persists it with the entry's bytes (`SPEC.md` §13.3), and sends the invite: floor `F`, `not_after` 7 days
@@ -580,7 +589,10 @@ removing that invite, **before anything else in that cart; a device that already
 and sends nothing when that invite is gone.** In step 2 it accepts only a log holding the mark's anchor, with its own
 invite a seat at the head. It has no snapshot, and reads from 0. **A member whose mark holds no secret is in only by
 step 1.** **And a mark brings back no account whose membership of the vault is over:** where step 1 finds that the account
-left or was removed, by its record or by the log, the device stops there and sends nothing more. A device redeems unasked,
+left or was removed, **by the log alone,** the device stops there and sends nothing more. A record's `ended` does not say
+so: a refused join writes it too, on a membership the log never listed, and that account keeps its crossover seat. A
+membership the log shows over, on a device holding no cart of it, ends as a removal does (§7.7): the copy as `keepsCopy`
+says, `ended: true`, told once; a record already ended is told so, and no copy is made again. A device redeems unasked,
 at any connection, and an act no one asked for undoes neither a person's leave nor a removal. A link, which a person
 opens, does.
 
@@ -591,9 +603,9 @@ re-key replaced that key the read ends there (§9.2), and it reads on under the 
 account has had derives it, until a read reaches the head. **Step 1's read does the same.** Found seated, it stores the
 log and goes on as step 6 does, taking the snapshot its membership's invite names (a founder has none, and reads from
 0). Its first write draws a lane of its own (§5.3), and a key listed under an older root is re-keyed at once (§7.6).
-Found no longer seated, the cart is over for it (§7.7). Under a key no root derives, after §7.6 step 6's test, the seat
-was taken, and the record ends. **A `403` says only that no seat answers:** a sibling's genesis or join may not have
-landed yet, so the record is kept.
+Found no longer seated, the cart is over for it, and it ends as a removal does (§7.7), as above. Under a key no root
+derives, after §7.6 step 6's test, the seat was taken, and the record ends. **A `403` says only that no seat answers:** a
+sibling's genesis or join may not have landed yet, so the record is kept.
 
 **Every member checks invite snapshots at its next run,** by rebuilding what the snapshot should hold (K6). **It checks
 only an invite whose floor, the fetch position its snapshot reflects, is at or above the member's own floor:** a member
@@ -601,8 +613,14 @@ holds nothing below its floor to check against. It rebuilds from the last snapsh
 (before any, from the one it started from, if any). It also requires every batch it holds at or below the invite's floor
 to be covered (each batch's record keeps its arrival sequence, K5). **On a miss or a mismatch** it says the inviter's may
 be faulty, and **writes a fresh snapshot above the floor,** which the joiner folds like any batch: operations join, so
-what was missing arrives; what is extra cannot be taken out (accepted). It skips the check while it holds a batch it
-cannot fold.
+what was missing arrives; what is extra cannot be taken out (accepted). The fresh snapshot is work the cart owes, not an
+act: it is taken once nothing blocks a snapshot, and no person's act waits on it. It skips the check while it holds a
+batch it cannot fold, **and gives no verdict while it holds a hole** (§5.4), in that run.
+
+**A miss can name an honest inviter whose phone missed a batch:** the check cannot tell a batch the inviter never received
+from one it dropped, so it blames no one, and each member holding that batch says so once. **A joiner whose invite's
+snapshot went over a hole gets that batch by a holder's fresh snapshot, never by a lookup:** the hole lies below the
+joiner's floor, and a lookup returns nothing outside the asker's range (§9.3).
 
 ### 7.6 Re-key
 
@@ -639,6 +657,8 @@ from the vault id and the member id,** so a leave's and a removal's copies, on a
 last member's leave is the erase, which drops every batch** (§7.8), so it completes its copy before sending, fetching again
 after a `409`. **The first remaining member to apply a leave writes a rotate** before sealing anything new, unless a
 generation-starting entry already follows it, since the leaver drew the leave's generation (`SPEC.md` §6.7 step 5).
+**A leave replaces a join, a redeem or a take-up that is seated and waits for its snapshot,** and nothing else; a link of
+the same vault opened meanwhile carries that act on.
 
 **Remove** (owner authentication): removes the memberships chosen and every invite the drop rules name (§6.1). **On `409`** the writer re-signs,
 removing only whom the person chose, those still present; a membership that joined meanwhile stays, and is shown. **In the
@@ -837,3 +857,16 @@ crossover `not_after`, a value.
 6. **A removed member can come back with its own unused crossover invite,** which a removal keeps (§6.1): one who
    joined by a link and has not used its own secret can join again, once and visibly, and reads from floor 0. An honest
    device does not (§7.5). Removing it again ends it, since that invite is spent.
+7. **A member that joined over a hole asks for that batch at every run, and checks no one's snapshot** (§7.5). The batch
+   lies below its floor, so no lookup brings it. What it held comes by a holder's fresh snapshot; the hole itself stays.
+   The members without it go on checking. And an inviter whose own snapshot went over the hole can name the next honest
+   inviter once, if that invite comes before any holder's fresh snapshot: its rebuild starts from its own. Its fresh
+   snapshot is its next base, so it ends there.
+8. **A batch held for an inner version a device cannot read ends that device's invites** until it can read it (§7.3):
+   its snapshot cannot say what the batch holds. A member on newer code than the rest, or on modified code, can stop
+   every other member's invites this way, for as long as the batch is held.
+9. **A service that answers one page with a wild arrival sequence moves the reader's fetch position past it,** and the
+   batches between are not asked for again by sequence. A lying service can withhold them anyway (§2.2).
+10. **A joiner whose snapshot never comes keeps its own edits until it does,** and a removal it asks for meanwhile is
+    `Busy`; its leave replaces the join (§7.7). **A check over a very long stretch between two snapshots,** about 16,000
+    batches or 250 MB, may not finish within a run: the cart still syncs, and the check waits.
