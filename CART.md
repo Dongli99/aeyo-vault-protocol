@@ -544,6 +544,17 @@ membership that `j` gives. **If it is seated while its own account's crossover i
 removing that invite. In step 2 it accepts only a log holding the mark's anchor, with its own invite a seat at the head. It
 has no snapshot, and reads from 0.
 
+**A device that holds a membership's record and none of its cart** (another device of the account, a new install, a
+recovered phone) **takes the cart up,** writing no entry to do it. It reads the log from index 0 as the membership,
+under its first key, the one its id comes from (§4.3), which the genesis or the join lists (§6.5's own key). Where a
+re-key replaced that key the read ends there (§9.2), and it reads on under the key the re-key lists, if a root its
+account has had derives it, until a read reaches the head. **Step 1's read does the same.** Found seated, it stores the
+log and goes on as step 6 does, taking the snapshot its membership's invite names (a founder has none, and reads from
+0). Its first write draws a lane of its own (§5.3), and a key listed under an older root is re-keyed at once (§7.6).
+Found no longer seated, the cart is over for it (§7.7). Under a key no root derives, after §7.6 step 6's test, the seat
+was taken, and the record ends. **A `403` says only that no seat answers:** a sibling's genesis or join may not have
+landed yet, so the record is kept.
+
 **Every member checks invite snapshots at its next run,** by rebuilding what the snapshot should hold (K6). **It checks
 only an invite whose floor, the fetch position its snapshot reflects, is at or above the member's own floor:** a member
 holds nothing below its floor to check against. It rebuilds from the last snapshot this device verified, not from genesis
