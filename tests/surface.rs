@@ -160,6 +160,8 @@ pub fn what_a_device_writes_and_reads(
         }
     }
     let _stops = rules::writer_stops(state, &id);
+    let roots = [cart::keys::AccountRoot::restore(&[0; 32])];
+    let _listed: Option<rules::Listed> = rules::listed(state, &id, &cart::keys::JoinValue::restore(&[0; 32]), &roots);
     let reader = cart::slot::Reader::member(id, member);
     let anchor = cart::log::Anchor::Own { keys: member };
     let opened: Result<cart::log::OpenLog, cart::log::OpenStop> =

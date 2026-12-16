@@ -1,8 +1,41 @@
-//! §6.1 and §7.7: what a writer of a cart vault decides from the log's state before it composes an entry. Four pure
-//! functions: which memberships a removal removes, whether the writer stops, whether a rotation is due, and which
-//! invites have expired. The procedures that use them are their caller's.
+//! §6.1, §7.6 and §7.7: what a writer of a cart vault decides from the log's state before it composes an entry. Five
+//! pure functions: which memberships a removal removes, whether the writer stops, whether a rotation is due, which
+//! invites have expired, and whether the log lists the key the account derives now. The procedures that use them are
+//! their caller's.
 
-use crate::cart::{entry::Entry, entry::Kind, log::State};
+use crate::cart::{
+    entry::Entry,
+    entry::Kind,
+    keys::{AccountRoot, JoinValue, MemberKeys},
+    log::State,
+};
+
+/// §7.6, §9.2: what the log lists for a membership, against the roots its account holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Listed {
+    /// The log lists the key the current root derives: the member signs with it.
+    Current(MemberKeys),
+    /// The log lists a key an older root derives: the member owes one re-key, signed by `listed`, naming `current`.
+    Owed { listed: MemberKeys, current: MemberKeys },
+    /// No root the account holds derives the listed key: another device's root entry is not yet applied here, or the
+    /// seat is no longer this account's.
+    Unknown,
+}
+
+/// §7.6: the key `state` lists for `member`, matched against what `join` derives under each of `roots`, oldest first,
+/// the last current. `None` when the log never listed the membership.
+pub fn listed(state: &State, member: &[u8; 16], join: &JoinValue, roots: &[AccountRoot]) -> Option<Listed> {
+    let signing = state.membership(member)?.key().signing;
+    let current = MemberKeys::derive(join, roots.last()?);
+    if *current.signing_public() == signing {
+        return Some(Listed::Current(current));
+    }
+    let mut older = roots.iter().rev().skip(1).map(|r| MemberKeys::derive(join, r));
+    Some(match older.find(|k| *k.signing_public() == signing) {
+        Some(listed) => Listed::Owed { listed, current },
+        None => Listed::Unknown,
+    })
+}
 
 /// §7.7: the memberships an attempt removes, ascending, as an entry carries them. `chosen` are those the person chose,
 /// and the attempt removes the ones still seated in `current`, never its own `writer`. So an attempt written again after
