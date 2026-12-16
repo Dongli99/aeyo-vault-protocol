@@ -452,7 +452,8 @@ record is never deleted: its `ended` is set).
    (link) or 10 minutes (QR code) from its attested time, `uses` 1, the last part's batch hash. **On `409`** it signs a
    fresh entry with the same `s`, floor and snapshot: later batches reach the joiner above the floor anyway.
 5. On `201` it shows the link or QR code (§7.4). After a restart past `201` it shows it again, or revokes it; it keeps `s`
-   until the invite dies. On `403` reason 4 it says the cart is full.
+   until the invite dies. On `403` reason 4 it says the cart is full. **An invite that died before its link was shown** (a
+   re-key, or another member's leave) is written again, with a fresh `s` and the same floor and snapshot.
 
 **The crossover** moves a relay cart into a cart vault, once. Its invites are kind 3, floor 0, with no snapshot and no
 owner authentication, written only at the vault's opening (§6.4). The **relay's mark** is the record the relay holds for a
@@ -557,12 +558,15 @@ cannot fold.
 **When:** at a root entry (§4.3).
 
 1. **The device that writes the root entry,** once it lands in the private vault, writes in the same act one re-key in
-   **every** cart its account is in, each persisted before its first send (`SPEC.md` §13.3). **Any device of the account,
-   the writer included,** finding a cart that lists an older derivation of its key writes one too; one lands, and the rest
-   meet `403` and find their key listed.
+   **every** cart its account is in. **Any device of the account, the writer included,** finding a cart that lists an
+   older derivation of its key writes one too; one lands, and the rest meet `403` and find their key listed. **Two entries
+   are not persisted before their first send** (`SPEC.md` §13.3): a re-key, and the rotate that follows a leave or drops
+   expired invites (§6.1, §7.7). The cart's state owes each, not one device's act, so each is composed afresh from the
+   log, which says whether one landed.
 2. **The entry:** signed by the listed (old) key; new keys from the current root; proof by the new key; floor unchanged;
-   every `link` and `qr` invite removed; slots for every seat, its own to its new HPKE key. **After a lost answer** the old
-   key's resend is refused, so the writer looks for its entry reading as the new key (`SPEC.md` §13.3).
+   every `link` and `qr` invite removed; slots for every seat, its own to its new HPKE key. **Whatever the answer, or
+   none,** the writer reads the log, as the old key up to the re-key that replaced it, then as the key that entry lists
+   (§9.2). Still listed by its old key, it writes a fresh one.
 3. **Until it lands, the account's devices seal nothing new in that cart** (§7.1).
 4. **The old key cannot undo it:** it only reads the log, up to that re-key (§9.2), and no entry may list it again (§6.4).
    Members check both.
