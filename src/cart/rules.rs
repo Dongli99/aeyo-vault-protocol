@@ -1,13 +1,15 @@
-//! §6.1, §7.6 and §7.7: what a writer of a cart vault decides from the log's state before it composes an entry. Five
-//! pure functions: which memberships a removal removes, whether the writer stops, whether a rotation is due, which
-//! invites have expired, and whether the log lists the key the account derives now. The procedures that use them are
-//! their caller's.
+//! §6.1, §7.3, §7.6 and §7.7: what a writer of a cart vault decides from the log's state before it composes an entry,
+//! and what the relay's mark names. Six pure functions: which memberships a removal removes, whether the writer stops,
+//! whether a rotation is due, which invites have expired, whether the log lists the key the account derives now, and the
+//! anchor a crossing vault's mark carries. The procedures that use them are their caller's.
 
-use crate::cart::{
-    entry::Entry,
-    entry::Kind,
-    keys::{AccountRoot, JoinValue, MemberKeys},
-    log::State,
+use crate::{
+    cart::{
+        entry::{Entry, InviteKind, Kind},
+        keys::{AccountRoot, JoinValue, MemberKeys},
+        log::State,
+    },
+    envelope::hash,
 };
 
 /// §7.6, §9.2: what the log lists for a membership, against the roots its account holds.
@@ -61,4 +63,19 @@ pub fn rotation_due(head: &Entry) -> bool {
 /// member's attested time in milliseconds.
 pub fn expired_invites(state: &State, now: u64) -> Vec<[u8; 16]> {
     state.seated_invites().filter(|i| now >= i.not_after).map(|i| i.id).collect()
+}
+
+/// §7.3: the anchor the relay's mark carries for a crossing vault, by its index and its entry's hash: the first entry
+/// that adds a crossover invite, or the genesis when none does (a vault with no other member). `None` for a log that is
+/// empty or whose first entry is no genesis. `entries` are the log's full entries from index 0; it reads them only as far
+/// as the anchor.
+pub fn crossover_anchor(entries: &[&[u8]]) -> Option<(u64, [u8; 32])> {
+    let genesis = entries.first().filter(|b| Entry::parse(b).is_ok_and(|e| e.head.kind == Kind::Genesis))?;
+    let crossover = |b: &&[u8]| {
+        Entry::parse(b).ok().and_then(|e| e.head.added_invite).is_some_and(|i| i.kind == InviteKind::Crossover)
+    };
+    Some(match entries.iter().position(crossover) {
+        Some(at) => (at as u64, hash(entries[at])),
+        None => (0, hash(genesis)),
+    })
 }
