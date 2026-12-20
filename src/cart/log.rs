@@ -114,6 +114,10 @@ pub struct InviteRecord {
     pub floor: u64,
     /// The batch hash of the snapshot's last part; zeros for a crossover.
     pub snapshot: [u8; 32],
+    /// The membership whose entry added it: derived from the entry's actor, so nothing on the wire carries it. Every entry that
+    /// adds an invite is a member's (§6.2: an invite is an actor only of a join, which adds nothing), so it is `None` in no checked
+    /// log.
+    pub maker: Option<[u8; 16]>,
     /// `None` while it is a seat.
     pub death: Option<Death>,
 }
@@ -372,6 +376,10 @@ impl State {
                 uses_left: i.uses,
                 floor: head.floor,
                 snapshot: i.snapshot,
+                maker: match head.actor {
+                    Actor::Member(id) => Some(id),
+                    Actor::Invite(_) => None,
+                },
                 death: None,
             };
             next.invites.insert(id, record);

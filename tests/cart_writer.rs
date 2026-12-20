@@ -162,6 +162,26 @@ fn every_entry_of_the_vector_logs_is_written_with_the_generators_draws() {
     assert_eq!(kinds.len(), 9, "the seven kinds, with link, QR code and crossover invites");
 }
 
+/// An invite names the membership that added it, for a list of invites out that says whose each is.
+#[test]
+fn an_invites_maker_is_the_member_whose_entry_added_it() {
+    let (mut count, mut makers) = (0, BTreeSet::new());
+    for (name, log) in logs().into_iter().chain([("the entry vectors' opening", vecgen_cart_log::crossover_log())]) {
+        for (at, built) in log.built.iter().enumerate() {
+            let head = &built.entry.head;
+            let Some(added) = head.added_invite else { continue };
+            let Actor::Member(actor) = head.actor else { panic!("{name}, entry {at}: an invite added by an invite") };
+            let state = state_at(&log, at + 1);
+            let invite = state.invite(&ids::invite_id(&head.vault_id, &added.signing)).expect("listed");
+            assert_eq!(invite.maker, Some(actor), "{name}, entry {at}");
+            makers.insert(actor);
+            count += 1;
+        }
+    }
+    assert!(count >= 10, "{count}");
+    assert!(makers.len() >= 2, "one maker only: the test cannot tell the actor from the founder");
+}
+
 fn state_at(log: &CartLog, applied: usize) -> State {
     let bytes = log.bytes();
     let entries: Vec<&[u8]> = bytes[..applied].iter().map(Vec::as_slice).collect();
