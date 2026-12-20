@@ -1,6 +1,6 @@
 //! §7.4: the link, and the QR code's text, which are the same. It carries what a joiner needs before it has read
 //! anything: the vault, the invite secret `s`, the anchor, and what the person is asked to confirm, the cart's colour and
-//! name and the inviter's name. **A link is a key.**
+//! name and the inviter's name, which a nameless inviter's link has none of. **A link is a key.**
 
 use crate::{
     Error, b64,
@@ -16,7 +16,7 @@ use crate::{
 pub const LINK_VERSION: u8 = 2;
 /// The text every link starts with. The bytes follow the `#`, which a browser never sends.
 pub const LINK_PREFIX: &str = "https://aeyo.app/j#";
-/// Each name, the cart's and the inviter's: 1 to 24 bytes.
+/// Each name, the cart's and the inviter's: at most 24 bytes.
 pub const LINK_NAME_MAX: usize = 24;
 /// Version, vault id, `s`, anchor index and hash, colour, the cart name's length.
 const FIXED: usize = 1 + 16 + 32 + 8 + 32 + 3 + 1;
@@ -24,6 +24,7 @@ const FIXED: usize = 1 + 16 + 32 + 8 + 32 + 3 + 1;
 pub const LINK_MAX: usize = FIXED + 2 * LINK_NAME_MAX;
 
 /// What a link holds. A writer gives the names whole, and they are cut to fit; a reader gets them as the link holds them.
+/// A nameless inviter's name is empty.
 /// **Made only from the invite entry and its secret** (`Link::new`), or by parsing a link, so that no writer can pair a
 /// secret with an anchor the joiner would refuse.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,9 +108,14 @@ impl Link {
         &self.inviter_name
     }
 
-    /// The link's bytes, at most 141. A name longer than 24 bytes is cut on a character boundary.
+    /// The link's bytes, at most 141. A name longer than 24 bytes is cut on a character boundary, and a nameless inviter
+    /// is written as no bytes.
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
-        let (cart, inviter) = (written(&self.cart_name)?, written(&self.inviter_name)?);
+        let cart = written(&self.cart_name)?;
+        let inviter = match self.inviter_name.as_str() {
+            "" => &[][..],
+            name => written(name)?,
+        };
         let mut out = vec![LINK_VERSION];
         out.extend_from_slice(&self.vault_id);
         out.extend_from_slice(self.secret.as_bytes());
@@ -128,8 +134,9 @@ impl Link {
         Ok(format!("{LINK_PREFIX}{}", b64::encode(&self.encode()?)))
     }
 
-    /// Refuses a version other than 2, a body shorter than its fields, and a name that is not 1 to 24 bytes of UTF-8 with
-    /// no zero byte. The inviter's name is the rest of the body, so bytes beyond it are a name too long.
+    /// Refuses a version other than 2, a body shorter than its fields, a cart name that is not 1 to 24 bytes of UTF-8 with
+    /// no zero byte, and an inviter's name over 24 bytes, not UTF-8 or holding a zero byte. The inviter's name is the rest
+    /// of the body: bytes beyond 24 are a name too long, and none is a nameless inviter.
     pub fn parse(bytes: &[u8]) -> Result<Link, Error> {
         if bytes.first().is_some_and(|&v| v != LINK_VERSION) {
             return Err(Error::LinkUnknownVersion);
@@ -146,7 +153,7 @@ impl Link {
             anchor_hash: at(57, 32).try_into().expect("32 bytes"),
             colour: at(89, 3).try_into().expect("3 bytes"),
             cart_name: read(cart)?,
-            inviter_name: read(inviter)?,
+            inviter_name: if inviter.is_empty() { String::new() } else { read(inviter)? },
         })
     }
 

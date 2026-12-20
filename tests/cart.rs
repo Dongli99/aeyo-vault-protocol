@@ -130,6 +130,21 @@ fn the_longest_link_fits_a_version_10_qr_code() {
     assert_eq!((read.cart_name().len(), read.inviter_name().len()), (24, 24));
 }
 
+/// §7.4: a nameless inviter's link ends at the cart name, and reads back nameless. One byte more is a one-byte name.
+#[test]
+fn a_nameless_inviters_link_reads_back_nameless() {
+    let linked = |inviter_name: &str| {
+        raw::link([7; 16], InviteSecret::restore(&[7; 32]), 1, [7; 32], [7; 3], "Groceries", inviter_name)
+    };
+    let nameless = linked("");
+    let body = nameless.encode().unwrap();
+    assert_eq!(body.len(), 93 + "Groceries".len(), "the fixed fields and the cart name, nothing after");
+    assert_eq!(linked("A").encode().unwrap().len(), body.len() + 1);
+    let read = Link::parse_text(&nameless.text().unwrap()).unwrap();
+    assert_eq!((read.cart_name(), read.inviter_name()), ("Groceries", ""));
+    assert_eq!(read, nameless);
+}
+
 #[test]
 fn a_method_or_target_too_long_to_count_is_refused() {
     let keys = InviteKeys::derive(&InviteSecret::restore(&[1; 32]));

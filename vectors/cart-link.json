@@ -123,6 +123,30 @@
       "text": "https://aeyo.app/j#Ai1QeCan5IE1mrkvHRZtJUl3Es7S-s-J9OlatSKW3mTknVlFOOxoUMJ28gEfhGd5zQAAAAAAAAABM_pjpAb_TNKSIaJYpPfJiiv19BuIwBHroGqJiZuEiWk0x1kBYWI"
     },
     {
+      "op": "encode",
+      "name": "a nameless inviter: no bytes after the cart name",
+      "given": {
+        "vault_id": "2d507826a7e481359ab92f1d166d2549",
+        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
+        "anchor_index": "1",
+        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
+        "colour": "34c759",
+        "cart_name": "Groceries",
+        "inviter_name": ""
+      },
+      "held": {
+        "vault_id": "2d507826a7e481359ab92f1d166d2549",
+        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
+        "anchor_index": "1",
+        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
+        "colour": "34c759",
+        "cart_name": "Groceries",
+        "inviter_name": ""
+      },
+      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c7590947726f636572696573",
+      "text": "https://aeyo.app/j#Ai1QeCan5IE1mrkvHRZtJUl3Es7S-s-J9OlatSKW3mTknVlFOOxoUMJ28gEfhGd5zQAAAAAAAAABM_pjpAb_TNKSIaJYpPfJiiv19BuIwBHroGqJiZuEiWk0x1kJR3JvY2VyaWVz"
+    },
+    {
       "op": "encode_refused",
       "name": "an empty cart name",
       "given": {
@@ -133,20 +157,6 @@
         "colour": "34c759",
         "cart_name": "",
         "inviter_name": "Ada"
-      },
-      "error": "NameLength"
-    },
-    {
-      "op": "encode_refused",
-      "name": "an empty inviter's name",
-      "given": {
-        "vault_id": "2d507826a7e481359ab92f1d166d2549",
-        "s": "7712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd",
-        "anchor_index": "1",
-        "anchor_hash": "33fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b848969",
-        "colour": "34c759",
-        "cart_name": "Groceries",
-        "inviter_name": ""
       },
       "error": "NameLength"
     },
@@ -213,12 +223,6 @@
       "name": "a cart name longer than the body",
       "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c7590947726f63657269",
       "error": "LinkTruncated"
-    },
-    {
-      "op": "parse_refused",
-      "name": "no inviter's name",
-      "body": "022d507826a7e481359ab92f1d166d25497712ced2facf89f4e95ab52296de64e49d594538ec6850c276f2011f846779cd000000000000000133fa63a406ff4cd29221a258a4f7c98a2bf5f41b88c011eba06a89899b84896934c7590947726f636572696573",
-      "error": "NameLength"
     },
     {
       "op": "parse_refused",

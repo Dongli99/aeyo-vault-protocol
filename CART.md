@@ -543,7 +543,7 @@ The text is `https://aeyo.app/j#` followed by the base64url text of these bytes,
 | colour | 3 | the cart's colour, red, green, blue |
 | cart name length | 1 | `u8`, 1 to 24 |
 | cart name | 1 to 24 | UTF-8 with no zero byte, cut on a character boundary |
-| inviter's name | the rest, 1 to 24 | UTF-8 with no zero byte, cut on a character boundary |
+| inviter's name | the rest, 0 to 24 | UTF-8 with no zero byte, cut on a character boundary; none for a nameless inviter |
 
 **The cart's name, the inviter's name and the colour are not authenticated:** the anchor pins the invite entry, not them,
 so whoever forwards a link can relabel it, and the joiner is shown what it says.
@@ -555,9 +555,10 @@ page can read `s` from every link opened in a browser (§2.2). The format has no
 is written with the colour the app shows.
 
 **A writer** cuts a name on a character boundary to at most 24 bytes; what remains must be 1 to 24 bytes with no zero
-byte. **A reader refuses** a text without the prefix; a text after it that is longer than 188 characters or is not
-canonical base64url (`SPEC.md` §0); a version other than `2`; a body shorter than its fields; and a name whose length is
-0 or over 24, that is not UTF-8, or that holds a zero byte, the inviter's included.
+byte. **A nameless inviter** is written as no bytes and read as nameless: a person may give no name. **A reader
+refuses** a text without the prefix; a text after it that is longer than 188 characters or is not canonical base64url
+(`SPEC.md` §0); a version other than `2`; a body shorter than its fields; a cart name whose length is 0; and a name over
+24 bytes, that is not UTF-8, or that holds a zero byte, the inviter's included.
 
 ### 7.5 Join
 

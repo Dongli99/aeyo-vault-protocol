@@ -511,13 +511,13 @@ fn link_vectors() -> Value {
         link("買い物リスト食料品", "Ada"),
     ));
     v.push(written("names of one byte", link("a", "b")));
+    v.push(written("a nameless inviter: no bytes after the cart name", link("Groceries", "")));
 
     let refused_write = |name: &str, l: Link| {
         let error = err_name(l.encode().expect_err(name));
         json!({ "op": "encode_refused", "name": name, "given": link_fields(&l), "error": error })
     };
     v.push(refused_write("an empty cart name", link("", "Ada")));
-    v.push(refused_write("an empty inviter's name", link("Groceries", "")));
     v.push(refused_write("a zero byte in the cart name", link("Gro\0ceries", "Ada")));
     v.push(refused_write("a zero byte in the inviter's name", link("Groceries", "A\0a")));
 
@@ -533,7 +533,6 @@ fn link_vectors() -> Value {
     v.push(parse_refused("short of the fixed fields", good[..92].to_vec()));
     v.push(parse_refused("short of the fields before the colour", good[..50].to_vec()));
     v.push(parse_refused("a cart name longer than the body", link_body(9, b"Groceri", b"")));
-    v.push(parse_refused("no inviter's name", link_body(9, b"Groceries", b"")));
     v.push(parse_refused("a cart name of length 0", link_body(0, b"", b"Ada")));
     v.push(parse_refused("a cart name of length 25", link_body(25, &[b'a'; 25], b"Ada")));
     v.push(parse_refused("an inviter's name of 25 bytes", link_body(1, b"a", &[b'b'; 25])));
