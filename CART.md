@@ -53,7 +53,7 @@ cart's contents. The bytes a batch carries stay opaque to the sealing layer.
 | **K6** | **Rebuild in scratch state,** from an earlier snapshot and the batches after it, what a later snapshot should hold, and say whether that snapshot agrees with it. |
 | **K7** | **Say when it holds a batch it cannot fold.** |
 | **K8** | **Copy a cart's content** into a private cart whose ids derive from the vault id and the membership id, so that a leave's and a removal's copies, on any device of the account, are one; and copy a private cart into a cart vault, as its first batch. |
-| **K9** | **Carry each member's display name** as an object of the cart, which can be deleted. The log holds no name. |
+| **K9** | **Carry each member's display name** as an object of the cart, which can be deleted. The log holds no name. A crossover invite's person, who has not crossed yet, is named at the invite's id, by the member who drew the invites. |
 
 ## 2. Threat model: what changes against `SPEC.md` §2
 
