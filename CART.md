@@ -60,7 +60,7 @@ cart's contents. The bytes a batch carries stay opaque to the sealing layer.
 | **K7** | **Say when it holds a batch it cannot fold.** |
 | **K8** | **Copy a cart's content** into a private cart whose ids derive from the vault id and the membership id, so that a leave's and a removal's copies, on any device of the account, are one; and copy a private cart into a cart vault, as its first batch. |
 | **K9** | **Carry each member's display name** as an object of the cart, which can be deleted. The log holds no name. A crossover invite's person, who has not crossed yet, is named at the invite's id, by the member who drew the invites. **It also carries the names of the member's assistants,** in the order their private log added them, written by that member's full devices alone (§7.10). |
-| **K10** | **Do for assistants what `SPEC.md` M14 says.** The sealing side says of each batch whether its author is an assistants' id. A snapshot keeps the mark on every operation that has one, and holds those that still wait. **K6's scratch state applies a marked operation at once:** the check asks what a snapshot holds, and must not depend on the checker's clock. |
+| **K10** | **Do for assistants what `SPEC.md` M14 says,** in K6's scratch state too. The sealing side says of each batch whether its author is an assistants' id, and hands over the time it names (§5.1). A snapshot keeps the mark on every operation that has one. |
 
 ## 2. Threat model: what changes against `SPEC.md` §2
 
@@ -102,6 +102,7 @@ cart's contents. The bytes a batch carries stay opaque to the sealing layer.
 | Each invite's id, keys, kind, `not_after`, `uses`, floor, snapshot hash, and death | Authorise the joiner; check the drop rules. | Life |
 | Which membership made each request, or that its assistants did, and when | To authorise it, and to hold assistants to their share of the space (§9.3). | Each request |
 | **Which private vault, and which device by its version-1 id, each membership's requests come from** | §7.1 pairs every cart request with a private-vault request to the same service (`SPEC.md` §13.2). | Each request |
+| In each assistant's batch, the latest time its operations are stamped with | As `SPEC.md` §3. | Until erased |
 | Each batch's membership, generation, **lane tag**, arrival sequence, size class | Author check; stale generation; clone refusal and gap fill (§5.3). | Until erased |
 | Random values, address, time, headers | As `SPEC.md` §3. | As `SPEC.md` §3 |
 
@@ -243,6 +244,9 @@ envelope = clear header (86) || ChaCha20-Poly1305 ciphertext of the padded inner
 | 38 | 16 | lane tag (§4.5) |
 | 54 | 32 | `r` (`SPEC.md` §4.3) |
 
+**An assistant's envelope is version 3,** and its clear header is 92 bytes: `latest`, 6 bytes at offset 86, is `SPEC.md`
+§5.1's. A membership's is version 2. All else, the inner plaintext's version included, is alike in both.
+
 **The inner plaintext,** in order:
 
 | Field | Size | Meaning |
@@ -265,7 +269,7 @@ not its `(lane, n)`'s, whose lane it has seen under another membership, or whose
 **Below, a batch's "membership id" is that header field,** in `M`, a lookup, a coverage and the service's checks alike.
 So an assistant's lane stands under the assistants' id, a clone is refused there, and no assistant can take the next
 place in the lane of one of its person's full devices. **A member also refuses** a snapshot part under an assistants'
-id.
+id, and an envelope whose version is not its author's: 3 under an assistants' id, 2 under a membership's.
 
 ### 5.2 What is signed
 
@@ -274,6 +278,9 @@ M          = "aeyo-cart/2 batch" || vault_id || membership id || (inner plaintex
 signature  = Ed25519(membership signing key, M)
 batch hash = H(M)
 ```
+
+**In an assistant's batch, `latest` stands in `M` after the membership id.** An assistants' key signs only that form,
+and a membership's never does.
 
 A writer fixes content, lane and `n` when it writes, and MUST NOT put two contents at one `(lane, n)`. **It signs each
 time it seals,** with the key current at that generation, so a queued batch survives a re-key. `M` carries no generation
@@ -346,8 +353,8 @@ with it, so either can open a cart.
 
 **Versions.** An entry is version 2 until the log's first entry of version 3, and version 3 from then on, whatever its
 kind, a join or a re-key without a yes included. **The first one carries a yes:** it is a genesis, a join or an answer.
-Its layout has one field more (§6.2). No other byte of this format changes: an envelope, a link and a request stay
-version 2.
+Its layout has one field more (§6.2). An assistant's envelope is version 3 too (§5.1). No other byte of this format
+changes: a member's envelope, a link and a request stay version 2.
 
 **The drop rules;** leave, remove and re-key drop by them. An invite dies by an entry that removes it, checkable from the
 log, and gets no slot after.
@@ -848,19 +855,20 @@ Which of the authorisers above may do what is the service's to decide; a signatu
 | `POST /v2/carts` | founding | a genesis | `201` | `409`: the id holds a genesis. `400`. |
 | `GET /v2/carts/{v}/log?from={i}` | membership; assistant, the cart open; removed membership to its removal; superseded key to its re-key; live invite | | `200`: entries | `403` with reason (§6.4); `410` to an invite after an erase |
 | `POST /v2/carts/{v}/log` | the entry's actor, never an assistant | one entry | `201`: index | `409` with head; `403` with reason; `400`; `410` |
-| `POST /v2/carts/{v}/batches` | the envelope's membership, current, or its assistants, the cart open | one envelope | `201`: arrival sequence | `409` reason `1` generation (with head), `2` `(membership id, tag)` holds another envelope; `403`; `400`; `410`; `413` |
+| `POST /v2/carts/{v}/batches` | the envelope's membership, current, or its assistants, the cart open | one envelope | `201`: arrival sequence | `409` reason `1` generation (with head), `2` `(membership id, tag)` holds another envelope, `3` an assistant's `latest` is too far ahead; `403`; `400`; `410`; `413` |
 | `GET /v2/carts/{v}/batches?after={seq}[&wait=30]` | membership, current or removed; assistant, the cart open | | `200`: a page, in range | `400`: `after` below the floor; `403`; `410` |
 | `POST /v2/carts/{v}/batches/lookup` | membership, current or removed; assistant, the cart open | `u8` count 1 to 64, then `membership id 16 ‖ tag 16` each, strictly ascending | `200`: a page, in range | `400`, `403`, `410` |
 | `GET /time` | none | | `SPEC.md` §13.3's | |
 
 **An upload,** in one step with storing it (`SPEC.md` §10.1): (1) the requester is current and is the header's
-membership, and the vault id is the path's; (2) an identical envelope is stored: `201` with its sequence; (3)
-`(membership id, tag)` holds another envelope: `409` reason 2; (4) the generation is not current: `409` reason 1; (5)
-store. **Assistants have a share of the space here too,** counted for each assistants' id over the batches stored under
-it, as `SPEC.md` §13.3 has it. Bodies, pages, the 16 MiB limit, `413`, lost answers and the waiting read are `SPEC.md`
-§13.3's, but for two rules. **For a removed requester, a page's head is its removal entry.** And since the service knows
-no devices, **a waiting read is held while no batch in the requester's range is after `seq`:** a device's own upload
-answers its own waiting read, one extra round trip, accepted.
+membership, the version is its own (§5.1), and the vault id is the path's; (2) an identical envelope is stored: `201`
+with its sequence; (3) `(membership id, tag)` holds another envelope: `409` reason 2; (4) the generation is not current:
+`409` reason 1; (5) an assistant's `latest` is more than 60 seconds after the service's time: `409` reason 3, with what
+follows it in `SPEC.md` §10.1; (6) store. **Assistants have a share of the space here too,** counted for each
+assistants' id over the batches stored under it, as `SPEC.md` §13.3 has it. Bodies, pages, the 16 MiB limit, `413`, lost
+answers and the waiting read are `SPEC.md` §13.3's, but for two rules. **For a removed requester, a page's head is its
+removal entry.** And since the service knows no devices, **a waiting read is held while no batch in the requester's
+range is after `seq`:** a device's own upload answers its own waiting read, one extra round trip, accepted.
 
 **The service refuses** whatever breaks §5.1, §6.4, §8 or §9.2.
 
@@ -885,7 +893,7 @@ out, and no entry has more than 32 slots.
 | Version 3 | 1 more in every entry, 65 more with assistants' keys: a join of 32 slots, 3,518; an answer, 3,374 |
 | Erase | 205, plus 16 per invite it removes |
 | Entry cap (service) | 4,096 |
-| Envelope | header 86; inner fixed 58 + 4 + signature 64; tag 16; a snapshot part 4 more, the last its coverage too; at least 4,096 |
+| Envelope | header 86, an assistant's 92; inner fixed 58 + 4 + signature 64; tag 16; a snapshot part 4 more, the last its coverage too; at least 4,096 |
 | Coverage | 4, plus per lane 66 and 16 per range; 50 lanes of one range: 4,104 |
 | Link | at most 141 bytes; at most 207 characters with the prefix |
 
@@ -981,6 +989,6 @@ crossover `not_after`, a value.
     first yes, whoever gave it, and asks for an update.
 12. **An assistant removed from its account, on modified code, still works in open carts until each re-key lands,** as
     limit 1 has it for a removed device, but only as an assistant. **It can rewrite items,** as any member can, and its
-    writes stand, one stored earlier and still waiting for its time (K10) among them.
+    writes stand.
 13. **An assistant can wait long:** its batches stay queued while the cart waits for a full device (§7.10), or is
     closed.
