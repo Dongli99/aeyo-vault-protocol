@@ -794,7 +794,9 @@ record in the private vault. So where a member must act before it seals, an assi
 the drop of an expired invite (§6.1), the rotate after a leave (§7.7), and an owed re-key (§7.6). It takes a cart up as
 §7.5 has another device of the account do, under the assistants' id. **On a `403` it sends the cart nothing more in that
 tick,** keeps what it holds and its queued batches, and asks again at a later one: the cart is not open, or its key is
-not listed yet.
+not listed yet. It asks under one key, the one its current assistant root gives, since a key a re-key replaced is
+answered `403` (§9.2): so its take-up is one read from index 0 to the head, and while a re-key is owed it reads nothing
+new either.
 
 **Before an assistant is added to an account** (`SPEC.md` §6.9 step 3), the full device that adds it fetches its private
 vault to the end, under a generation with an upper secret, and reads the log of **every cart its records name, ended
