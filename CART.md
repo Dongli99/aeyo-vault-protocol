@@ -513,8 +513,8 @@ becomes a personal copy made from its local state. An assistant keeps the same r
    log: a genesis adding its own key means another device of its account won, and it carries on there. **It founds with
    the root whose founding key gives the record's vault id** (the device tries each root it keeps, §4.3), since a root
    may have changed since step 1; **if that root is not the current one, it re-keys at once after genesis** (§7.6).
-   **Once the account's vault has an upper secret, no cart is founded or joined under a root from before it:** the
-   record is ended, and the share or the join is made again.
+   **Once the account's vault has an upper secret, no cart is founded or joined under a root from before it:** once a
+   read of the log shows that neither landed, the record is ended, and the share or the join is made again.
 3. The merge layer's copy of the cart's content (K8) is its first batch.
 
 A share's record whose vault answers `403` while its private cart still exists is resumed from step 2, or ended (a
@@ -804,8 +804,9 @@ ones too,** trying each root (§7.5 step 1):
 |---|---|
 | The membership is a seat, under a key that a root from an upper secret derives | It holds nothing back. |
 | It is a seat under an older key | It holds the addition. Where the record stands, the re-key ends that (§7.6). Where the record is ended, as when this account could not open an entry (§6.5), it lasts until another member removes the seat. |
+| It is a seat under a key that no root derives | It holds the addition, until another member removes the seat. |
 | It was a seat, and is over | It holds nothing back. |
-| No seat, and no entry ever listed the membership: a share or a join that did not land | **The act that adds the assistant ends the record first,** reads the log once more, and goes on. The person can share or join again. |
+| No seat, and no entry ever listed the membership, whose key the service then answers `403` (§9.2): a share or a join that did not land | **The act that adds the assistant ends the record first,** reads the log once more, and goes on. The person can share or join again. |
 
 **No device sends such an act later.** From version 3 on, a device sends a genesis or a join only when it has also
 fetched its private batches to the end in the same tick, beside the head §7.1 asks for. So it has read that the record
