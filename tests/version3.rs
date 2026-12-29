@@ -493,6 +493,20 @@ fn the_versions_rule() {
     assert_eq!(writer::write(&state, &plain, &mut Draws(8)).unwrap_err(), Refused::UpperSecretMissing);
 }
 
+/// The writer's commitment check reads the one value that both previous secrets come from: upper keys of another
+/// generation are refused before there is anything to sign.
+#[test]
+fn a_change_from_an_older_generations_upper_keys_is_refused_by_the_writer() {
+    let story = story();
+    let (state, a) = (&story.vault.state, &story.a);
+    let older = story.vault.first.clone().unwrap();
+    assert!(older.generation() < state.generation());
+    let plan = Plan::change_v3(Party::Device(a.id), &older);
+    assert_eq!(writer::write(state, &plan, &mut Draws(60)).unwrap_err(), Refused::PreviousSecretWrong);
+    let current = story.vault.upper.clone().unwrap();
+    assert!(writer::write(state, &Plan::change_v3(Party::Device(a.id), &current), &mut Draws(60)).is_ok());
+}
+
 // ---- what an assistant may not do ---------------------------------------------------------------------------------
 
 #[test]

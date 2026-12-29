@@ -95,7 +95,8 @@ impl Log {
                 "label": hex(l), "pk": hex(&pk), "kind": kind_of.code(), "ikm_e": hex(&slot_seed(index, l)),
             }));
         }
-        let previous_upper = e.previous_upper_secret.map(|_| plan.upper.map(|u| hex(u.secret())));
+        let previous_upper =
+            e.previous_upper_secret.map(|_| plan.previous.and_then(|p| p.upper()).map(|u| hex(u.secret())));
         let added_device = e
             .head
             .added
@@ -110,7 +111,7 @@ impl Log {
             "removed": e.head.removed.iter().map(|r| hex(r)).collect::<Vec<_>>(),
             "upper_secret": written.upper.as_ref().map(|u| hex(u.secret())),
             "generation_secret": written.keys.as_ref().map(|k| hex(k.secret())),
-            "previous_secret": plan.previous.map(|p| hex(p.secret())),
+            "previous_secret": plan.previous.map(|p| hex(p.keys().secret())),
             "previous_upper_secret": previous_upper.flatten(),
             "recipients": recipients,
             "slots": e.slots.iter().map(|s| json!({ "label": hex(&s.label), "enc": hex(&s.enc), "ciphertext": hex(&s.ciphertext) })).collect::<Vec<_>>(),

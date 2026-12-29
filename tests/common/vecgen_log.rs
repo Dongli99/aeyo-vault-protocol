@@ -17,7 +17,7 @@ use aeyo_vault::{
     request, rules,
     slot::Reader,
     vectors::{self as tools, Recipient},
-    writer::{self, Added, Plan},
+    writer::{self, Added, Plan, Previous},
 };
 use p256::ecdsa::SigningKey;
 use serde_json::{Value, json};
@@ -123,8 +123,7 @@ fn plan_of<'a>(s: &Spec<'a>, previous: Option<&'a GenerationKeys>) -> Plan<'a> {
         added,
         removed: s.removed.clone(),
         new_code: s.new_code,
-        previous,
-        upper: None,
+        previous: previous.map(Previous::Generation),
         starts_version3: false,
     }
 }

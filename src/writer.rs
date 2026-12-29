@@ -45,6 +45,33 @@ impl Added {
     }
 }
 
+/// The generation a change closes, as its writer holds it: the keys of a log of version 1, or the upper keys of a log of
+/// version 3, whose `G`, and so whose commitment, come from them. **One value, so the two secrets an entry seals cannot
+/// be two generations':** `write` checks its commitment against the log's.
+#[derive(Clone, Copy, Debug)]
+pub enum Previous<'a> {
+    Generation(&'a GenerationKeys),
+    Upper(&'a UpperKeys),
+}
+
+impl<'a> Previous<'a> {
+    /// The keys that hold `G_g`, which either form gives.
+    pub fn keys(self) -> &'a GenerationKeys {
+        match self {
+            Previous::Generation(keys) => keys,
+            Previous::Upper(upper) => upper.generation_keys(),
+        }
+    }
+
+    /// `U_g`'s holder, where the writer gave one.
+    pub fn upper(self) -> Option<&'a UpperKeys> {
+        match self {
+            Previous::Generation(_) => None,
+            Previous::Upper(upper) => Some(upper),
+        }
+    }
+}
+
 /// What the entry is: §6.1's three kinds, with what each may carry. `Plan::genesis`, `change` and `erase` start one.
 #[derive(Clone, Debug)]
 pub struct Plan<'a> {
@@ -56,10 +83,8 @@ pub struct Plan<'a> {
     pub removed: Vec<[u8; 16]>,
     /// The code the entry installs: genesis's, or a change by the code that replaces itself.
     pub new_code: Option<&'a Derived>,
-    /// `G_g`, in a change: the keys of the generation the entry closes.
-    pub previous: Option<&'a GenerationKeys>,
-    /// `U_g`, in a change of a log that is of version 3 already: the upper keys of the generation the entry closes.
-    pub upper: Option<&'a UpperKeys>,
+    /// In a change, the generation the entry closes: `G_g`, and in a log that is of version 3 already, `U_g`.
+    pub previous: Option<Previous<'a>>,
     /// The change is the log's first entry of version 3 (§6.9): it gives the vault its first upper secret.
     pub starts_version3: bool,
 }
@@ -74,7 +99,6 @@ impl<'a> Plan<'a> {
             removed: vec![],
             new_code: Some(code),
             previous: None,
-            upper: None,
             starts_version3: false,
         }
     }
@@ -88,8 +112,7 @@ impl<'a> Plan<'a> {
             added: None,
             removed: vec![],
             new_code: None,
-            previous: Some(previous),
-            upper: None,
+            previous: Some(Previous::Generation(previous)),
             starts_version3: false,
         }
     }
@@ -97,7 +120,7 @@ impl<'a> Plan<'a> {
     /// §6.2: a change of a log of version 3, from the upper keys of the generation it closes. Only a full device and the
     /// code hold them (`log::Chain`).
     pub fn change_v3(by: Party, upper: &'a UpperKeys) -> Plan<'a> {
-        Plan { upper: Some(upper), ..Plan::change(by, upper.generation_keys()) }
+        Plan { previous: Some(Previous::Upper(upper)), ..Plan::change(by, upper.generation_keys()) }
     }
 
     /// §6.8: an erase by a device or the code.
@@ -109,7 +132,6 @@ impl<'a> Plan<'a> {
             removed: vec![],
             new_code: None,
             previous: None,
-            upper: None,
             starts_version3: false,
         }
     }
@@ -281,13 +303,14 @@ pub(crate) fn compose<'s>(state: &'s State, plan: &Plan, rng: &mut impl CryptoRn
 
     if plan.kind == Kind::Change {
         let previous = plan.previous.ok_or(Refusal::PreviousSecretMissing)?;
-        e.previous_secret = Some(entry::seal_previous_secret(&keys.log_root, &e.through_slots(), &previous.secret));
+        let closed_secret = &previous.keys().secret;
+        e.previous_secret = Some(entry::seal_previous_secret(&keys.log_root, &e.through_slots(), closed_secret));
         if let Some(upper) = &upper {
             // The log's first entry of version 3 closes a generation that has no upper secret.
             e.previous_upper_secret = Some(match state.upper_from {
                 None => [0; SEALED_SECRET_LEN],
                 Some(_) => {
-                    let closed = plan.upper.ok_or(Refusal::UpperSecretMissing)?;
+                    let closed = previous.upper().ok_or(Refusal::UpperSecretMissing)?;
                     let aad = e.through_previous_secret();
                     entry::seal_previous_upper(&upper.uprk, new_generation, &aad, &closed.secret)
                 }
@@ -332,7 +355,7 @@ fn taking_assistants<'p, 'a>(state: &State, plan: &'p Plan<'a>) -> Cow<'p, Plan<
 pub fn write<'s>(state: &'s State, plan: &Plan, rng: &mut impl CryptoRng) -> Result<Draft<'s>, Refusal> {
     if let (Kind::Change, Some(previous)) = (plan.kind, plan.previous)
         && let Some(commitment) = (state.generation as usize).checked_sub(1).and_then(|i| state.commitments.get(i))
-        && *commitment != previous.commit
+        && *commitment != previous.keys().commit
     {
         return Err(Refusal::PreviousSecretWrong);
     }
