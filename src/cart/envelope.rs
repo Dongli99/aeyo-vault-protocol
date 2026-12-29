@@ -366,12 +366,13 @@ fn read_inner(inner: &[u8]) -> Result<Inner<'_>, Error> {
 
 /// §5.1: the verdict on an envelope that arrived. `lookup` is called once, with the clear header, to select the keys.
 /// **`seen_under` is the membership a member has seen a lane under,** `None` for a lane it has not seen: a batch whose
-/// lane is under another membership is refused (§5.1).
+/// lane is under another membership is refused (§5.1). An assistant's is refused by its bytes alone, before `seen_under` is
+/// asked, where its lane is not one of its assistants' id: what one reader has seen and another has not never parts them.
 ///
 /// A hold is decided from the bytes alone, wherever they are first known: a version or kind this build does not know is
 /// held before anything else is read of it. Where an envelope breaks more than one rule, the first in this order is its
 /// reason: vault id, the version against the author's kind, seal, a snapshot part from an assistant, layout, `n` (0, or
-/// 1 with a `prev` that is not zeros), size class, padding, signature, lane tag, lane's membership.
+/// 1 with a `prev` that is not zeros), size class, padding, signature, lane tag, an assistant's lane, lane's membership.
 pub fn open_batch(
     envelope: &[u8],
     vault_id: &[u8; 16],
@@ -432,6 +433,9 @@ pub fn open_batch(
     }
     if header.tag != ids::lane_tag(vault_id, &inner.lane, inner.n) {
         return Verdict::Refuse(Error::LaneTagMismatch);
+    }
+    if assistant && !ids::is_assistants_lane(&inner.lane, &header.membership_id) {
+        return Verdict::Refuse(Error::LaneOfAnotherMembership);
     }
     if seen_under(&inner.lane).is_some_and(|membership| membership != header.membership_id) {
         return Verdict::Refuse(Error::LaneOfAnotherMembership);

@@ -70,7 +70,7 @@ pub fn everything_a_device_does(
     let secret = InviteSecret::draw(rng);
     let invite = InviteKeys::derive(&secret);
     let _invite = (cart::ids::invite_id(&vault, invite.signing_public()), invite.hpke_public(), member.hpke_public());
-    let _lane = (cart::keys::draw_lane(rng), cart::ids::lane_tag(&vault, &[0; 16], 1));
+    let _lane = (cart::keys::draw_lane(None, rng), cart::ids::lane_tag(&vault, &[0; 16], 1));
     let assistants = cart::keys::AssistantKeys::derive(&j, &cart::keys::AssistantRoot::restore(&[0; 32]));
     let _theirs = (cart::ids::assistants_id(&vault, &id), assistants.signing_public(), assistants.hpke_public());
     let auth = cart::request::sign_member(&member, id, "GET", "/v2/carts", &vault, b"").unwrap();

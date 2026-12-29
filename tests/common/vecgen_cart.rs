@@ -112,11 +112,17 @@ fn keys_vectors() -> Value {
 
     let (s_draw, lane_draw) = (stream("cart draw s", 32), stream("cart draw lane", 16));
     let drawn = InviteSecret::draw(&mut Script::one(&s_draw));
-    let lane = keys::draw_lane(&mut Script::one(&lane_draw));
+    let lane = keys::draw_lane(None, &mut Script::one(&lane_draw));
+    let (assistants, theirs_draw): ([u8; 16], _) = (seed("cart assistants id"), stream("cart draw assistant lane", 8));
+    let theirs = keys::draw_lane(Some(&assistants), &mut Script::one(&theirs_draw));
     v.push(
         json!({ "op": "draw_s", "name": "s is 32 bytes of the RNG", "rng": hex(&s_draw), "s": hex(drawn.as_bytes()) }),
     );
     v.push(json!({ "op": "draw_lane", "name": "a lane is 16 bytes of the RNG", "rng": hex(&lane_draw), "lane": hex(&lane) }));
+    v.push(json!({
+        "op": "draw_lane", "name": "an assistant's: the first 8 bytes of its assistants' id, then 8 of the RNG",
+        "assistants_id": hex(&assistants), "rng": hex(&theirs_draw), "lane": hex(&theirs),
+    }));
     file(
         "cart-keys",
         "CART.md §4.2 to §4.4: the account root from the private vault's generation g*; the join value in its three contexts ('share', 'invite', 'relay', then the id's bytes); the membership's keys, the invite's keys, and the ids; and the draws of s and a lane.",

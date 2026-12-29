@@ -2,14 +2,14 @@
 //! keys and id, a yes in each kind that may carry one, an answer of none, a slot run with both kinds of label, and an
 //! assistant's envelope. The entries are the crate's writer's own; `tests/independent.rs` rebuilds them from the text.
 
-use super::vecgen::{file, seed, stream};
-use super::{hex, vecgen_log::secret};
+use super::vecgen::{err_name, file, seed, stream};
+use super::{Script, hex, vecgen_log::secret};
 use aeyo_vault::{
     cart::{
         entry::{Actor, Answer, Entry, InviteKind, Keys},
-        envelope::{self, AssistantBatch, Batch},
+        envelope::{self, AssistantBatch, Batch, Lookup, Verdict},
         ids,
-        keys::{AccountRoot, AssistantKeys, AssistantRoot, InviteKeys, InviteSecret, JoinValue, MemberKeys},
+        keys::{AccountRoot, AssistantKeys, AssistantRoot, InviteKeys, InviteSecret, JoinValue, MemberKeys, draw_lane},
         log::State,
         writer::{self, Plan, Written},
     },
@@ -265,16 +265,23 @@ fn entries() -> Vec<Value> {
     let prover = Some(*a_next.member.signing_public());
     log.write("a re-key, which lists the new root's assistants' keys", &plan, *a.member.signing_public(), prover);
 
-    log.vectors.push(envelope(&log, &a_next, &vault_id));
+    let id = ids::assistants_id(&vault_id, log.state.as_ref().unwrap().founding().unwrap().id());
+    let lane = draw_lane(Some(&id), &mut Script::one(&stream("cart v3 lane", 8)));
+    let own = envelope(&log, &a_next, &vault_id, "an assistant's batch: version 3, 92 header bytes, latest in M", lane);
+    let mut last_byte_off = lane;
+    last_byte_off[7] ^= 1;
+    let name = "refuse: a lane whose first 8 bytes are not the assistants' id's, the eighth being another";
+    let other = envelope(&log, &a_next, &vault_id, name, last_byte_off);
+    log.vectors.extend([own, other]);
     log.vectors
 }
 
-/// An assistant's batch under the log's head.
-fn envelope(log: &Log, a: &Seat, vault_id: &[u8; 16]) -> Value {
+/// An assistant's batch under the log's head, in `lane`, with the verdict of a reader that has not seen the lane.
+fn envelope(log: &Log, a: &Seat, vault_id: &[u8; 16], name: &str, lane: [u8; 16]) -> Value {
     let keys = log.generation_keys();
-    let member_id = log.state.as_ref().unwrap().founding().unwrap().id();
-    let id = ids::assistants_id(vault_id, member_id);
-    let (lane, n, prev) = (seed("cart v3 lane"), 2, seed("cart v3 previous batch"));
+    let state = log.state.as_ref().unwrap();
+    let id = ids::assistants_id(vault_id, state.founding().unwrap().id());
+    let (n, prev) = (2, seed("cart v3 previous batch"));
     let payload = stream("cart v3 payload", 40);
     let latest = 1_800_000_000_123;
     let batch = Batch { vault_id: *vault_id, membership_id: id, lane, n, prev, payload: &payload, snapshot: None };
@@ -285,8 +292,17 @@ fn envelope(log: &Log, a: &Seat, vault_id: &[u8; 16]) -> Value {
     let signature = aeyo_vault::eddsa::sign(&raw::assistant_secrets(&a.assistants).0, &m);
     let unpadded = (92 + batch.batch.inner_prefix().unwrap().len() + 64 + 16) as u64;
     assert_eq!(size_class(unpadded), sealed.len() as u64);
+    let lookup = |h: &envelope::Header| {
+        let (author_kind, author_key) = state.author_in(&h.membership_id, h.generation).unwrap();
+        Lookup::Keys { batch_root: *keys.batch_root(), author_key: *author_key, author_kind }
+    };
+    let verdict = match envelope::open_batch(&sealed, vault_id, lookup, |_| None) {
+        Verdict::Accept(_) => json!("accept"),
+        Verdict::Refuse(why) => json!({ "refuse": err_name(why) }),
+        Verdict::Hold(hold) => panic!("{name}: held, {hold:?}"),
+    };
     json!({
-        "op": "envelope", "name": "an assistant's batch: version 3, 92 header bytes, latest in M",
+        "op": "envelope", "name": name, "verdict": verdict,
         "vault_id": hex(vault_id), "assistants_id": hex(&id), "generation": keys.generation(),
         "generation_secret": hex(keys.secret()), "batch_root": hex(keys.batch_root()), "lane": hex(&lane), "n": n,
         "prev": hex(&prev), "payload": hex(&payload), "latest": latest, "r": hex(&draws.drawn[0]),
@@ -301,7 +317,7 @@ pub fn all() -> Vec<(&'static str, Value)> {
         "cart-version3.json",
         file(
             "cart-version3",
-            "CART.md version 3: the account root and the assistant root ('roots'), the membership's and its assistants' keys and ids ('keys'), a yes in each kind that carries one, an answer of none and a slot run with both kinds of label ('entry'), and an assistant's envelope ('envelope').",
+            "CART.md version 3: the account root and the assistant root ('roots'), the membership's and its assistants' keys and ids ('keys'), a yes in each kind that carries one, an answer of none and a slot run with both kinds of label ('entry'), and an assistant's envelope with the verdict of a reader that has not seen its lane ('envelope').",
             entries(),
         ),
     )]

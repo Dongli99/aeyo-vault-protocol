@@ -16,7 +16,7 @@
 //! | `pairing::seal_pairing` | the HPKE seed (32) |
 //! | `envelope::seal_batch`, `seal_assistant_batch` | `r` (32) |
 //! | `cart::keys::InviteSecret::draw` | `s` (32) |
-//! | `cart::keys::draw_lane` | the lane (16) |
+//! | `cart::keys::draw_lane` | the lane (16), or the last 8 bytes of an assistant's |
 //! | `cart::envelope::seal_batch`, `seal_assistant_batch` | `r` (32) |
 //! | `cart::writer::write` | `G_new` (32), then each slot's HPKE seed (32), in ascending label order; an erase draws nothing |
 //!

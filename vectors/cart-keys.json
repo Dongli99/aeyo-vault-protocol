@@ -179,6 +179,13 @@
       "name": "a lane is 16 bytes of the RNG",
       "rng": "e430a8013f03e812edeb4bf689c7c0ff",
       "lane": "e430a8013f03e812edeb4bf689c7c0ff"
+    },
+    {
+      "op": "draw_lane",
+      "name": "an assistant's: the first 8 bytes of its assistants' id, then 8 of the RNG",
+      "assistants_id": "ed183fc691ffd20f43dd4e85c5dcf1e2",
+      "rng": "97ea385cb5e06daa",
+      "lane": "ed183fc691ffd20f97ea385cb5e06daa"
     }
   ]
 }

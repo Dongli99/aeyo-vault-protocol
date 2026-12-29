@@ -163,7 +163,7 @@ pub enum Error {
     EnvelopeAssistantSnapshot,
     /// `CART.md` §5.1: the header's lane tag is not its `(lane, n)`'s.
     LaneTagMismatch,
-    /// `CART.md` §5.1: the lane was seen under another membership.
+    /// `CART.md` §5.1: the lane was seen under another membership, or an assistant's is not one of its assistants' id.
     LaneOfAnotherMembership,
     /// `CART.md` §5.4: a snapshot part numbered 0, or past its count of parts.
     SnapshotPartNumber,

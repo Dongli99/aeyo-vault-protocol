@@ -4,7 +4,7 @@
 //! what shows them to be SPEC.md's bytes and not only the code's own: it names no `aeyo_vault` item.
 
 use ring::{aead, digest, hmac, signature};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::PathBuf;
 
 fn hex(bytes: &[u8]) -> String {
@@ -574,7 +574,12 @@ fn cart_derivations_and_signed_bytes_from_the_cart_spec_text() {
                 assert_eq!(hex(&id), s(v, "invite_id"));
             }
             "draw_s" => assert_eq!(s(v, "s"), s(v, "rng")),
-            "draw_lane" => assert_eq!(s(v, "lane"), s(v, "rng")),
+            // An assistant's begins with the first 8 bytes of its assistants' id.
+            "draw_lane" => {
+                let own = v.get("assistants_id").and_then(Value::as_str).map_or("", |id| &id[..16]);
+                assert_eq!(s(v, "lane"), format!("{own}{}", s(v, "rng")));
+                assert_eq!(s(v, "lane").len(), 32);
+            }
             other => panic!("no op {other}"),
         }
         keys += 1;
@@ -1128,6 +1133,9 @@ fn cart_version_3_from_the_cart_spec_text() {
     for v in of("envelope") {
         let name = s(v, "name");
         let (vault, id, lane) = (b(v, "vault_id"), b(v, "assistants_id"), b(v, "lane"));
+        // §5.1: whose lane it is, the bytes alone say.
+        let own = if lane[..8] == id[..8] { json!("accept") } else { json!({ "refuse": "LaneOfAnotherMembership" }) };
+        assert_eq!(v["verdict"], own, "{name}");
         let n = number(v, "n").to_be_bytes();
         let generation = u32::try_from(number(v, "generation")).unwrap();
         let latest = number(v, "latest").to_be_bytes();
@@ -1158,5 +1166,5 @@ fn cart_version_3_from_the_cart_spec_text() {
         let sealed = [header.clone(), chacha_seal(&key, &[0; 12], &header, &inner)].concat();
         assert_eq!(hex(&sealed), s(v, "envelope"), "{name}");
     }
-    assert_eq!(of("envelope").count(), 1);
+    assert_eq!(of("envelope").map(|v| v["verdict"] == "accept").collect::<Vec<_>>(), [true, false]);
 }

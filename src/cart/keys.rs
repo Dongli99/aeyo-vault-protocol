@@ -9,7 +9,7 @@
 //! a membership's keys its assistants', so no caller pairs the two.
 
 use crate::{
-    cart::entry::Keys,
+    cart::{entry::Keys, ids},
     derive::{GenerationKeys, expand32, hkdf_extract, labelled},
     eddsa,
     entry::{Actor, Entry, Kind, Version},
@@ -318,9 +318,12 @@ impl InviteKeys {
     }
 }
 
-/// §5.3: a lane, drawn at a device's first write under a membership and kept in the cart's state.
-pub fn draw_lane(rng: &mut impl CryptoRng) -> [u8; 16] {
-    let mut lane = [0u8; 16];
-    rng.fill_bytes(&mut lane);
+/// §5.3: a lane, drawn at a device's first write under a membership and kept in the cart's state. **`assistants` is the
+/// assistants' id an assistant writes under,** whose lane begins with that id's first 8 bytes; `None` for a member's
+/// device, whose lane is 16 drawn bytes.
+pub fn draw_lane(assistants: Option<&[u8; 16]>, rng: &mut impl CryptoRng) -> [u8; 16] {
+    let mut lane = assistants.copied().unwrap_or_default();
+    let drawn = if assistants.is_some() { ids::ASSISTANT_LANE_PREFIX } else { 0 };
+    rng.fill_bytes(&mut lane[drawn..]);
     lane
 }

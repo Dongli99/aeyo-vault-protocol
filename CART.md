@@ -275,6 +275,12 @@ So an assistant's lane stands under the assistants' id, a clone is refused there
 place in the lane of one of its person's full devices. **A member also refuses** a snapshot part under an assistants'
 id, and an envelope whose version is not its author's: 3 under an assistants' id, 2 under a membership's.
 
+**An assistant's lane says whose it is:** in an envelope of version 3 the lane's first 8 bytes MUST be the first 8 bytes
+of the envelope's assistants' id. A member refuses any other as a lane under another membership, before it asks what it
+has seen. So every reader gives one verdict on an assistant's batch in a person's lane, and a joiner, which has seen none
+of the lanes its snapshot covers (§5.4), folds nothing the others refused. A person's lane is held to no such rule: 16
+drawn bytes begin with an assistants' id's 8 once in 2^64.
+
 ### 5.2 What is signed
 
 ```
@@ -295,9 +301,10 @@ the generation, if the cart was open after that entry, and otherwise there is no
 
 ### 5.3 Lanes and lane tags
 
-- **A lane is drawn** from the CSPRNG at a device's first write under a membership, and kept in the cart's state. A
-  rejoin, a new install, or state found without its keys or the reverse (`SPEC.md` §4.1) draws a new one. It continues
-  across re-keys; `n` runs from 1, contiguous, chained by `prev` (`SPEC.md` §5.3).
+- **A lane is drawn** from the CSPRNG at a device's first write under a membership, and kept in the cart's state. **An
+  assistant draws only the last 8 bytes,** after its assistants' id's first 8 (§5.1). A rejoin, a new install, or state
+  found without its keys or the reverse (`SPEC.md` §4.1) draws a new one. It continues across re-keys; `n` runs from 1,
+  contiguous, chained by `prev` (`SPEC.md` §5.3).
 - **A clone at upload:** two installs under one lane meet one `(membership id, tag)`; the service refuses the second,
   different envelope (`409` reason 2), and that install draws a new lane and keeps its state (K2). A resend of stored
   bytes gets `201`. **An assistant does not keep it:** what it has queued is stamped as the old lane's, which K10
@@ -986,6 +993,7 @@ crossover `not_after`, a value.
 | F26 | *Open* is derived, never written, and every yes lists keys | Nothing can disagree with the answers, and nothing has to follow an account that adds its first assistant or removes its last. |
 | F27 | Assistants have an id of their own, fixed by the membership's | The service and a reader know who signed from the bytes that already say so, and a lane outlives a re-key. |
 | F28 | The first yes starts version 3 | A cart where nobody says yes keeps working with every app. |
+| F29 | An assistant's lane begins with its assistants' id's first 8 bytes | A reader that has seen no lane, as a joiner has, gives the same verdict as the rest. |
 
 ## 12. Limits
 

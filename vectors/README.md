@@ -64,7 +64,7 @@ which no vector file holds: the 4,096 bytes (`tests/cart_log_vectors.rs`).
 | `cart-rules.json` | `cart-rules` | §6.1, §7.7: which memberships a removal removes, whether the writer stops, whether a rotation is due, which invites have expired |
 | `cart-wire.json` | `cart-wire` | §9.3: the lookup's request body, written and read both ways, and each body a parser refuses |
 | `version3.json` | `version3` | `SPEC.md` §4.2, §5.1, §6.2, §7, §13.3: what version 3 adds, from the two derivations to an assistant's link |
-| `cart-version3.json` | `cart-version3` | `CART.md` §4.3, §5.1, §6.2, §6.3: the two roots, the assistants' keys and id, each yes, an answer of none, and an assistant's envelope |
+| `cart-version3.json` | `cart-version3` | `CART.md` §4.3, §5.1, §6.2, §6.3: the two roots, the assistants' keys and id, each yes, an answer of none, and an assistant's envelope, in its own lane and in one that is not its assistants' id's |
 
 **Two conventions.** An X25519 secret is given as RFC 7748 §5 clamps it; RFC 9180 Appendix A lists the same scalar
 before clamping, and the two behave the same in X25519. A signature is the 64 bytes `r ‖ s`.

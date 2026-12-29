@@ -19,6 +19,15 @@ pub fn assistants_id(vault_id: &[u8; 16], member_id: &[u8; 16]) -> [u8; 16] {
     derived(b"aeyo-cart/2 assistants id", &[vault_id.as_slice(), member_id].concat())
 }
 
+/// §5.1: how many first bytes of its assistants' id an assistant's lane begins with. The rest are drawn.
+pub(crate) const ASSISTANT_LANE_PREFIX: usize = 8;
+
+/// §5.1: whether `lane` is one the assistants of `assistants_id` may write in: the bytes alone say so, so a reader that
+/// has not seen a person's lane refuses an assistant's batch in it as every other reader does.
+pub(crate) fn is_assistants_lane(lane: &[u8; 16], assistants_id: &[u8; 16]) -> bool {
+    lane[..ASSISTANT_LANE_PREFIX] == assistants_id[..ASSISTANT_LANE_PREFIX]
+}
+
 /// §4.4: an invite's id, from the vault and the invite's signing public key.
 pub fn invite_id(vault_id: &[u8; 16], signing: &[u8; 32]) -> [u8; 16] {
     derived(b"aeyo-cart/2 invite id", &[vault_id.as_slice(), signing].concat())

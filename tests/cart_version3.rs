@@ -10,7 +10,7 @@ use aeyo_vault::{
         entry::{Actor, Answer, Entry, InviteKind, Keys, Kind, Slot as EntrySlot},
         envelope::{self, AssistantBatch, Batch, Lookup, Verdict},
         ids,
-        keys::{AssistantKeys, AssistantRoot, InviteKeys, InviteSecret, JoinValue, MemberKeys},
+        keys::{AssistantKeys, AssistantRoot, InviteKeys, InviteSecret, JoinValue, MemberKeys, draw_lane},
         log::{self, Anchor, Broken, Forbidden, Invalid, OpenLog, Outcome, Reject, State, StopReason, service_verdict},
         request::{self, Authoriser},
         slot::{Reader, SecretRefusal},
@@ -1065,15 +1065,9 @@ fn an_assistants_envelope_is_version_3_and_a_memberships_is_not() {
         let (author_kind, author_key) = c.state().author_in(id, g).unwrap();
         Lookup::Keys { batch_root: *keys.batch_root(), author_key: *author_key, author_kind }
     };
-    let batch = |membership_id| Batch {
-        vault_id,
-        membership_id,
-        lane: [5; 16],
-        n: 1,
-        prev: [0; 32],
-        payload: b"oats",
-        snapshot: None,
-    };
+    let lane = draw_lane(Some(&aid), &mut Draws(5));
+    let batch =
+        |membership_id| Batch { vault_id, membership_id, lane, n: 1, prev: [0; 32], payload: b"oats", snapshot: None };
     let theirs = AssistantBatch { batch: batch(aid), latest: 1_800_000_000_000 };
     let sealed = envelope::seal_assistant_batch(&theirs, &keys, &a.assistants, &mut Draws(1)).unwrap();
     assert_eq!((sealed[0], &sealed[86..92]), (3, &1_800_000_000_000_u64.to_be_bytes()[2..]));
@@ -1100,6 +1094,59 @@ fn an_assistants_envelope_is_version_3_and_a_memberships_is_not() {
         envelope::open_batch(&handmade, &vault_id, |h| lookup(&h.membership_id), |_| None),
         Verdict::Refuse(aeyo_vault::Error::EnvelopeAssistantSnapshot)
     );
+}
+
+/// §5.1: an assistant's batch in any lane but its assistants' id's own is refused by a reader that has seen no lane at
+/// all, as by one that has: the bytes say whose the lane is, so a joiner whose snapshot covers a person's lane refuses
+/// what every member refused. A person's own lane is held to no such rule.
+#[test]
+fn an_assistants_lane_is_its_ids_whatever_the_reader_has_seen() {
+    let mut c = Cart::genesis("a", true);
+    c.admit("a", "b", true);
+    let (a, keys, vault_id) = (c.account("a"), c.generation_keys(), c.vault_id());
+    let (member_id, aid, bs) = (c.member_id("a"), c.assistants_id("a"), c.assistants_id("b"));
+    let lookup = |h: &envelope::Header| {
+        let (author_kind, author_key) = c.state().author_in(&h.membership_id, h.generation).unwrap();
+        Lookup::Keys { batch_root: *keys.batch_root(), author_key: *author_key, author_kind }
+    };
+    let batch = |membership_id, lane| Batch {
+        vault_id,
+        membership_id,
+        lane,
+        n: 1,
+        prev: [0; 32],
+        payload: b"oats",
+        snapshot: None,
+    };
+    let theirs = |lane| {
+        let batch = AssistantBatch { batch: batch(aid, lane), latest: 1 };
+        envelope::seal_assistant_batch(&batch, &keys, &a.assistants, &mut Draws(1)).unwrap()
+    };
+    let own = draw_lane(Some(&aid), &mut Draws(5));
+    assert_eq!((&own[..8], own[8..] == aid[8..]), (&aid[..8], false), "the id's first 8 bytes, and 8 drawn");
+    let persons = draw_lane(None, &mut Draws(6));
+    let mut seventh = own;
+    seventh[7] ^= 1;
+    let refused = Verdict::Refuse(aeyo_vault::Error::LaneOfAnotherMembership);
+    for (lane, whose) in [
+        (persons, "a person's"),
+        (draw_lane(Some(&bs), &mut Draws(5)), "another member's assistants'"),
+        (seventh, "one byte off its own"),
+    ] {
+        let sealed = theirs(lane);
+        let got = envelope::open_batch(&sealed, &vault_id, lookup, |_| panic!("nothing seen is asked for"));
+        assert_eq!(got, refused, "{whose}");
+    }
+    assert!(matches!(envelope::open_batch(&theirs(own), &vault_id, lookup, |_| None), Verdict::Accept(_)));
+    assert_eq!(
+        envelope::open_batch(&theirs(own), &vault_id, lookup, |_| Some(member_id)),
+        refused,
+        "seen, under another"
+    );
+    for lane in [persons, own] {
+        let ours = envelope::seal_batch(&batch(member_id, lane), &keys, &a.member, &mut Draws(2)).unwrap();
+        assert!(matches!(envelope::open_batch(&ours, &vault_id, lookup, |_| None), Verdict::Accept(_)), "a person's");
+    }
 }
 
 /// A snapshot part under an assistants' id as modified code would seal it: signed and sealed by the spec's bytes.

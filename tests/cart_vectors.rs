@@ -104,7 +104,8 @@ fn keys_and_ids() {
                 expect(name, &v, "s", drawn.as_bytes());
             }
             "draw_lane" => {
-                expect(name, &v, "lane", &keys::draw_lane(&mut Script::one(&unhex(s(&v, "rng")))));
+                let assistants = v.get("assistants_id").map(|_| n(&v, "assistants_id"));
+                expect(name, &v, "lane", &keys::draw_lane(assistants.as_ref(), &mut Script::one(&unhex(s(&v, "rng")))));
             }
             other => panic!("{name}: no op {other}"),
         }
