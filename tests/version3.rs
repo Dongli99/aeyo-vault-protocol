@@ -5,7 +5,7 @@
 mod common;
 
 use aeyo_vault::{
-    Error,
+    Error, cart,
     derive::{GenerationKeys, UpperKeys},
     entry::{Entry, Version},
     envelope::{self, AssistantBatch, Batch, Hold, Lookup, Refusal, Verdict},
@@ -785,4 +785,64 @@ fn a_409_of_reason_3_is_read_back() {
     let body = wire::encode_conflict(&wire::Conflict::Ahead);
     assert_eq!(body, [3]);
     assert_eq!(wire::parse_conflict(&body), Ok(wire::Conflict::Ahead));
+}
+
+// ---- the cart's roots (CART.md §4.3) --------------------------------------------------------------------------------
+
+/// `HKDF-Expand(prk, label ‖ u32(g), 32)`, by the crate's primitives alone.
+fn expanded(prk: &[u8; 32], label: &str, g: u32) -> [u8; 32] {
+    tools::expand32(prk, &[label.as_bytes(), &g.to_be_bytes()].concat())
+}
+
+/// The entries of a vault, parsed, and what a reader opens of them.
+fn opened(vault: &Vault, reader: &Reader) -> (Vec<Entry>, OpenLog) {
+    let entries = vault.bytes.iter().map(|b| Entry::parse(b).unwrap()).collect();
+    (entries, vault.open(reader))
+}
+
+/// The story's root entries are genesis, the first of version 3, the removal of an assistant and the code's replacement;
+/// its additions and its plain rotation are none. An account root comes from `PRK` before the first upper secret and
+/// from `UPRK` after, the assistant root from `PRK` always, and an assistant reads no account root at all.
+#[test]
+fn a_full_device_derives_each_account_root_and_an_assistant_none() {
+    let story = story();
+    let (vault, a, x) = (&story.vault, &story.a, &story.x);
+    let (entries, full) = opened(vault, &Reader::device(&new_device(a)));
+    assert_eq!(cart::keys::root_generations(&entries), [1, 2, 6, 7]);
+
+    let Chain::Full(upper) = &full.chain else { panic!("a full device") };
+    let prk = |g: u32| *full.keys.iter().find(|k| k.generation() == g).unwrap().prk();
+    let accounts = cart::keys::account_roots(&full, &entries);
+    let want: Vec<[u8; 32]> = [1, 2, 6, 7]
+        .into_iter()
+        .map(|g| {
+            let secret = if g >= 2 { *upper.of(g).unwrap().uprk() } else { prk(g) };
+            expanded(&secret, "aeyo-cart/2 account root", g)
+        })
+        .collect();
+    assert_eq!(accounts.iter().map(|r| *r.as_bytes()).collect::<Vec<_>>(), want);
+    let from_prk = expanded(&prk(6), "aeyo-cart/2 account root", 6);
+    assert_ne!(want[2], from_prk, "a root of version 3 is not the one its assistants could derive");
+
+    let (_, theirs) = opened(vault, &Reader::device(&new_device(x)));
+    assert!(cart::keys::account_roots(&theirs, &entries).is_empty(), "an assistant derives no account root");
+    let assistants = cart::keys::assistant_roots(&theirs, &entries);
+    assert_eq!(assistants, cart::keys::assistant_roots(&full, &entries));
+    let want: Vec<[u8; 32]> =
+        [1, 2, 6, 7].into_iter().map(|g| expanded(&prk(g), "aeyo-cart/2 assistant root", g)).collect();
+    assert_eq!(assistants.iter().map(|r| *r.as_bytes()).collect::<Vec<_>>(), want);
+}
+
+/// §4.3, rule 4, beside rule 3: a first entry of version 3 that is also its actor's own removal is no root entry, since
+/// the removed device holds that generation's upper secret; the next change that is not one is.
+#[test]
+fn a_self_removal_is_no_root_entry_even_as_the_first_of_version_3() {
+    let (a, b) = (dev("A"), dev("B"));
+    let mut vault = Vault::genesis(&a);
+    vault.add(By::Device(&a), &b, DeviceKind::Full, "b");
+    vault.change(By::Device(&a), Edit { start: true, removed: vec![a.id], ..Edit::default() });
+    vault.change(By::Device(&b), Edit::default());
+    let (entries, open) = opened(&vault, &Reader::device(&new_device(&b)));
+    assert_eq!(cart::keys::root_generations(&entries), [1, 4]);
+    assert_eq!(cart::keys::account_roots(&open, &entries).len(), 2);
 }
