@@ -254,13 +254,18 @@ impl State {
         self.version3
     }
 
-    /// §0: whether the cart takes assistants: every membership's answer is yes, and twice its memberships plus its
-    /// seated invites, expired ones included, is at most 32. **The one place the rule stands;** every caller asks it.
+    /// §0: whether the cart takes assistants: every membership's answer is yes, and it is not too full for them. **The one
+    /// place the rule stands;** every caller asks it.
     pub fn open(&self) -> bool {
-        let members = self.members().count();
-        members > 0
+        self.members().next().is_some()
             && self.members().all(|m| m.assistants().is_some())
-            && 2 * members + self.seated_invites().count() <= OPEN_CART_MAX
+            && !self.too_full_for_assistants()
+    }
+
+    /// §0: whether twice its memberships plus its seated invites, expired ones included, is over 32, so that it takes no
+    /// assistants whatever its members answer.
+    pub fn too_full_for_assistants(&self) -> bool {
+        2 * self.members().count() + self.seated_invites().count() > OPEN_CART_MAX
     }
 
     /// Every membership the log has listed, current or removed, in ascending id order.
