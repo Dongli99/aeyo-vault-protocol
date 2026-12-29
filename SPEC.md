@@ -610,7 +610,7 @@ included, and can do less.
 | **It may not** | Write a log entry (§6.1). Hold the code: it is never shown one, and puts none in escrow (§8.4). Hold an upper secret (§4.2). Delete anything, or write anything else: the merge layer never applies it (M14). **So a person will find that it cannot** remove an item, take back a purchase it recorded, make a list, a store or a category, or move an item into a shared cart. |
 | **Moves** | Moving an item from one vault to another is a person's act. An assistant's own app refuses to write one, and no device carries one out that an assistant's write asks for: to add to a shared cart, an assistant writes in that cart. |
 | **Its share of the space** | §13.3. |
-| **Its end** | A removal like any other (§6.7). A change that would leave no full device removes every assistant too (§6.4), and the screen that asks for it lists them. A recovery adds the device it is on, so it keeps them. |
+| **Its end** | A removal like any other (§6.7), but that no one is there to ask: once the checks of §6.7 step 3 pass, it deletes its copy, its keys and every cart's file at once, and if they fail, nothing. When its member only leaves a cart, that cart's file goes once the private vault's record says ended, never on a `403`, and its private copy stays. A change that would leave no full device removes every assistant too (§6.4), and the screen that asks for it lists them. A recovery adds the device it is on, so it keeps them. |
 
 **An assistant is added in three steps, in this order,** the first two once for a vault:
 
