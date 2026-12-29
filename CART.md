@@ -842,11 +842,11 @@ no relay cart in its history has neither, and waits for nothing here:
   after.
 - **A crossover secret,** while its invite is a seat. Only the account whose device drew them, the founding
   membership's, has them in its history. The log says which are seated: every invite of kind 3 in a cart vault the
-  account founded. With the relay ended no one can be served such a secret any more, so **the act that adds the
-  assistant first drops each of those invites,** by one rotate a cart, as a revocation does (§7.3). In a cart the
-  account has left it can drop nothing. It waits until the invite is past its `not_after`, or is found used or dropped
-  sooner: its log read ends at its own leave (§9.2), but a log read signed as the invite is answered `403` with the
-  reason (§6.4), or `410` once the cart is erased.
+  account founded. **It waits until each is used, dropped or past its `not_after`.** The act that adds the assistant
+  drops none by itself: that would shut out a member who has not crossed yet. A person who wants the assistant sooner
+  revokes the invite (§7.3). In a cart the account has left it can revoke nothing, and its log read ends at its own
+  leave (§9.2), but a log read signed as the invite is answered `403` with the reason (§6.4), or `410` once the cart is
+  erased.
 
 ## 8. The floor and the range rule
 
