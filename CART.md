@@ -790,7 +790,9 @@ joiner's confirm. Assistants are out from the entry that closes the cart, which 
 an answer entry it is sent while the person's act lasts, and resent as any write (`SPEC.md` §13.3). After a `409` it is
 signed again only if the log shows no other answer by this membership since the head the person was shown; a re-key is
 no answer. **One that is not in the log when the act ends is dropped,** and the app says so: it is never sent later. A
-withdrawal is sent, and signed again, until the log shows none, whatever restarts come between.
+withdrawal is sent, and signed again, until the log shows none, whatever restarts come between. It waits for no other
+act of the device's in this cart, and goes before any but an owed re-key. **It needs a yes in the log:** where the log
+shows none, nothing is sent, and a yes another phone of the account has on its way lands and is shown.
 
 **The assistants' names.** Each full device keeps its member's list of them (K9) as the private log has it: it uploads
 the list with a yes, and whenever an assistant is added or removed, and any that finds it wrong writes it again. A
