@@ -23,13 +23,28 @@ pub mod cart {
         cart::{
             derive::{self, GenerationKeys},
             entry::{Entry, SEALED_SECRET_LEN, Slot},
-            keys::{InviteKeys, InviteSecret, MemberKeys},
+            keys::{AccountRoot, AssistantKeys, AssistantRoot, InviteKeys, InviteSecret, MemberKeys},
             link::Link,
             log::{FoldStop, State},
             slot::{self, EntrySecrets, Reader, SecretRefusal},
         },
     };
     use rand_core::CryptoRng;
+
+    /// §4.3's account root of a `PRK` or a `UPRK` the caller names: a device's roots come from `keys::account_roots`.
+    pub fn account_root(prk: &[u8; 32], generation: u32) -> AccountRoot {
+        AccountRoot::derive(prk, generation)
+    }
+
+    /// §4.3's assistant root of one generation's keys.
+    pub fn assistant_root(private: &crate::derive::GenerationKeys) -> AssistantRoot {
+        AssistantRoot::derive(private)
+    }
+
+    /// The Ed25519 seed and the X25519 secret key.
+    pub fn assistant_secrets(keys: &AssistantKeys) -> ([u8; 32], [u8; 32]) {
+        (keys.0.sign_seed, keys.0.hpke_secret)
+    }
 
     /// The empty log of a cart vault whose id the caller names.
     pub fn empty_state(vault_id: [u8; 16]) -> State {

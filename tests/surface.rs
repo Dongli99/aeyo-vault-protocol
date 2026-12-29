@@ -41,7 +41,7 @@ pub fn everything_a_device_does(
     let _draft = writer::write(&state, &plan, rng);
     let _joined = pairing::join(&[], &[], &me);
     let _fold = State::fold([0; 16], &[], &Anchor::Code(&derived));
-    let _open = log::open_log([0; 16], &[], &Anchor::Code(&derived), &Reader::code(&derived));
+    let opened = log::open_log([0; 16], &[], &Anchor::Code(&derived), &Reader::code(&derived));
     let _genesis = log::genesis_verdict(&[], &Party::Code, &|_| false);
     let _header = Header::parse(&[], &[0; 16]);
     let _signed = request::sign_code(&derived, "GET", "/v1/time", &[0; 16], b"");
@@ -57,7 +57,13 @@ pub fn everything_a_device_does(
     let _sealed = envelope::seal_batch(&batch, keys, &[0; 64], rng);
 
     // Format 2: what a device does with a cart vault's keys, its requests and its link.
-    let root = AccountRoot::derive(keys);
+    let root = opened
+        .ok()
+        .and_then(|open| {
+            let _assistants = cart::keys::assistant_roots(&open, &[]);
+            cart::keys::account_roots(&open, &[]).pop()
+        })
+        .unwrap_or_else(|| AccountRoot::restore(&[0; 32]));
     let _root_entries = (cart::keys::root_generation(&[]), cart::keys::root_generations(&[]));
     let j = JoinValue::for_share(&root, &[0; 16]);
     let _join = (JoinValue::for_invite(&root, &[0; 16]), JoinValue::for_relay(&root, "0f8a3c5e-1b2d-4e6f-9a0b-c1d2e3f40516"), j.as_bytes());
@@ -68,6 +74,8 @@ pub fn everything_a_device_does(
     let invite = InviteKeys::derive(&secret);
     let _invite = (cart::ids::invite_id(&vault, invite.signing_public()), invite.hpke_public(), member.hpke_public());
     let _lane = (cart::keys::draw_lane(rng), cart::ids::lane_tag(&vault, &[0; 16], 1));
+    let assistants = cart::keys::AssistantKeys::derive(&j, &cart::keys::AssistantRoot::restore(&[0; 32]));
+    let _theirs = (cart::ids::assistants_id(&vault, &id), assistants.signing_public(), assistants.hpke_public());
     let auth = cart::request::sign_member(&member, id, "GET", "/v2/carts", &vault, b"").unwrap();
     let _invited = cart::request::sign_invite(&invite, "GET", "/v2/carts", &vault, b"");
     let _parsed = cart::request::Auth::parse(&auth.encode());
@@ -275,6 +283,16 @@ const CLOSED: &[(&str, &str, &str)] = &[
         "a cart State's fields",
         "pub fn f(s: &aeyo_vault::cart::log::State) -> usize { s.memberships.len() }",
         "memberships",
+    ),
+    (
+        "an account root from a PRK of the caller's choosing",
+        "pub fn f() { let _ = aeyo_vault::cart::keys::AccountRoot::derive; }",
+        "derive",
+    ),
+    (
+        "an assistant root from a generation of the caller's choosing",
+        "pub fn f() { let _ = aeyo_vault::cart::keys::AssistantRoot::derive; }",
+        "derive",
     ),
     ("the cart's walk back", "pub fn f() { let _ = aeyo_vault::cart::slot::walk_back; }", "walk_back"),
     ("the cart writer's self-check", "pub fn f() { let _ = aeyo_vault::cart::log::writer_verdict; }", "writer_verdict"),

@@ -47,7 +47,7 @@ impl Member {
 
 pub fn account_root(label: &str) -> AccountRoot {
     let private = PrivateKeys::from_secret(&seed("cart private vault id"), 1, &seed(label));
-    AccountRoot::derive(&private)
+    raw::account_root(private.prk(), private.generation())
 }
 
 struct Fixture {

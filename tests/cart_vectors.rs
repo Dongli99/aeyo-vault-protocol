@@ -61,7 +61,7 @@ fn keys_and_ids() {
                     number(&v, "generation") as u32,
                     &n(&v, "secret"),
                 );
-                expect(name, &v, "account_root", AccountRoot::derive(&private).as_bytes());
+                expect(name, &v, "account_root", raw::account_root(private.prk(), private.generation()).as_bytes());
             }
             "join_value" => {
                 let root = AccountRoot::restore(&n(&v, "account_root"));

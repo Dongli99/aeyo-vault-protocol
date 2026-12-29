@@ -28,8 +28,13 @@ use common::{
     vecgen_log::{Who, code, dev, secret},
 };
 
+/// The root of a generation with no upper secret.
+fn account_root(private: &GenerationKeys) -> AccountRoot {
+    raw::account_root(private.prk(), private.generation())
+}
+
 fn root(label: &str) -> AccountRoot {
-    AccountRoot::derive(&GenerationKeys::from_secret(&seed("cart private vault id"), 1, &seed(label)))
+    account_root(&GenerationKeys::from_secret(&seed("cart private vault id"), 1, &seed(label)))
 }
 
 /// §7.2 and §7.9: a second device of the account derives the first's keys and vault id from the root and the private
@@ -105,7 +110,7 @@ fn a_replaced_code_derives_no_current_root() {
     let g = keys::root_generation(&entries);
     let current = GenerationKeys::from_secret(&entries[0].head.vault_id, g, &secret(&format!("cart root {}", g - 1)));
     assert_eq!(current.commit(), &entries[g as usize - 1].head.commitment);
-    assert!(AccountRoot::derive(removal.new_keys()) != AccountRoot::derive(&current), "the old code has the root");
+    assert!(account_root(removal.new_keys()) != account_root(&current), "the old code has the root");
     // Every root the account has had: genesis's, the removal's and the replacement's.
     assert_eq!(keys::root_generations(&entries), [1, 3, 4]);
 }

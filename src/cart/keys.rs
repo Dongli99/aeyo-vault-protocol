@@ -1,15 +1,16 @@
-//! §4.2 to §4.4: the account root and the rule that says which private-vault generation it comes from, the join value,
-//! the membership's keys, the invite's secret and keys, and a lane.
+//! §4.2 to §4.4: the account root and the assistant root, and the rule that says which private-vault generation they
+//! come from, the join value, the membership's keys, its assistants' keys, the invite's secret and keys, and a lane.
 //!
-//! **A secret here comes from a checked place or from the crate's own draw:** the root from a format-1 generation whose
-//! secret the crate opened and checked (`crate::derive::GenerationKeys`), everything else from that root, or from `s`.
-//! A device stores the root, the join value and `s`, and restores them from what it stored.
+//! **A secret here comes from a checked place or from the crate's own draw:** the roots from what a reading of the
+//! private vault's log opened (`crate::log::OpenLog`), everything else from those, or from `s`. A device stores the
+//! roots, the join value and `s`, and restores them from what it stored.
 
 use crate::{
-    derive::{GenerationKeys, expand32, hkdf_extract},
+    derive::{GenerationKeys, expand32, hkdf_extract, labelled},
     eddsa,
-    entry::{Actor, Entry, Kind},
+    entry::{Actor, Entry, Kind, Version},
     hpke_seal,
+    log::{Chain, OpenLog},
 };
 use rand_core::CryptoRng;
 
@@ -23,22 +24,53 @@ pub fn root_generation(log: &[Entry]) -> u32 {
 /// tries each root its account has had (§7.5). `log` is the entries a member has checked, from genesis, in order.
 ///
 /// A root entry is genesis; a change that removes a device or sets new code keys, and whose actor, a member or the code,
-/// is not among the removed; or, after a self-removal, the first later change that is not one. A self-removal is a
-/// change whose actor is among the removed: the device that wrote it holds the new generation's secret, so its
-/// generation is skipped.
+/// is not among the removed; after a self-removal, the first later change that is not one; or the log's first entry of
+/// version 3, which gives the account its first upper secret. A self-removal is a change whose actor is among the
+/// removed: the device that wrote it holds the new generation's secret, so its generation is skipped, and that holds for
+/// a self-removal that is also the first of version 3.
 pub fn root_generations(log: &[Entry]) -> Vec<u32> {
-    let (mut roots, mut skipped) = (Vec::new(), false);
+    let (mut roots, mut skipped, mut version3) = (Vec::new(), false, false);
     for head in log.iter().map(|e| &e.head) {
+        let first_of_version3 = head.version == Version::Three && !version3;
+        version3 |= head.version == Version::Three;
         if matches!(head.actor, Actor::Device(id) if head.removed.contains(&id)) {
             skipped = true;
         } else if head.kind == Kind::Genesis
-            || (head.kind == Kind::Change && (!head.removed.is_empty() || head.sets_code_keys() || skipped))
+            || (head.kind == Kind::Change
+                && (!head.removed.is_empty() || head.sets_code_keys() || skipped || first_of_version3))
         {
             roots.push(head.new_generation());
             skipped = false;
         }
     }
     roots
+}
+
+/// §4.3: every root the account has had, oldest first, the last current, as a full device derives them from what it
+/// opened of its private log, whose entries `log` are. Each comes from that generation's `PRK`, or from its `UPRK` where
+/// it has an upper secret. **Empty for an assistant's reading,** which holds no upper secret: nothing it reads gives a
+/// root, or so a member's key.
+pub fn account_roots(open: &OpenLog, log: &[Entry]) -> Vec<AccountRoot> {
+    let Chain::Full(upper) = &open.chain else { return vec![] };
+    let root_of = |g: u32| {
+        let prk = match open.state.upper_from() {
+            Some(first) if g >= first => upper.of(g)?.uprk(),
+            _ => generation_of(open, g)?.prk(),
+        };
+        Some(AccountRoot::derive(prk, g))
+    };
+    root_generations(log).into_iter().filter_map(root_of).collect()
+}
+
+/// §4.3: every assistant root the account has had, in the order of `account_roots`. Every device derives them, an
+/// assistant included, from each generation's `PRK` and never its `UPRK`.
+pub fn assistant_roots(open: &OpenLog, log: &[Entry]) -> Vec<AssistantRoot> {
+    let root_of = |g: u32| generation_of(open, g).map(AssistantRoot::derive);
+    root_generations(log).into_iter().filter_map(root_of).collect()
+}
+
+fn generation_of(open: &OpenLog, g: u32) -> Option<&GenerationKeys> {
+    open.keys.iter().find(|k| k.generation() == g)
 }
 
 /// §4.3: an account's root, which every membership key of the account comes from.
@@ -52,16 +84,43 @@ impl core::fmt::Debug for AccountRoot {
 }
 
 impl AccountRoot {
-    /// `HKDF-Expand(PRK_g*, "aeyo-cart/2 account root" || u32(g*), 32)`. `private` is the private vault's generation
-    /// `g*`, which `root_generation` names.
-    pub fn derive(private: &GenerationKeys) -> AccountRoot {
-        let info = [b"aeyo-cart/2 account root".as_slice(), &private.generation().to_be_bytes()].concat();
-        AccountRoot(expand32(private.prk(), &info))
+    /// `HKDF-Expand(PRK, "aeyo-cart/2 account root" || u32(g*), 32)`: `PRK` is `UPRK_g*` where `g*` has an upper secret,
+    /// else `PRK_g*`. Which one is `account_roots`' to say, so no caller chooses.
+    pub(crate) fn derive(prk: &[u8; 32], generation: u32) -> AccountRoot {
+        AccountRoot(expand32(prk, &labelled(b"aeyo-cart/2 account root", generation)))
     }
 
     /// A root as the device stored it: it keeps each one its account has had.
     pub fn restore(bytes: &[u8; 32]) -> AccountRoot {
         AccountRoot(*bytes)
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+/// §4.3: an account's assistant root, which its assistants' keys come from, and which every device of the account
+/// derives: from `PRK_g*`, never `UPRK_g*`. Nothing leads from it to an account root.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AssistantRoot([u8; 32]);
+
+impl core::fmt::Debug for AssistantRoot {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("AssistantRoot").finish_non_exhaustive()
+    }
+}
+
+impl AssistantRoot {
+    /// `HKDF-Expand(PRK_g*, "aeyo-cart/2 assistant root" || u32(g*), 32)`. `private` is the private vault's generation
+    /// `g*`, which `root_generation` names.
+    pub(crate) fn derive(private: &GenerationKeys) -> AssistantRoot {
+        AssistantRoot(expand32(private.prk(), &labelled(b"aeyo-cart/2 assistant root", private.generation())))
+    }
+
+    /// A root as the device stored it: it keeps each one its account has had.
+    pub fn restore(bytes: &[u8; 32]) -> AssistantRoot {
+        AssistantRoot(*bytes)
     }
 
     pub fn as_bytes(&self) -> &[u8; 32] {
@@ -155,6 +214,33 @@ impl MemberKeys {
     pub fn derive(join: &JoinValue, root: &AccountRoot) -> MemberKeys {
         let prk = hkdf_extract(&join.0, &root.0);
         MemberKeys(Pairs::derive(&prk, b"aeyo-cart/2 member signing", b"aeyo-cart/2 member hpke"))
+    }
+
+    pub fn signing_public(&self) -> &[u8; 32] {
+        &self.0.sign_public
+    }
+
+    pub fn hpke_public(&self) -> &[u8; 32] {
+        &self.0.hpke_public
+    }
+}
+
+/// §4.3: the keys of one membership's assistants, all of them together, under one assistant root. A re-key lists
+/// another pair under a newer root.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AssistantKeys(pub(crate) Pairs);
+
+impl core::fmt::Debug for AssistantKeys {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("AssistantKeys").field("signing", &self.0.sign_public).finish_non_exhaustive()
+    }
+}
+
+impl AssistantKeys {
+    /// `PRK_a = HKDF-Extract(salt = j, IKM = assistant_root)`, then the two pairs.
+    pub fn derive(join: &JoinValue, root: &AssistantRoot) -> AssistantKeys {
+        let prk = hkdf_extract(&join.0, &root.0);
+        AssistantKeys(Pairs::derive(&prk, b"aeyo-cart/2 assistant signing", b"aeyo-cart/2 assistant hpke"))
     }
 
     pub fn signing_public(&self) -> &[u8; 32] {

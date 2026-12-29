@@ -13,6 +13,12 @@ pub fn member_id(vault_id: &[u8; 16], first_signing: &[u8; 32]) -> [u8; 16] {
     derived(b"aeyo-cart/2 member id", &[vault_id.as_slice(), first_signing].concat())
 }
 
+/// §4.3: the id of a membership's assistants, all of them together. The membership's id fixes it, and no re-key changes
+/// it.
+pub fn assistants_id(vault_id: &[u8; 16], member_id: &[u8; 16]) -> [u8; 16] {
+    derived(b"aeyo-cart/2 assistants id", &[vault_id.as_slice(), member_id].concat())
+}
+
 /// §4.4: an invite's id, from the vault and the invite's signing public key.
 pub fn invite_id(vault_id: &[u8; 16], signing: &[u8; 32]) -> [u8; 16] {
     derived(b"aeyo-cart/2 invite id", &[vault_id.as_slice(), signing].concat())
