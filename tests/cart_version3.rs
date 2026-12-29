@@ -560,6 +560,12 @@ fn mutations(e: &Entry, step: &Step, holders: &[[u8; 16]]) -> Vec<Mutation> {
     if version3 && !matches!(e.head.kind, Kind::Genesis | Kind::Join | Kind::Answer | Kind::Rekey) {
         all.push(mutation("a yes this kind has none of", Refused, |e| e.head.answer = Some(Answer::Yes(fresh_keys()))));
     }
+    // Nor is a yes the key the entry adds as its member's.
+    if let (Some(Answer::Yes(_)), Some(added)) = (e.head.answer, e.head.added_member.or(e.head.new_keys)) {
+        all.push(mutation("a yes listing the entry's own member key", Refused, move |e| {
+            e.head.answer = Some(Answer::Yes(Keys { signing: added.signing, ..fresh_keys() }))
+        }));
+    }
     // The yes a log lists, which no entry but an answer may list again.
     if let (Some(Answer::Yes(_)), Some(before)) = (e.head.answer, &step.before) {
         let listed: Vec<Keys> = before.memberships().filter_map(|m| m.assistants().copied()).collect();
@@ -727,6 +733,35 @@ fn the_last_leave_of_a_version_3_log_is_a_version_3_erase() {
     let erase = Entry::parse(&c.steps.last().unwrap().bytes).unwrap();
     assert!(erase.is_erase() && erase.head.answer == Some(Answer::No));
     assert!(c.state().erased() && !c.state().open());
+}
+
+/// §6.1: once a log has an entry of version 3 every entry is one, and the first carries a yes.
+#[test]
+fn version_3_begins_with_a_yes_and_does_not_end() {
+    // Entry `at` of `c`, its answer set to `answer`, signed again: what the service and a member say.
+    let rewritten = |c: &Cart, at: usize, answer: Option<Answer>| {
+        let step = &c.steps[at];
+        let mut e = Entry::parse(&step.bytes).unwrap();
+        e.head.answer = answer;
+        step.signing.resign(&mut e);
+        let (bytes, before) = (e.encode(), step.before.as_ref().unwrap());
+        let service = service_verdict(Some(before), &bytes, &e.head.actor, NOW, ARRIVAL).unwrap_err();
+        let outsider = Account::new("an outsider");
+        let reader = Reader::member([0; 16], &outsider.member);
+        assert_eq!(log::member_verdict(before, &bytes, &reader), Outcome::Broken(Broken::Rejected(service)));
+        service
+    };
+    let want = Reject::Invalid(Invalid::VersionNotExpected);
+
+    // A rotate of a version 3 log written as version 2.
+    let mut c = Cart::genesis("a", true);
+    c.rotate("a", &[]);
+    assert_eq!(rewritten(&c, 1, None), want, "version 2 after version 3");
+
+    // A rotate of a version 2 log written as version 3, with no yes to begin it.
+    let mut c = Cart::genesis("a", false);
+    c.rotate("a", &[]);
+    assert_eq!(rewritten(&c, 1, Some(Answer::No)), want, "version 3 with no yes");
 }
 
 // ---- yes ------------------------------------------------------------------------------------------------------------
