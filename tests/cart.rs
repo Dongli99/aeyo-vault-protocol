@@ -5,7 +5,7 @@ mod common;
 use aeyo_vault::{
     Error,
     cart::{
-        entry::{Actor as CartActor, Entry as CartEntry, Head, Invite, InviteKind, Keys, Kind, Slot},
+        entry::{Actor as CartActor, Answer, Entry as CartEntry, Head, Invite, InviteKind, Keys, Kind, Slot},
         envelope::{self, Batch, Lookup, Verdict},
         ids,
         keys::{self, AccountRoot, InviteKeys, InviteSecret, JoinValue, MemberKeys},
@@ -433,4 +433,19 @@ fn a_lanes_numbers_are_its_ranges_and_its_holes_are_what_lies_below_its_highest(
     );
     assert_eq!(merged(&[r(u64::MAX, u64::MAX), r(1, u64::MAX - 1)]), vec![r(1, u64::MAX)]);
     assert!(seal(merged(&[r(9, 9), r(1, 2), r(2, 5)])).is_ok(), "what `merged` gives, §5.4's checks accept");
+}
+
+/// §10.2: version 3 is one byte longer in every entry, and 65 more with a yes.
+#[test]
+fn a_version_3_entry_has_the_size_the_spec_names() {
+    let yes = Answer::Yes(Keys { signing: [13; 32], hpke: [14; 32] });
+    // A join of the last use removes its invite.
+    let size = |kind, answer| {
+        let mut entry = entry_of(kind, 32, 0, u8::from(kind == Kind::Join));
+        entry.head.answer = Some(answer);
+        entry.encode().len()
+    };
+    assert_eq!(size(Kind::Join, yes), 3518);
+    assert_eq!(size(Kind::Answer, yes), 3374);
+    assert_eq!(size(Kind::Answer, Answer::No), 3310);
 }
