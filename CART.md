@@ -328,7 +328,8 @@ unapplied, so a device holding a batch it cannot fold writes no snapshot.
 device has asked for it by a lookup in this run (§9.3), the ranges say what it lacks, and the snapshot goes. A batch
 held for an inner version this device cannot read still blocks it (§7.3). **An assistant's never does:** a batch under
 an assistants' id that is held, or that the merge layer cannot fold (K7), and the hole it leaves in its lane, block no
-snapshot, no invite (§7.3) and no check (§7.5). The coverage leaves it out. **A reader keeps ranges as ranges:** it
+snapshot, no invite (§7.3) and no check (§7.5). The coverage leaves it out, and its number is not recorded, so a build
+that reads it applies it later. **A reader keeps ranges as ranges:** it
 merges them, never counts the numbers in them out, and its arithmetic on `last` saturates, so a range to `2^64 - 1`
 costs it nothing. **A covered `(lane, n)` is not skipped when it arrives:** it is applied and folded like any batch,
 since folding twice is harmless (K2); only the tip's check stands. **A lane is its coverage's:** where a reader takes a
@@ -695,6 +696,10 @@ batch it cannot fold, **and gives no verdict while it holds a hole** (§5.4), in
 from one it dropped, so it blames no one, and each member holding that batch says so once. **A joiner whose invite's
 snapshot went over a hole gets that batch by a holder's fresh snapshot, never by a lookup:** the hole lies below the
 joiner's floor, and a lookup returns nothing outside the asker's range (§9.3).
+
+**An assistant's batch that only one of two builds reads can name an honest inviter too** (§5.4): the snapshot holds it,
+and the checker, which holds it unread, finds that snapshot wrong. Accepted: it is said once, and the fresh snapshot loses nothing.
+Waiting instead would let one such batch end every check in the cart.
 
 ### 7.6 Re-key
 
