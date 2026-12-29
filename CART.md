@@ -311,7 +311,8 @@ the generation, if the cart was open after that entry, and otherwise there is no
   refuses in another. It drops the cart's state with its queue, and takes the cart up again (§7.10).
 - **A clone at a member** (two batches at one `(lane, n)`, or a disagreeing `prev`) is reported as `SPEC.md` §10.3, naming
   the member (*a device of this person's account appears to be running twice*), not the device.
-- **Withholding** is undetected (`SPEC.md` §10.4); **a gap** is filled by a lookup by `(membership id, tag)` (§9.3).
+- **Withholding** is undetected (`SPEC.md` §10.4); **a gap** is filled by a lookup by `(membership id, tag)` (§9.3). A
+  lookup asks for the members' missing batches before their assistants', whose lanes may hold gaps that never fill.
 
 ### 5.4 The snapshot mark, and coverage
 
@@ -744,7 +745,8 @@ ids derive from the vault id and the member id,** and from the copy key where th
 removal's copies, on any device of the account, are one. **The last member's leave is the erase, which drops every
 batch** (§7.8), so it completes its copy before sending, fetching again after a `409`. **The first remaining member to
 apply a leave writes a rotate** before sealing anything new, unless a generation-starting entry already follows it,
-since the leaver drew the leave's generation (`SPEC.md` §6.7 step 5). **A leave replaces a join, a redeem or a take-up
+since the leaver drew the leave's generation (`SPEC.md` §6.7 step 5). In an open cart it writes it at its next tick, also
+with nothing to seal (§7.10). **A leave replaces a join, a redeem or a take-up
 that is seated and waits for its snapshot,** and nothing else; a link of the same vault opened meanwhile carries that
 act on.
 
@@ -806,6 +808,11 @@ tick,** keeps what it holds and its queued batches, and asks again at a later on
 not listed yet. It asks under one key, the one its current assistant root gives, since a key a re-key replaced is
 answered `403` (§9.2): so its take-up is one read from index 0 to the head, and while a re-key is owed it reads nothing
 new either.
+
+**In an open cart the wait for a rotate is short.** A full device writes the one owed after a leave, or once an unused
+invite has expired, in its next tick, also when it has nothing to send. What makes one owed is as before. Several may
+write it at once: the first lands, and the others are answered `409`, read, and find nothing owed. In a cart that is not
+open, a full device writes it before its own next batch, and no sooner.
 
 **Before an assistant is added to an account** (`SPEC.md` §6.9 step 3), the full device that adds it fetches its private
 vault to the end, under a generation with an upper secret, and reads the log of **every cart its records name, ended
