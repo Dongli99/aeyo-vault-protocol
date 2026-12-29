@@ -122,6 +122,10 @@ A breached or dishonest service is trusted for these, each a door a later versio
 | **Metadata** | See which device syncs, when, and how much (§3). | §3 hides the device count and each batch's author. |
 | **A pairing, with someone who saw the QR code** | Serve the new device a message whose pairing check it has made to match the member's (§7). | Not designed |
 
+**An assistant on modified code can make a pairing fail.** It reads the entry that adds a new phone, and can answer that
+phone's mailbox (§7) before the phone that adds it does, which then gets `409`. Nothing is read by it or lost: pairing
+goes on failing until the assistant is removed.
+
 ### 2.4 Outside this threat model
 
 | | |

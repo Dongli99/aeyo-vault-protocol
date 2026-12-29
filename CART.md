@@ -1045,9 +1045,14 @@ crossover `not_after`, a value.
     limit 1 has it for a removed device, but only as an assistant. **It can rewrite items,** as any member can, and its
     writes stand.
 13. **An assistant can wait long:** its batches stay queued while the cart waits for a full device (§7.10), or is
-    closed. **Once assistants have filled their share of a cart, none writes there again,** a new one included.
+    closed. **Once assistants have filled their share of a cart, none writes there again,** a new one included: a share
+    that one assistant filled stays filled after its removal.
 14. **A member who leaves, or is removed, keeps a copy, and their assistants read it,** and any they add later, whatever
     the others answered (§2.2). A yes covers the cart, and never what a member already holds.
 15. **A joiner may never get a batch of an assistant's that the inviter held** (§5.4). And a member whose app is older
     than the inviter's can call an honest snapshot faulty over one: it then writes a fresh snapshot, which harms
     nothing.
+16. **A join still in the network when an assistant is let in can seat a membership its assistants open.** One that
+    another phone of the account sent under an older root, and that lands after the last read of that cart's log
+    (§7.10), lands under a key the account's assistants derive: they act there as the member, whatever anyone answered.
+    No phone of the account holds the seat, its record having ended, and only another member can remove it.
