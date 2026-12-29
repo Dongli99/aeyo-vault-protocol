@@ -1,6 +1,6 @@
 //! §6: a cart vault's membership log as state. One pure fold over the entries gives the head, the generation and each
-//! generation's commitment, every membership and invite the log ever listed, whether the vault's opening is still on,
-//! and whether the log is erased. The service's verdict on an entry (§6.4) and a member's (§6.5) are the same checks
+//! generation's commitment, every membership and invite the log ever listed, each membership's answer on assistants and
+//! so whether the cart is open, whether the vault's opening is still on, and whether the log is erased. The service's verdict on an entry (§6.4) and a member's (§6.5) are the same checks
 //! against that state: the service adds what only its clock and its store can tell, a member the secrets it holds.
 //! `open_log` is the fold with what its reader opens.
 
@@ -8,12 +8,13 @@ use crate::{
     Error,
     cart::{
         derive::GenerationKeys,
-        entry::{Actor, Entry, FORMAT_VERSION, Head, InviteKind, Keys, Kind},
+        entry::{Actor, Answer, Entry, FORMAT_VERSION, FORMAT_VERSION_3, Head, InviteKind, Keys, Kind},
         ids,
-        keys::{InviteKeys, MemberKeys},
+        keys::{AssistantKeys, InviteKeys, MemberKeys},
         slot::{self, EntrySecrets, Reader, SecretRefusal},
     },
     eddsa,
+    entry::DeviceKind,
     envelope::hash,
     keys::check_x25519_public,
 };
@@ -23,6 +24,9 @@ pub use crate::log::Moved;
 
 /// §10.1: memberships plus seated invites, expired ones included. The service's cap.
 pub const MAX_SEATS: usize = 32;
+/// §0: the most twice its memberships plus its seated invites may be in an open cart. The format's, not the service's
+/// cap, since every member derives the slots from it.
+pub const OPEN_CART_MAX: usize = 32;
 /// §10.1: the longest entry, in bytes. The service's cap.
 pub const MAX_ENTRY_LEN: usize = 4096;
 /// §6.4: how long a link lives at most, in milliseconds.
@@ -52,6 +56,18 @@ pub struct Removal {
     pub generation: u32,
 }
 
+/// What a membership said of assistants, by an entry of version 3 that may carry a yes: its genesis, its join, its
+/// answer or a re-key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Answered {
+    /// Its assistants' keys, or `None` for an answer of none.
+    pub assistants: Option<Keys>,
+    /// The index of the entry that said it.
+    pub from_index: u64,
+    /// The generation that entry started.
+    pub from_generation: u32,
+}
+
 /// A membership the log has listed, current or removed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Membership {
@@ -59,6 +75,9 @@ pub struct Membership {
     floor: u64,
     /// Never empty; oldest first.
     terms: Vec<Term>,
+    /// Oldest first: the last is its answer now. None in a log of version 2.
+    answers: Vec<Answered>,
+    assistants_id: [u8; 16],
     removed: Option<Removal>,
 }
 
@@ -85,6 +104,21 @@ impl Membership {
     /// Each signing key a re-key replaced, with the index of that re-key (§9.2).
     pub fn superseded(&self) -> impl Iterator<Item = (&[u8; 32], u64)> {
         self.terms.windows(2).map(|w| (&w[0].signing, w[1].from_index))
+    }
+
+    /// §4.3: the id of its assistants, which its own id fixes.
+    pub fn assistants_id(&self) -> &[u8; 16] {
+        &self.assistants_id
+    }
+
+    /// The assistants' keys its yes lists, or `None` where its answer is none. A removed membership keeps its last.
+    pub fn assistants(&self) -> Option<&Keys> {
+        self.answers.last()?.assistants.as_ref()
+    }
+
+    /// Every answer it has given, oldest first: the last is `assistants`.
+    pub fn answers(&self) -> &[Answered] {
+        &self.answers
     }
 
     pub fn removed(&self) -> Option<&Removal> {
@@ -157,6 +191,10 @@ pub struct State {
     founding: Option<[u8; 16]>,
     /// Every entry so far is genesis or an invite entry adding a crossover invite.
     opening: bool,
+    /// The log holds an entry of version 3, so every entry after is one.
+    version3: bool,
+    /// `open_in[g − 1]`: whether the cart was open after the entry that started generation `g`.
+    open_in: Vec<bool>,
     erased: bool,
 }
 
@@ -172,6 +210,8 @@ impl State {
             invites: BTreeMap::new(),
             founding: None,
             opening: true,
+            version3: false,
+            open_in: vec![],
             erased: false,
         }
     }
@@ -207,6 +247,20 @@ impl State {
     /// Whether a crossover invite can still be written (§6.4).
     pub fn opening(&self) -> bool {
         self.opening
+    }
+
+    /// §6.1: whether the log holds an entry of version 3, so that every entry from here on is one.
+    pub fn version3(&self) -> bool {
+        self.version3
+    }
+
+    /// §0: whether the cart takes assistants: every membership's answer is yes, and twice its memberships plus its
+    /// seated invites, expired ones included, is at most 32. **The one place the rule stands;** every caller asks it.
+    pub fn open(&self) -> bool {
+        let members = self.members().count();
+        members > 0
+            && self.members().all(|m| m.assistants().is_some())
+            && 2 * members + self.seated_invites().count() <= OPEN_CART_MAX
     }
 
     /// Every membership the log has listed, current or removed, in ascending id order.
@@ -260,26 +314,49 @@ impl State {
         m.terms.iter().rev().find(|t| t.from_generation <= generation).map(|t| &t.signing)
     }
 
-    /// The ids of the seats after `entry`: the memberships and seated invites, less the removed, plus the added,
-    /// ascending. They are its slot labels (§6.3).
-    pub fn seats_after(&self, entry: &Entry) -> Vec<[u8; 16]> {
-        self.seat_keys_after(&entry.head).into_keys().collect()
+    /// §5.2: the kind and the signing key of the author `id` names in `generation`, whose batches that key signs: a
+    /// membership's (`member_key_in`), or, for an assistants' id, the assistants' key listed after the entry that
+    /// started the generation, if the cart was open after that entry. Otherwise there is none.
+    pub fn author_in(&self, id: &[u8; 16], generation: u32) -> Option<(DeviceKind, &[u8; 32])> {
+        if let Some(key) = self.member_key_in(id, generation) {
+            return Some((DeviceKind::Full, key));
+        }
+        let at = (generation as usize).checked_sub(1)?;
+        if !*self.open_in.get(at)? {
+            return None;
+        }
+        let m = self.by_assistants_id(id)?;
+        if m.removed.is_some_and(|r| generation >= r.generation) {
+            return None;
+        }
+        let answered = m.answers.iter().rev().find(|a| a.from_generation <= generation)?;
+        answered.assistants.as_ref().map(|k| (DeviceKind::Assistant, &k.signing))
     }
 
-    /// Each seat after an entry with the head `head`, and the HPKE key the log lists for it then: where the entry's
-    /// slots are sealed.
-    pub(crate) fn seat_keys_after(&self, head: &Head) -> BTreeMap<[u8; 16], [u8; 32]> {
-        let mut seats: BTreeMap<[u8; 16], [u8; 32]> =
-            self.members().map(|m| (m.id, m.key().hpke)).chain(self.seated_invites().map(|i| (i.id, i.hpke))).collect();
-        for gone in head.removed_members.iter().chain(&head.removed_invites) {
-            seats.remove(gone);
+    fn by_assistants_id(&self, id: &[u8; 16]) -> Option<&Membership> {
+        self.memberships.values().find(|m| m.assistants_id == *id)
+    }
+
+    /// The ids of the seats after `entry`: the memberships and seated invites, less the removed, plus the added,
+    /// ascending. The service's cap counts these.
+    pub fn seats_after(&self, entry: &Entry) -> Vec<[u8; 16]> {
+        self.after(&entry.head).seats().into_keys().collect()
+    }
+
+    /// Each seat now, and the HPKE key the log lists for it.
+    fn seats(&self) -> BTreeMap<[u8; 16], [u8; 32]> {
+        self.members().map(|m| (m.id, m.key().hpke)).chain(self.seated_invites().map(|i| (i.id, i.hpke))).collect()
+    }
+
+    /// §6.3: each slot of an entry with the head `head`, by label, and the HPKE key it is sealed to: one per seat after
+    /// it, and where the cart is open after it, one per membership for its assistants, in one ascending run.
+    pub(crate) fn slot_keys_after(&self, head: &Head) -> BTreeMap<[u8; 16], [u8; 32]> {
+        let after = self.after(head);
+        let mut slots = after.seats();
+        if after.open() {
+            slots.extend(after.members().filter_map(|m| Some((m.assistants_id, m.assistants()?.hpke))));
         }
-        seats.extend(head.added_member.map(|k| (ids::member_id(&head.vault_id, &k.signing), k.hpke)));
-        seats.extend(head.added_invite.map(|i| (ids::invite_id(&head.vault_id, &i.signing), i.hpke)));
-        if let (Some(keys), Actor::Member(id)) = (head.new_keys, head.actor) {
-            seats.insert(id, keys.hpke);
-        }
-        seats
+        slots
     }
 
     /// §6.1's drop rules: the invites an entry of `kind`, by `actor`, removing `removed_members`, must remove, ascending.
@@ -292,7 +369,7 @@ impl State {
             self.seated_invites().filter(|i| rule(i)).map(|i| i.id).collect()
         };
         match kind {
-            Kind::Genesis | Kind::Invite => Some(vec![]),
+            Kind::Genesis | Kind::Invite | Kind::Answer => Some(vec![]),
             Kind::Join => Some(match actor {
                 Actor::Invite(id) => seated(&|i| i.id == id && i.uses_left == 1),
                 Actor::Member(_) => vec![],
@@ -316,19 +393,38 @@ impl State {
         self.memberships.values().any(|m| m.terms.iter().any(|t| t.signing == *key))
     }
 
-    /// Whether the log ever listed `key` as a signing key: a membership's or an invite's.
+    /// Whether the log ever listed `key` as a signing key: a membership's, its assistants' or an invite's.
     fn lists_key(&self, key: &[u8; 32]) -> bool {
-        self.lists_member_key(key) || self.invites.values().any(|i| i.signing == *key)
+        let answered = |a: &Answered| a.assistants.is_some_and(|k| k.signing == *key);
+        self.lists_member_key(key)
+            || self.invites.values().any(|i| i.signing == *key)
+            || self.memberships.values().any(|m| m.answers.iter().any(answered))
     }
 
     /// The state after an entry that has passed its checks. `bytes` are the entry's full bytes.
     pub(crate) fn apply(&self, entry: &Entry, bytes: &[u8]) -> State {
-        let mut next = self.clone();
-        let head = &entry.head;
+        let mut next = self.after(&entry.head);
         next.entries += 1;
         next.head_hash = hash(bytes);
+        if entry.is_erase() {
+            next.erased = true;
+            return next;
+        }
+        next.generation = entry.new_generation();
+        next.commitments.push(entry.head.commitment);
+        next.open_in.push(next.open());
+        next
+    }
+
+    /// The memberships and invites after an entry with the head `head`: what its slots, and whether the cart is open,
+    /// follow from. It adds nothing of the entry's own place in the log, which a writer does not yet have.
+    fn after(&self, head: &Head) -> State {
+        let mut next = self.clone();
+        // The generation that the keys it adds sign from: genesis's is 1, else the next. The erase adds none.
+        let started = if head.kind == Kind::Genesis { 1 } else { head.generation.saturating_add(1) };
         next.opening &=
             head.kind == Kind::Genesis || head.added_invite.is_some_and(|i| i.kind == InviteKind::Crossover);
+        next.version3 |= head.answer.is_some();
 
         for id in &head.removed_members {
             if let Some(m) = next.memberships.get_mut(id) {
@@ -347,23 +443,28 @@ impl State {
                 i.death = Some(death);
             }
         }
-        if entry.is_erase() {
-            next.erased = true;
-            return next;
-        }
-
-        next.generation = entry.new_generation();
-        next.commitments.push(head.commitment);
-        let term = |k: Keys| Term {
-            signing: k.signing,
-            hpke: k.hpke,
+        let term =
+            |k: Keys| Term { signing: k.signing, hpke: k.hpke, from_index: head.index, from_generation: started };
+        let answered = |a: Answer| Answered {
+            assistants: match a {
+                Answer::Yes(keys) => Some(keys),
+                Answer::No => None,
+            },
             from_index: head.index,
-            from_generation: entry.new_generation(),
+            from_generation: started,
         };
         if let Some(keys) = head.added_member {
             let id = ids::member_id(&head.vault_id, &keys.signing);
             next.founding.get_or_insert(id);
-            next.memberships.insert(id, Membership { id, floor: head.floor, terms: vec![term(keys)], removed: None });
+            let membership = Membership {
+                id,
+                floor: head.floor,
+                terms: vec![term(keys)],
+                answers: head.answer.map(answered).into_iter().collect(),
+                assistants_id: ids::assistants_id(&head.vault_id, &id),
+                removed: None,
+            };
+            next.memberships.insert(id, membership);
         }
         if let Some(i) = head.added_invite {
             let id = ids::invite_id(&head.vault_id, &i.signing);
@@ -388,6 +489,12 @@ impl State {
             && let Some(m) = next.memberships.get_mut(&id)
         {
             m.terms.push(term(keys));
+        }
+        if let (Kind::Answer | Kind::Rekey, Actor::Member(id)) = (head.kind, head.actor)
+            && let Some(m) = next.memberships.get_mut(&id)
+            && let Some(answer) = head.answer
+        {
+            m.answers.push(answered(answer));
         }
         next
     }
@@ -420,6 +527,11 @@ impl State {
                 let listed = self.lists_member_key(keys.signing_public());
                 return if listed { Ok(()) } else { Err(unanchored_at(entries.len())) };
             }
+            Anchor::Assistant { member_id, keys } => {
+                let lists = |a: &Answered| a.assistants.is_some_and(|k| k.signing == *keys.signing_public());
+                let listed = self.memberships.get(member_id).is_some_and(|m| m.answers.iter().any(lists));
+                return if listed { Ok(()) } else { Err(unanchored_at(entries.len())) };
+            }
             Anchor::Applied { index, hash } | Anchor::Invite { index, hash, .. } | Anchor::Mark { index, hash, .. } => {
                 (*index, hash)
             }
@@ -435,7 +547,7 @@ impl State {
             self.invites.get(&id).is_some_and(|i| i.death.is_none())
         };
         let holds = match anchor {
-            Anchor::Own { .. } | Anchor::Applied { .. } => true,
+            Anchor::Own { .. } | Anchor::Assistant { .. } | Anchor::Applied { .. } => true,
             Anchor::Invite { keys, .. } => {
                 let added = Entry::parse(held).ok().and_then(|e| e.head.added_invite);
                 added.is_some_and(|i| i.signing == *keys.signing_public()) && seated(keys)
@@ -454,6 +566,10 @@ pub enum Anchor<'a> {
     /// removed (§6.5): the anchor of a device that holds no entry. Every entry that lists a membership's key carries
     /// that key's signature or proof, so such a log is one the account signed into.
     Own { keys: &'a MemberKeys },
+    /// An assistant's (§6.5): the member id in its private vault's record, which the log lists with the assistants' key
+    /// it derives, under any root it has had. The id fixes the membership's first key, each key signs the entry that
+    /// replaces it, and the key then current signs the entry that lists the assistants'.
+    Assistant { member_id: [u8; 16], keys: &'a AssistantKeys },
     /// A joiner's, from its link or QR code (§7.4, §7.5): the log holds this hash at this index, that entry adds this
     /// invite's key, and the invite is a seat at the head.
     Invite { index: u64, hash: [u8; 32], keys: &'a InviteKeys },
@@ -548,6 +664,8 @@ pub enum Forbidden {
     DropRules,
     /// A re-key's floor is not its actor's.
     RekeyFloor,
+    /// A re-key that says yes where its actor's answer is none, or none where it is yes.
+    RekeyAnswer,
     /// More than 32 seats after the entry.
     CartFull,
 }
@@ -570,6 +688,8 @@ impl Forbidden {
 pub enum Invalid {
     /// §6.2's layout, or a version or kind the service does not know.
     Malformed(Error),
+    /// §6.1: version 2 after the log's first entry of version 3, or a first entry of version 3 that carries no yes.
+    VersionNotExpected,
     VaultMismatch,
     /// Genesis whose vault id is not the one its added key derives (§4.4).
     VaultIdNotDerived,
@@ -622,8 +742,9 @@ pub fn service_verdict(
         if state.erased {
             return Err(Reject::Erased);
         }
-        // The index and `prev` sit at fixed offsets of a format-2 entry, so `409` can come before the rest is read.
-        if bytes.first() == Some(&FORMAT_VERSION) && bytes.len() >= 58 {
+        // The index and `prev` sit at fixed offsets of an entry of either version, so `409` can come before the rest is
+        // read.
+        if matches!(bytes.first(), Some(&FORMAT_VERSION | &FORMAT_VERSION_3)) && bytes.len() >= 58 {
             let index = u64::from_be_bytes(bytes[18..26].try_into().expect("8 bytes"));
             moved(state, index, &bytes[26..58])?;
         }
@@ -749,10 +870,16 @@ fn authority_checks(state: &State, entry: &Entry, service: Option<&Service>) -> 
             }
         }
         Kind::Rekey => {
-            if matches!(head.actor, Actor::Member(id) if actor(&id).is_some_and(|m| m.floor != head.floor)) {
+            let Actor::Member(id) = head.actor else { unreachable!("the parser: a re-key is by a membership") };
+            if actor(&id).is_some_and(|m| m.floor != head.floor) {
                 return Err(Forbidden::RekeyFloor);
             }
+            if actor(&id).is_some_and(|m| m.assistants().is_some() != head.yes().is_some()) {
+                return Err(Forbidden::RekeyAnswer);
+            }
         }
+        // Its actor, a current membership, is the whole of its authority.
+        Kind::Answer => {}
         Kind::Rotate => {
             if head.removed_invites.iter().any(|id| state.invites.get(id).is_none_or(|i| i.death.is_some())) {
                 return Err(Forbidden::RemovedNotInvite);
@@ -806,12 +933,29 @@ fn layout_and_key_checks(state: &State, entry: &Entry, service: Option<&Service>
         }
     }
 
+    // §6.1: version 2 until the first entry of version 3, which carries a yes, and 3 from then on.
+    let expected = match head.answer {
+        None => !state.version3,
+        Some(_) => state.version3 || head.yes().is_some(),
+    };
+    if !expected {
+        return Err(Invalid::VersionNotExpected);
+    }
+
     let invite = head.added_invite.map(|i| Keys { signing: i.signing, hpke: i.hpke });
     for keys in head.added_member.iter().chain(&invite).chain(&head.new_keys) {
         eddsa::check_public_key(&keys.signing).map_err(|_| Invalid::SigningKeyInvalid)?;
         check_x25519_public(&keys.hpke).map_err(|_| Invalid::HpkeKeyInvalid)?;
         // A re-key adds no id; its key is new all the same, so it can never return to an old one.
         if state.lists_key(&keys.signing) {
+            return Err(Invalid::KeyListed);
+        }
+    }
+    if let Some(yes) = head.yes() {
+        eddsa::check_public_key(&yes.signing).map_err(|_| Invalid::SigningKeyInvalid)?;
+        check_x25519_public(&yes.hpke).map_err(|_| Invalid::HpkeKeyInvalid)?;
+        let mut added = head.added_member.iter().chain(&head.new_keys);
+        if added.any(|k| k.signing == yes.signing) || state.lists_key(&yes.signing) && !relisting(state, head, yes) {
             return Err(Invalid::KeyListed);
         }
     }
@@ -822,13 +966,23 @@ fn layout_and_key_checks(state: &State, entry: &Entry, service: Option<&Service>
         return Err(Invalid::KeyListed);
     }
 
-    if entry.slots.iter().map(|s| s.label).ne(state.seats_after(entry)) {
+    if entry.slots.iter().map(|s| s.label).ne(state.slot_keys_after(head).into_keys()) {
         return Err(Invalid::SlotLabels);
     }
     if service.is_some() {
         check_size(entry)?;
     }
     Ok(())
+}
+
+/// §6.4's one exception to *never listed*: an answer may list again the assistants' key its own membership has listed
+/// since it joined or was last re-keyed.
+fn relisting(state: &State, head: &Head, yes: &Keys) -> bool {
+    let Actor::Member(id) = head.actor else { return false };
+    let Some(m) = state.memberships.get(&id).filter(|_| head.kind == Kind::Answer) else { return false };
+    let since = m.key().from_index;
+    let mut theirs = m.answers.iter().filter(|a| a.from_index >= since).filter_map(|a| a.assistants);
+    theirs.any(|k| k.signing == yes.signing)
 }
 
 /// Every check of §6.4 a writer can make of its own entry before it is posted: a member's (§6.5), and the two caps the
@@ -881,7 +1035,11 @@ fn open_secrets(
     entry: &Entry,
     reader: &Reader,
 ) -> Result<Option<EntrySecrets>, SecretRefusal> {
-    if after.membership(&reader.label).is_some_and(|m| m.key().hpke != reader.hpke_public) {
+    let listed = match after.membership(&reader.label) {
+        Some(m) => Some(m.key().hpke),
+        None => after.by_assistants_id(&reader.label).and_then(|m| m.assistants()).map(|k| k.hpke),
+    };
+    if listed.is_some_and(|hpke| hpke != reader.hpke_public) {
         return Ok(None);
     }
     // The commitment of the generation the entry closes, which its previous secret must reproduce.
@@ -959,9 +1117,10 @@ pub enum OpenStop {
     Secret { at: usize, refusal: SecretRefusal },
 }
 
-/// The one read of what a log gives a holder of a key: a membership by the key the log lists for it now, or an invite.
-/// It is `State::fold`'s checks and anchor, with what the reader opens along the way, and then §4.2's walk back from the
-/// lowest generation it holds, which reaches every generation below. An entry the reader holds no slot in is passed, as
+/// The one read of what a log gives a holder of a key: a membership by the key the log lists for it now, its
+/// assistants by theirs, or an invite. It is `State::fold`'s checks and anchor, with what the reader opens along the way,
+/// and then §4.2's walk back from the highest generation it holds, which reaches every generation below: an assistant
+/// holds none of those a closed cart passed, and reads them once the cart is open again. An entry the reader holds no slot in is passed, as
 /// one before a join or after a removal, or one before the reader's membership was re-keyed to its key. **A slot or
 /// previous secret that fails to open or to reproduce its commitment stops the read at its entry.**
 ///
@@ -983,8 +1142,8 @@ pub fn open_log(vault_id: [u8; 16], entries: &[&[u8]], anchor: &Anchor, reader: 
     }
     state.hold(entries, anchor).map_err(OpenStop::Log)?;
 
-    if let Some(lowest) = keys.values().next().cloned() {
-        let below = slot::walk_back(&lowest, &parsed, &state.commitments)
+    if let Some(highest) = keys.values().next_back().cloned() {
+        let below = slot::walk_back(&highest, &parsed, &state.commitments)
             .map_err(|(at, refusal)| OpenStop::Secret { at, refusal })?;
         keys.extend(below.into_iter().map(|k| (k.generation(), k)));
     }

@@ -271,7 +271,7 @@ fn envelope_vectors() -> Value {
     let ok = f.lookup();
 
     let mut b = good.clone();
-    b[0] = 3;
+    b[0] = 4;
     v.push(broken(
         "hold: a format version this build does not know",
         b,

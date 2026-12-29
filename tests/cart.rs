@@ -228,6 +228,7 @@ fn entry_of(kind: Kind, slots: u8, removed_members: u8, removed_invites: u8) -> 
         added_member: matches!(kind, Kind::Genesis | Kind::Join).then_some(keys),
         added_invite: (kind == Kind::Invite).then_some(invite),
         new_keys: (kind == Kind::Rekey).then_some(keys),
+        answer: None,
         removed_members: ids(removed_members),
         removed_invites: ids(removed_invites),
     };

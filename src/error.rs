@@ -206,6 +206,8 @@ pub enum Error {
     EntryRemovedOrder,
     /// `CART.md` §6.3: slot labels not strictly ascending.
     EntrySlotOrder,
+    /// `CART.md` §6.2: an answer byte that is neither `0` nor `1`.
+    EntryAnswerUnknown,
     /// `CART.md` §6.2: a field that must be zero is not.
     EntryFieldNotZero,
     /// `CART.md` §6.2: a genesis whose generation is not 1.

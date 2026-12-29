@@ -11,7 +11,7 @@ use crate::{
         derive::{GenerationKeys, previous_secret_key, slot_info},
         entry::{Entry, SEALED_SECRET_LEN, Slot},
         ids,
-        keys::{InviteKeys, MemberKeys},
+        keys::{AssistantKeys, InviteKeys, MemberKeys},
     },
     hpke_seal,
 };
@@ -26,7 +26,7 @@ pub(crate) struct Recipient {
     pub(crate) pk: [u8; 32],
 }
 
-/// §6.3: one slot per seat after the entry, in strictly ascending label order, each an HPKE base-mode seal of `secret`
+/// §6.3: one slot per recipient (the seats after the entry, and in an open cart their assistants), in strictly ascending label order, each an HPKE base-mode seal of `secret`
 /// with the entry's `head` as associated data. Refuses a label twice and more than a `u8` can count. Draws one 32-byte
 /// ephemeral seed per slot, in label order.
 pub(crate) fn seal_slots(
@@ -96,6 +96,13 @@ impl Reader {
     /// key's.
     pub fn member(membership_id: [u8; 16], keys: &MemberKeys) -> Reader {
         Reader { label: membership_id, hpke_secret: keys.0.hpke_secret, hpke_public: keys.0.hpke_public, held: None }
+    }
+
+    /// An assistant reading with its member's assistants' keys, under their id, which the membership's id gives. It has
+    /// a slot only in an entry that leaves the cart open, and reads the other generations by walking back.
+    pub fn assistant(vault_id: &[u8; 16], membership_id: &[u8; 16], keys: &AssistantKeys) -> Reader {
+        let label = ids::assistants_id(vault_id, membership_id);
+        Reader { label, hpke_secret: keys.0.hpke_secret, hpke_public: keys.0.hpke_public, held: None }
     }
 
     /// An invite reading with its keys, whose id its signing key and the vault give.

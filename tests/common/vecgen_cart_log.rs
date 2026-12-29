@@ -189,6 +189,7 @@ impl CartLog {
             added_member: change.add_member,
             added_invite: change.add_invite,
             new_keys: change.new_keys,
+            answer: None,
             removed_members: change.removed_members,
             removed_invites: change.removed_invites,
         };
@@ -539,7 +540,7 @@ fn parse_vectors() -> Value {
     const COMMITMENT: usize = 87;
 
     refused("a version-1 entry", v1, "EntryUnknownVersion");
-    refused("a version this build does not know", patched(&genesis, 0, 3), "EntryUnknownVersion");
+    refused("a version this build does not know", patched(&genesis, 0, 4), "EntryUnknownVersion");
     refused("kind 0", patched(&genesis, KIND, 0), "EntryUnknownKind");
     refused("kind 8", patched(&genesis, KIND, 8), "EntryUnknownKind");
     refused("no bytes", vec![], "EntryTruncated");

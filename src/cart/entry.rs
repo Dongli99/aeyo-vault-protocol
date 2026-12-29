@@ -1,4 +1,4 @@
-//! §6.2: a membership-log entry of format 2, its layout, its hash, and the bytes its actor and its proof sign. This
+//! §6.2: a membership-log entry of format 2, of version 2 or version 3, its layout, its hash, and the bytes its actor and its proof sign. This
 //! module only encodes, decodes and verifies under a key given: what may be written, and what a reader accepts of a
 //! log, is the log's. The parser refuses what is malformed for every reader, and nothing that needs the log's state:
 //! the seats, the caps, who the actor may be.
@@ -17,6 +17,8 @@ use crate::{
 pub use crate::entry::Slot;
 
 pub const FORMAT_VERSION: u8 = 2;
+/// §6.1: the version of every entry from a log's first yes on. Its head has one field more, the answer.
+pub const FORMAT_VERSION_3: u8 = 3;
 pub const SEALED_SECRET_LEN: usize = 48;
 
 const SIGNATURE_LABEL: &[u8] = b"aeyo-cart/2 log";
@@ -33,6 +35,8 @@ pub enum Kind {
     Leave,
     Remove,
     Rekey,
+    /// A membership's own answer on assistants. Version 3 alone has it.
+    Answer,
 }
 
 impl Kind {
@@ -45,13 +49,27 @@ impl Kind {
             Kind::Leave => 5,
             Kind::Remove => 6,
             Kind::Rekey => 7,
+            Kind::Answer => 8,
         }
     }
 
-    fn from_code(code: u8) -> Option<Kind> {
-        use Kind::{Genesis, Invite, Join, Leave, Rekey, Remove, Rotate};
-        [Genesis, Invite, Join, Rotate, Leave, Remove, Rekey].into_iter().find(|k| k.code() == code)
+    /// The kind `code` names in an entry of `version3` or not: an answer is version 3's alone, so in version 2 its code
+    /// is one the version does not know.
+    fn from_code(code: u8, version3: bool) -> Option<Kind> {
+        use Kind::{Answer, Genesis, Invite, Join, Leave, Rekey, Remove, Rotate};
+        [Genesis, Invite, Join, Rotate, Leave, Remove, Rekey, Answer]
+            .into_iter()
+            .find(|k| k.code() == code && (version3 || *k != Answer))
     }
+}
+
+/// §6.2's answer field, which version 3 alone has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// `0`: none, and every entry of version 3 of a kind that carries no yes.
+    No,
+    /// `1`: a yes, with the membership's assistants' keys (§4.3).
+    Yes(Keys),
 }
 
 /// Who wrote an entry: a membership, or, in a join only, an invite.
@@ -130,6 +148,8 @@ pub struct Head {
     pub added_member: Option<Keys>,
     pub added_invite: Option<Invite>,
     pub new_keys: Option<Keys>,
+    /// The answer field, and so the version: `None` in an entry of version 2, which has no field.
+    pub answer: Option<Answer>,
     /// Strictly ascending. At most 255 can be encoded.
     pub removed_members: Vec<[u8; 16]>,
     /// Strictly ascending. At most 255 can be encoded.
@@ -152,8 +172,21 @@ fn push_ids(out: &mut Vec<u8>, ids: &[[u8; 16]]) {
 }
 
 impl Head {
+    /// The entry's format version: 3 where it has an answer field.
+    pub fn version(&self) -> u8 {
+        if self.answer.is_some() { FORMAT_VERSION_3 } else { FORMAT_VERSION }
+    }
+
+    /// The assistants' keys its yes lists.
+    pub fn yes(&self) -> Option<&Keys> {
+        match &self.answer {
+            Some(Answer::Yes(keys)) => Some(keys),
+            _ => None,
+        }
+    }
+
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = vec![FORMAT_VERSION, self.kind.code()];
+        let mut out = vec![self.version(), self.kind.code()];
         out.extend_from_slice(&self.vault_id);
         out.extend_from_slice(&self.index.to_be_bytes());
         out.extend_from_slice(&self.prev);
@@ -172,6 +205,11 @@ impl Head {
             out.extend_from_slice(&i.snapshot);
         }
         push_keys(&mut out, &self.new_keys);
+        match &self.answer {
+            None => {}
+            Some(Answer::No) => out.push(0),
+            Some(Answer::Yes(keys)) => push_keys(&mut out, &Some(*keys)),
+        }
         push_ids(&mut out, &self.removed_members);
         push_ids(&mut out, &self.removed_invites);
         out
@@ -212,6 +250,16 @@ fn read_ids(c: &mut Cursor, count: u8) -> Result<Vec<[u8; 16]>, Error> {
     Ok(ids)
 }
 
+/// §6.2: a yes is allowed in a genesis, a join, an answer and a re-key, and the field is `0` in every other kind.
+fn read_answer(c: &mut Cursor, kind: Kind) -> Result<Answer, Error> {
+    match c.u8()? {
+        0 => Ok(Answer::No),
+        1 if matches!(kind, Kind::Genesis | Kind::Join | Kind::Answer | Kind::Rekey) => Ok(Answer::Yes(read_keys(c)?)),
+        1 => Err(Error::EntryFieldNotZero),
+        _ => Err(Error::EntryAnswerUnknown),
+    }
+}
+
 fn read_invite(c: &mut Cursor) -> Result<Invite, Error> {
     let kind = InviteKind::from_code(c.u8()?).ok_or(Error::EntryInviteKind)?;
     let not_after = c.u64()?;
@@ -232,10 +280,12 @@ impl Entry {
     /// over (§6.2).
     pub fn parse(bytes: &[u8]) -> Result<Entry, Error> {
         let mut c = Cursor::new(bytes, Error::EntryTruncated);
-        if c.u8()? != FORMAT_VERSION {
-            return Err(Error::EntryUnknownVersion);
-        }
-        let kind = Kind::from_code(c.u8()?).ok_or(Error::EntryUnknownKind)?;
+        let version3 = match c.u8()? {
+            FORMAT_VERSION => false,
+            FORMAT_VERSION_3 => true,
+            _ => return Err(Error::EntryUnknownVersion),
+        };
+        let kind = Kind::from_code(c.u8()?, version3).ok_or(Error::EntryUnknownKind)?;
         let (vault_id, index, prev, generation) = (c.array()?, c.u64()?, c.array()?, c.u32()?);
         let actor = match (c.u8()?, c.array()?) {
             (1, id) => Actor::Member(id),
@@ -247,7 +297,7 @@ impl Entry {
         }
         let floor = c.u64()?;
         let commitment = c.array()?;
-        let zero_floor = matches!(kind, Kind::Genesis | Kind::Rotate | Kind::Leave | Kind::Remove);
+        let zero_floor = matches!(kind, Kind::Genesis | Kind::Rotate | Kind::Leave | Kind::Remove | Kind::Answer);
         if zero_floor && floor != 0 || kind == Kind::Genesis && (index != 0 || prev != ZEROS_32) {
             return Err(Error::EntryFieldNotZero);
         }
@@ -264,6 +314,7 @@ impl Entry {
         let new_keys = one_or_none(&mut c, kind == Kind::Rekey, Error::EntryNewKeyCount)?
             .then(|| read_keys(&mut c))
             .transpose()?;
+        let answer = if version3 { Some(read_answer(&mut c, kind)?) } else { None };
 
         let count = c.u8()?;
         let allowed = match kind {
@@ -277,7 +328,7 @@ impl Entry {
         let removed_members = read_ids(&mut c, count)?;
         let count = c.u8()?;
         let allowed = match kind {
-            Kind::Genesis | Kind::Invite => count == 0,
+            Kind::Genesis | Kind::Invite | Kind::Answer => count == 0,
             Kind::Join => count <= 1,
             _ => true,
         };
@@ -290,7 +341,8 @@ impl Entry {
         // A leave with no slot is the erase: the only entry that seats nobody.
         let erase = kind == Kind::Leave && count == 0;
         let allowed = match kind {
-            Kind::Genesis => count == 1,
+            // One seat, and where it says yes the cart is open, so its assistants have the other slot (§6.3).
+            Kind::Genesis => count == 1 + u8::from(matches!(answer, Some(Answer::Yes(_)))),
             Kind::Leave => true,
             _ => count >= 1,
         };
@@ -325,6 +377,7 @@ impl Entry {
             added_member,
             added_invite,
             new_keys,
+            answer,
             removed_members,
             removed_invites,
         };

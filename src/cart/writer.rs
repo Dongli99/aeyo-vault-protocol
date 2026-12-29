@@ -6,10 +6,14 @@
 //! `write` signs and proves itself and returns a `Written`. Format 1's writer returns a `Draft` for a platform key to
 //! sign.
 //!
-//! **A secret is wrapped to checked keys only** (§6.3). Each slot goes to a seat's HPKE key as the log lists it after
-//! the entry: for the seats the entry adds, and a re-key's successor, that is the key the plan's own `MemberKeys` or
-//! `InviteSecret` gives. No function here takes a recipient's key as bytes. The actor is found by its signing key in the
+//! **A secret is wrapped to checked keys only** (§6.3). Each slot goes to a seat's HPKE key, or to a membership's
+//! assistants', as the log lists it after the entry: for the seats the entry adds, a re-key's successor and a yes's
+//! assistants, that is the key the plan's own `MemberKeys`, `AssistantKeys` or `InviteSecret` gives. No function here takes a recipient's key as bytes. The actor is found by its signing key in the
 //! state, and a key the log does not list is refused before anything is drawn.
+//!
+//! **An entry's version is the writer's own** (§6.1): 2 until the log's first yes, and 3 from then on. A genesis, a
+//! join and an answer say yes where their plan gives the assistants' keys; a re-key says yes where its actor's answer is
+//! yes, and lists the keys its plan gives.
 //!
 //! **Every call draws afresh,** `G_new`, then each slot's HPKE seed in ascending label order, so an entry signed again
 //! after a `409` shares nothing with the attempt before it; an erase draws nothing. `s` is not drawn here: the invite's
@@ -19,16 +23,16 @@ use crate::{
     Error,
     cart::{
         derive::GenerationKeys,
-        entry::{Actor, Entry, Head, Invite, InviteKind, Keys, Kind},
+        entry::{Actor, Answer, Entry, Head, Invite, InviteKind, Keys, Kind},
         ids,
-        keys::{InviteKeys, InviteSecret, MemberKeys},
+        keys::{AssistantKeys, InviteKeys, InviteSecret, MemberKeys},
         log::{self, Death, Forbidden, Invalid, Moved, Reject, State},
         slot::{self, Recipient},
     },
 };
 use rand_core::CryptoRng;
 
-/// What an entry does: one of §6.1's seven kinds, with what each takes. A leave that is the last membership's is written
+/// What an entry does: one of §6.1's eight kinds, with what each takes. A leave that is the last membership's is written
 /// as the erase (§7.8), which has no plan of its own. `generation` is the keys of the current generation, which every
 /// entry but genesis seals as the previous secret. Which invites a leave, a remove, a re-key and a join remove is
 /// §6.1's table's, and no plan names them.
@@ -37,6 +41,8 @@ pub enum Plan<'a> {
     /// A vault's first entry, by its founding membership. Takes no state.
     Genesis {
         founder: &'a MemberKeys,
+        /// Its assistants' keys, from the root `founder` comes from, for a yes; `None` for none.
+        assistants: Option<&'a AssistantKeys>,
     },
     Invite {
         actor: &'a MemberKeys,
@@ -57,6 +63,9 @@ pub enum Plan<'a> {
         invite: &'a InviteKeys,
         member: &'a MemberKeys,
         generation: &'a GenerationKeys,
+        /// The joiner's assistants' keys, from the root `member` comes from, for a yes; `None` for none, which closes
+        /// an open cart.
+        assistants: Option<&'a AssistantKeys>,
     },
     /// Removes the invites named, any number including none, each one seated.
     Rotate {
@@ -79,6 +88,15 @@ pub enum Plan<'a> {
         actor: &'a MemberKeys,
         successor: &'a MemberKeys,
         generation: &'a GenerationKeys,
+        /// The assistants' keys from the new root, which the entry lists where the actor's answer is yes. Every account
+        /// derives them, whether it has an assistant or not.
+        assistants: Option<&'a AssistantKeys>,
+    },
+    /// A membership's own answer: a yes with its assistants' keys, or none with `None`.
+    Answer {
+        actor: &'a MemberKeys,
+        generation: &'a GenerationKeys,
+        assistants: Option<&'a AssistantKeys>,
     },
 }
 
@@ -92,6 +110,7 @@ impl Plan<'_> {
             Plan::Leave { .. } => Kind::Leave,
             Plan::Remove { .. } => Kind::Remove,
             Plan::Rekey { .. } => Kind::Rekey,
+            Plan::Answer { .. } => Kind::Answer,
         }
     }
 
@@ -103,7 +122,8 @@ impl Plan<'_> {
             | Plan::Rotate { generation, .. }
             | Plan::Leave { generation, .. }
             | Plan::Remove { generation, .. }
-            | Plan::Rekey { generation, .. } => Some(generation),
+            | Plan::Rekey { generation, .. }
+            | Plan::Answer { generation, .. } => Some(generation),
         }
     }
 }
@@ -174,6 +194,28 @@ fn keys_of(keys: &MemberKeys) -> Keys {
     Keys { signing: *keys.signing_public(), hpke: *keys.hpke_public() }
 }
 
+/// §6.1, §7.10: the answer field of the entry `plan` writes by `actor`, or `None` for an entry of version 2. An answer
+/// is version 3's alone, so it is written in version 3 whatever it says, and refused where it says none on a log that
+/// has no yes.
+fn answer_of(state: &State, plan: &Plan, actor: Actor) -> Option<Answer> {
+    let yes = match *plan {
+        Plan::Genesis { assistants, .. } | Plan::Join { assistants, .. } | Plan::Answer { assistants, .. } => {
+            assistants
+        }
+        // The answer as it stands.
+        Plan::Rekey { assistants, .. } => {
+            let Actor::Member(id) = actor else { unreachable!("a re-key is by a membership") };
+            assistants.filter(|_| state.membership(&id).is_some_and(|m| m.assistants().is_some()))
+        }
+        _ => None,
+    };
+    let version3 = state.version3() || yes.is_some() || plan.kind() == Kind::Answer;
+    version3.then(|| match yes {
+        Some(keys) => Answer::Yes(Keys { signing: *keys.signing_public(), hpke: *keys.hpke_public() }),
+        None => Answer::No,
+    })
+}
+
 /// Ascending and each once, as an entry carries them.
 fn ascending(ids: &[[u8; 16]]) -> Vec<[u8; 16]> {
     let mut ids = ids.to_vec();
@@ -192,7 +234,7 @@ pub fn write(state: Option<&State>, plan: &Plan, rng: &mut impl CryptoRng) -> Re
         // As the service answers a second genesis (§6.4).
         (Some(_), Plan::Genesis { .. }) => return Err(Refusal::Service(Reject::Moved(Moved::IndexNotNext))),
         (Some(state), _) => state,
-        (None, Plan::Genesis { founder }) => {
+        (None, Plan::Genesis { founder, .. }) => {
             empty = State::new(ids::vault_id(founder.signing_public()));
             &empty
         }
@@ -213,11 +255,12 @@ pub fn write(state: Option<&State>, plan: &Plan, rng: &mut impl CryptoRng) -> Re
         added_member: None,
         added_invite: None,
         new_keys: None,
+        answer: None,
         removed_members: vec![],
         removed_invites: vec![],
     };
     match *plan {
-        Plan::Genesis { founder } => {
+        Plan::Genesis { founder, .. } => {
             head.actor = Actor::Member(ids::member_id(&vault_id, founder.signing_public()));
             head.added_member = Some(keys_of(founder));
         }
@@ -251,7 +294,9 @@ pub fn write(state: Option<&State>, plan: &Plan, rng: &mut impl CryptoRng) -> Re
             head.floor = state.membership(&id).expect("found above").floor();
             head.new_keys = Some(keys_of(successor));
         }
+        Plan::Answer { actor, .. } => head.actor = Actor::Member(member_of(state, actor)?),
     }
+    head.answer = answer_of(state, plan, head.actor);
     if let Some(keys) = plan.generation()
         && state.commitments().last() != Some(keys.commit())
     {
@@ -264,7 +309,7 @@ pub fn write(state: Option<&State>, plan: &Plan, rng: &mut impl CryptoRng) -> Re
         return Err(Refusal::Writer(Error::EntryRemovedTooMany));
     }
 
-    let seats = state.seat_keys_after(&head);
+    let seats = state.slot_keys_after(&head);
     let mut entry = Entry { head, slots: vec![], previous_secret: None, proof: None, signature: [0; 64] };
     // With no seat left, the leave is the erase (§7.8): no slot, commitment or previous secret.
     let keys = if seats.is_empty() {
@@ -290,11 +335,12 @@ pub fn write(state: Option<&State>, plan: &Plan, rng: &mut impl CryptoRng) -> Re
     };
 
     match *plan {
-        Plan::Genesis { founder: key }
+        Plan::Genesis { founder: key, .. }
         | Plan::Invite { actor: key, .. }
         | Plan::Rotate { actor: key, .. }
         | Plan::Leave { actor: key, .. }
-        | Plan::Remove { actor: key, .. } => entry.sign_member(key),
+        | Plan::Remove { actor: key, .. }
+        | Plan::Answer { actor: key, .. } => entry.sign_member(key),
         Plan::Join { invite, member, .. } => {
             entry.prove(member);
             entry.sign_invite(invite);

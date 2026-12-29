@@ -154,13 +154,13 @@ pub fn what_a_device_writes_and_reads(
     };
     let plans = [
         invited,
-        Plan::Join { invite, member, generation },
+        Plan::Join { invite, member, generation, assistants: None },
         Plan::Rotate { actor: member, generation, invites: &rules::expired_invites(state, 0) },
         Plan::Leave { actor: member, generation },
         Plan::Remove { actor: member, generation, members: &rules::removal_set(state, &id, &[id]) },
-        Plan::Rekey { actor: member, successor, generation },
+        Plan::Rekey { actor: member, successor, generation, assistants: None },
     ];
-    let _genesis: Result<Written, Refusal> = writer::write(None, &Plan::Genesis { founder: member }, rng);
+    let _genesis: Result<Written, Refusal> = writer::write(None, &Plan::Genesis { founder: member, assistants: None }, rng);
     for plan in &plans {
         if let Ok(written) = writer::write(Some(state), plan, rng) {
             let _held = (written.bytes(), written.state(), written.keys(), rules::rotation_due(written.entry()));
@@ -297,9 +297,9 @@ const CLOSED: &[(&str, &str, &str)] = &[
     ("the cart's walk back", "pub fn f() { let _ = aeyo_vault::cart::slot::walk_back; }", "walk_back"),
     ("the cart writer's self-check", "pub fn f() { let _ = aeyo_vault::cart::log::writer_verdict; }", "writer_verdict"),
     (
-        "a cart State's seat keys",
-        "pub fn f() { let _ = aeyo_vault::cart::log::State::seat_keys_after; }",
-        "seat_keys_after",
+        "a cart State's slot keys",
+        "pub fn f() { let _ = aeyo_vault::cart::log::State::slot_keys_after; }",
+        "slot_keys_after",
     ),
     (
         "a cart Reader emptied of its held keys",

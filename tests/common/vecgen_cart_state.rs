@@ -1048,7 +1048,7 @@ fn secret_and_removal_cases(v: &mut Verdicts) {
     v.member_case("a previous secret that does not open", Posted::new(MAIN, 3, &e), a(), "PreviousSecretDoesNotOpen");
 
     // What a member does not know: apply nothing past the last entry understood.
-    for (name, at, byte) in [("a version this build does not know", 0, 3), ("a kind this build does not know", 1, 8)] {
+    for (name, at, byte) in [("a version this build does not know", 0, 4), ("a kind this build does not know", 1, 8)] {
         let mut bytes = entry(3).encode();
         bytes[at] = byte;
         let mut p = Posted::new(MAIN, 3, &entry(3));
@@ -1103,6 +1103,7 @@ enum Held<'a> {
 fn anchor_json(a: &Anchor, held: Held) -> Value {
     let (kind, index, hash) = match a {
         Anchor::Own { .. } => ("own", None, None),
+        Anchor::Assistant { .. } => unreachable!("no anchor vector of version 2 is an assistant's"),
         Anchor::Applied { index, hash } => ("applied", Some(index), Some(hash)),
         Anchor::Invite { index, hash, .. } => ("invite", Some(index), Some(hash)),
         Anchor::Mark { index, hash, .. } => ("mark", Some(index), Some(hash)),

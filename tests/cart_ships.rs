@@ -22,7 +22,7 @@ fn a_shipping_build_shares_a_cart_joins_it_and_seals_a_batch_the_founder_opens()
     let founder = MemberKeys::derive(&JoinValue::for_share(&founder_root, &[2; 16]), &founder_root);
 
     // The share, and the invite with its link.
-    let genesis = writer::write(None, &Plan::Genesis { founder: &founder }, &mut rng).unwrap();
+    let genesis = writer::write(None, &Plan::Genesis { founder: &founder, assistants: None }, &mut rng).unwrap();
     let vault = *genesis.state().vault_id();
     let s = InviteSecret::draw(&mut rng);
     let plan = Plan::Invite {
@@ -52,7 +52,7 @@ fn a_shipping_build_shares_a_cart_joins_it_and_seals_a_batch_the_founder_opens()
     let root = AccountRoot::restore(&[4; 32]);
     let invite_id = ids::invite_id(&vault, invite.signing_public());
     let joiner = MemberKeys::derive(&JoinValue::for_invite(&root, &invite_id), &root);
-    let plan = Plan::Join { invite: &invite, member: &joiner, generation };
+    let plan = Plan::Join { invite: &invite, member: &joiner, generation, assistants: None };
     let joined = writer::write(Some(opened.state()), &plan, &mut rng).unwrap();
     let joiner_id = ids::member_id(&vault, joiner.signing_public());
     let batch = Batch {
