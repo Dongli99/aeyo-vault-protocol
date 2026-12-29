@@ -228,7 +228,7 @@ const CLOSED: &[(&str, &str, &str)] = &[
     ),
     (
         "an AccountRoot from fields",
-        "pub fn f(a: aeyo_vault::cart::keys::AssistantRoot) { let _ = aeyo_vault::cart::keys::AccountRoot { root: [0; 32], assistants: a }; }",
+        "pub fn f(a: aeyo_vault::cart::keys::AssistantRoot) { let _ = aeyo_vault::cart::keys::AccountRoot { root: [0; 32], assistants: a, upper: true }; }",
         "private",
     ),
     ("the cart's test tools", "pub fn f() { let _ = aeyo_vault::vectors::cart::member_secrets; }", "vectors"),

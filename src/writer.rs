@@ -19,6 +19,7 @@ use crate::{
     log::{self, DeviceKind, Held, OpenLog, Party, Reject, State},
     pairing::{NewDevice, Qr},
     recovery::Derived,
+    rules,
     slot::{self, Recipient},
 };
 use rand_core::CryptoRng;
@@ -295,18 +296,12 @@ pub(crate) fn compose<'s>(state: &'s State, plan: &Plan, rng: &mut impl CryptoRn
 /// with no full device beside it takes the assistants too. A removal that also adds a full device, such as a recovery's,
 /// leaves them.
 fn taking_assistants<'p, 'a>(state: &State, plan: &'p Plan<'a>) -> Cow<'p, Plan<'a>> {
-    if plan.kind != Kind::Change || plan.removed.is_empty() {
-        return Cow::Borrowed(plan);
-    }
-    let staying = state.members.iter().filter(|m| !plan.removed.contains(&m.id)).map(|m| m.kind);
-    let kinds = staying.chain(plan.added.iter().map(|a| a.device.kind));
-    if kinds.into_iter().any(|kind| kind == DeviceKind::Full) {
+    let adds_full = plan.added.as_ref().is_some_and(|a| a.device.kind == DeviceKind::Full);
+    if plan.kind != Kind::Change || plan.removed.is_empty() || adds_full {
         return Cow::Borrowed(plan);
     }
     let mut plan = plan.clone();
-    let assistants = state.members.iter().filter(|m| m.kind == DeviceKind::Assistant).map(|m| m.id);
-    let alone: Vec<[u8; 16]> = assistants.filter(|id| !plan.removed.contains(id)).collect();
-    plan.removed.extend(alone);
+    plan.removed.extend(rules::assistants_that_go(state, &plan.removed));
     plan.removed.sort();
     Cow::Owned(plan)
 }

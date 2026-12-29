@@ -596,6 +596,11 @@ fn no_assistant_is_left_without_a_full_device() {
     gone.sort();
     assert_eq!(written.entry.head.removed, gone);
 
+    // What the screen that asks for a removal lists: the assistants go with the last full device, and with no other.
+    assert_eq!(rules::assistants_that_go(&state, &[a.id, b.id]), [x.id]);
+    assert_eq!(rules::assistants_that_go(&state, &[a.id, b.id, x.id]), [[0; 16]; 0], "one chosen is not listed twice");
+    assert_eq!(rules::assistants_that_go(&state, &[a.id]), [[0; 16]; 0]);
+
     // A removal that adds a full device, as a recovery does, leaves them.
     let z = dev("Z");
     let recovery = plan.clone().adding(Added::from_fields(z.p256, z.hpke_pk, b"z"));
@@ -851,6 +856,8 @@ fn a_full_device_derives_each_account_root_and_an_assistant_none() {
     assert_eq!(accounts.iter().map(|r| *r.as_bytes()).collect::<Vec<_>>(), want);
     let from_prk = expanded(&prk(6), "aeyo-cart/2 account root", 6);
     assert_ne!(want[2], from_prk, "a root of version 3 is not the one its assistants could derive");
+    let from_upper: Vec<bool> = accounts.iter().map(|r| r.from_upper()).collect();
+    assert_eq!(from_upper, [false, true, true, true], "the root of generation 1 is the one they can");
 
     let (_, theirs) = opened(vault, &Reader::device(&new_device(x)));
     assert!(cart::keys::account_roots(&theirs, &entries).is_empty(), "an assistant derives no account root");

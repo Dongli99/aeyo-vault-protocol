@@ -53,9 +53,9 @@ pub mod cart {
         AccountRoot::derive(private.into())
     }
 
-    /// An account root and an assistant root as bytes, of one generation or not.
+    /// An account root and an assistant root as bytes, of one generation or not; not one from an upper secret.
     pub fn account_root_from(root: &[u8; 32], assistants: &[u8; 32]) -> AccountRoot {
-        AccountRoot { root: *root, assistants: AssistantRoot::restore(assistants) }
+        AccountRoot { root: *root, assistants: AssistantRoot::restore(assistants), upper: false }
     }
 
     /// A membership's keys that carry other assistants' keys than their root gives: no reader may take the yes they write.

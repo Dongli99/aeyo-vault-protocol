@@ -1,8 +1,8 @@
-//! §6.4 and §6.7: what a writer decides from the log's state before it composes an entry. Three pure functions: which
-//! devices a removal removes, whether the writer stops, and whether a rotation is due.
+//! §6.4 and §6.7: what a writer decides from the log's state before it composes an entry. Four pure functions: which
+//! devices a removal removes, which assistants go with them, whether the writer stops, and whether a rotation is due.
 
 use crate::{
-    entry::{Actor, Entry},
+    entry::{Actor, DeviceKind, Entry},
     log::{Party, State},
 };
 
@@ -16,6 +16,17 @@ pub fn removal_set(shown: &State, current: &State, chosen: &[[u8; 16]]) -> Vec<[
     }
     let members = current.members.iter().map(|m| m.id);
     members.filter(|id| chosen.contains(id) || !shown.listed_ids.contains(id)).collect()
+}
+
+/// §6.4, §6.9: the assistants that go too when `removing` leave, since no assistant is left without a full device beside
+/// it: every one still in `current` where no full device would remain, and none where one does. The screen that asks for
+/// the removal lists them. A change that adds a full device, as a recovery's does, keeps them, and does not ask.
+pub fn assistants_that_go(current: &State, removing: &[[u8; 16]]) -> Vec<[u8; 16]> {
+    let stays = || current.members.iter().filter(|m| !removing.contains(&m.id));
+    if stays().any(|m| m.kind == DeviceKind::Full) {
+        return vec![];
+    }
+    stays().map(|m| m.id).collect()
 }
 
 /// §6.4: whether the writer stops on a new entry. **A member writer that a newer entry removed stops; an entry the

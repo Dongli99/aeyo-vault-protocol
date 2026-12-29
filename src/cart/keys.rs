@@ -74,6 +74,7 @@ pub fn assistant_roots(open: &OpenLog, log: &[Entry]) -> Vec<AssistantRoot> {
 pub struct AccountRoot {
     pub(crate) root: [u8; 32],
     pub(crate) assistants: AssistantRoot,
+    pub(crate) upper: bool,
 }
 
 impl core::fmt::Debug for AccountRoot {
@@ -90,7 +91,14 @@ impl AccountRoot {
         AccountRoot {
             root: expand32(prk, &labelled(b"aeyo-cart/2 account root", held.keys.generation())),
             assistants: AssistantRoot::derive(held.keys),
+            upper: held.upper.is_some(),
         }
+    }
+
+    /// Whether it comes from an upper secret, so that none of the account's assistants derives it. A membership whose
+    /// listed key comes from a root of before the first one opens to an assistant (§7.10).
+    pub fn from_upper(&self) -> bool {
+        self.upper
     }
 
     pub fn as_bytes(&self) -> &[u8; 32] {
