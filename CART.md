@@ -169,7 +169,7 @@ where that generation has an upper secret, else its `PRK_g*` (`SPEC.md` §4.2). 
 2. a change entry that removes at least one device **or sets new code keys,** and whose actor, a member **or the code**,
    is not among the removed; or
 3. after a self-removal (`SPEC.md` §6.7 step 5), the first later change entry that is not itself a self-removal; or
-4. the private log's first entry of version 3 (`SPEC.md` §6.2).
+4. the private log's first entry of version 3 (`SPEC.md` §6.2), unless it is a self-removal, which 3 covers.
 
 A **self-removal** is a change entry whose actor is a device among those it removes. Every device of the account derives
 the root (`SPEC.md` §4.2), but an assistant, which is given no upper secret. A removed device never derives the next:
@@ -422,7 +422,8 @@ An entry is its **head**, slots, sealed previous secret, proof and signature. Al
 the kind does not allow, a field that must be zero and is not, ids or slot labels not strictly ascending, and bytes
 missing or left over. Besides the added counts above, **only a leave and a remove remove members** (a leave one, a
 remove at least one); a genesis, an invite and an answer remove nothing, and a join at most one invite. **A leave with
-no slot is the erase;** genesis has one slot, and every entry but the erase at least one.
+no slot is the erase;** genesis has one slot, or with a yes a second, for its
+assistants, and every entry but the erase at least one.
 
 **The head** runs from the format version through the removed invites. **The seats after an entry** are those before it,
 less the removed, plus the added. The previous secret is sealed by `SPEC.md` §6.2's construction, keyed from
@@ -448,7 +449,7 @@ rotations it never witnessed:** writers wrap to it, and only to keys from checke
 | **Its generation** | The current one. |
 | **Its version** | §6.1's. |
 | **Its layout** | §6.2's: counts allowed by the kind (§6.1); zero fields zero; slot labels exactly the seats after it and, in an open cart, the assistants' ids, ascending in one run (§6.3); the entry at most 4,096 bytes. |
-| **Its keys** | Every Ed25519 key passes `SPEC.md` §4.5's rules 2 and 3; every X25519 key is valid (`SPEC.md` §4.4); no added membership id, invite id or new signing key was ever listed in this vault. **So a re-key can never return to an old key.** Nor was the assistants' signing key a yes lists, except that an answer may list again the one its own membership has listed since it joined or was last re-keyed. In genesis, the vault id is the one the added signing key derives (§4.4). |
+| **Its keys** | Every Ed25519 key passes `SPEC.md` §4.5's rules 2 and 3; every X25519 key is valid (`SPEC.md` §4.4); no added membership id, invite id or new signing key was ever listed in this vault. **So a re-key can never return to an old key.** Nor was the assistants' signing key a yes lists, which is no key the same entry adds either, except that an answer may list again the one its own membership has listed since it joined or was last re-keyed. In genesis, the vault id is the one the added signing key derives (§4.4). |
 | **Its actor** | Genesis: the added member, signing under the key it adds. Join: a **live** invite, signing under its key, with a proof under the added key. Others: a current membership, under its current key; in a re-key, a proof under the new key. |
 | **Its authority** | **Invite:** kind 1 to 3; `uses ≥ 1`; `now < not_after`. Link or QR: `not_after ≤ now +` 7 days or 10 minutes, plus 60 s; floor at most the current arrival sequence. Crossover: floor 0, snapshot zeros, and **only at the vault's opening:** every earlier entry is genesis or an invite entry adding a crossover invite. **Join:** spends one of its actor's uses, removing that invite exactly at the last, nothing else; the invite's floor. **Leave:** removes exactly its actor. **Remove:** only other memberships. **Leave, remove, re-key:** the removed invites are exactly those §6.1's table drops, expired ones still seated included. **Re-key:** the actor's floor; a yes exactly where the actor's answer is yes. **Rotate:** only invites. **At most 32 seats after,** expired invites included. |
 
