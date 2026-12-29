@@ -981,6 +981,6 @@ crossover `not_after`, a value.
     first yes, whoever gave it, and asks for an update.
 12. **An assistant removed from its account, on modified code, still works in open carts until each re-key lands,** as
     limit 1 has it for a removed device, but only as an assistant. **It can rewrite items,** as any member can, and its
-    writes stand.
+    writes stand, one stored earlier and still waiting for its time (K10) among them.
 13. **An assistant can wait long:** its batches stay queued while the cart waits for a full device (§7.10), or is
     closed.
