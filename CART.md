@@ -564,11 +564,12 @@ and so another vault for the same account.
    member: one that names this vault landed, now or before; one that names another vault means another member's landed
    first (below). A first mark, a resend and a sibling's are told apart by the vault id alone, so a lost answer costs one
    more attempt.
-6. **Once the mark lands, the device clears the secrets in the record,** and so does any device of the account that learns
-   the mark names this vault, since the one that gave it may be gone. They are needed only until then, and a device
-   later removed from the account must not keep a way into the uncrossed members' seats. **This holds against honest
-   code only:** the private vault keeps every batch (`SPEC.md` §10.2), so every device the account has while those
-   invites live, one added or removed after the mark included, can read them until each invite dies.
+6. **Once the mark lands, the device clears the secrets in the record,** and so does any device of the account that
+   learns the mark names this vault, since the one that gave it may be gone. They are needed only until then, and a
+   device later removed from the account must not keep a way into the uncrossed members' seats. **This holds against
+   honest code only:** the private vault keeps every batch (`SPEC.md` §10.2), so every device the account has while
+   those invites live, one added or removed after the mark included, can read them until each invite dies. So no
+   assistant is added before that (§7.10).
 
 **The relay's mark also carries the anchor,** the first crossover invite entry's index and hash, 40 bytes. A vault with
 no other member has no crossover invite: its anchor is the genesis entry's, which no one reads. A member the mark holds
@@ -787,9 +788,19 @@ vault to the end, under a generation with an upper secret, and reads the log of 
 ended. Each must show the membership as a current seat, under a key that a root from an upper secret derives. A share or
 a join whose entry has not landed is not found, and holds the addition until it lands or its record is ended.
 
-**[OPEN: old carts]** Nor while anything a relay cart left in the private vault's history still opens a cart: the
-relay's own key to a cart, or a crossover secret (§7.3) whose invite is still a seat. The exact test, and what ends
-each, are open.
+**Nor while something a relay cart left in the private vault's history still opens a cart.** The history keeps what a
+record has since cleared (§7.3 step 6), and an assistant reads all of it. Two things can open one, and an account with
+no relay cart in its history has neither, and waits for nothing here:
+
+- **A relay key,** with which the relay serves the cart, or the mark and the member's own invite secret. An account that
+  ever held one waits until the relay has ended.
+- **A crossover secret,** while its invite is a seat. Only the account whose device drew them, the founding
+  membership's, has them in its history. The log says which are seated: every invite of kind 3 in a cart vault the
+  account founded. With the relay ended no one can be served such a secret any more, so **the act that adds the
+  assistant first drops each of those invites,** by one rotate a cart, as a revocation does (§7.3). In a cart the
+  account has left it can drop nothing. It waits until the invite is past its `not_after`, or is found used or dropped
+  sooner: its log read ends at its own leave (§9.2), but a log read signed as the invite is answered `403` with the
+  reason (§6.4), or `410` once the cart is erased.
 
 ## 8. The floor and the range rule
 

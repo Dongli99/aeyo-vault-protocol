@@ -602,10 +602,10 @@ included, and can do less.
 
 1. a full device writes the first entry of version 3 (§6.2), which gives the vault its first upper secret;
 2. it re-keys every shared cart of the account, since that entry starts a new account root (`CART.md` §4.3, §7.6);
-3. it adds the assistant (§6.6), once `CART.md` §7.10's check holds: nothing the assistant could derive from this vault,
-   its history included, still acts for the person in a shared cart. The writer alone makes that check, before every
-   entry that adds an assistant. **What it can check before step 1 it checks then,** so that a vault does not change
-   version for an assistant it cannot yet add.
+3. it adds the assistant (§6.6), once `CART.md` §7.10's check holds: nothing the assistant could find in this vault or
+   derive from it, its history included, still opens a shared cart. The writer alone makes that check, before every
+   entry that adds an assistant, and first ends what §7.10 there says it can. **What it can check before step 1 it
+   checks then,** so that a vault does not change version for an assistant it cannot yet add.
 
 ## 7. Pairing by QR code
 
