@@ -117,7 +117,16 @@ fn previous_of(st: &State, s: &Spec) -> Option<GenerationKeys> {
 /// writer's own keys would give them.
 fn plan_of<'a>(s: &Spec<'a>, previous: Option<&'a GenerationKeys>) -> Plan<'a> {
     let added = s.added.map(|d| Added::from_fields(d.p256, d.hpke_pk, &s.name));
-    Plan { kind: s.kind, by: s.actor.party(), added, removed: s.removed.clone(), new_code: s.new_code, previous }
+    Plan {
+        kind: s.kind,
+        by: s.actor.party(),
+        added,
+        removed: s.removed.clone(),
+        new_code: s.new_code,
+        previous,
+        upper: None,
+        starts_version3: false,
+    }
 }
 
 /// A signature the platform would give: ECDSA P-256 of the message, `s` in either half.

@@ -5,9 +5,9 @@
 
 use crate::{
     Error,
-    derive::GenerationKeys,
+    derive::{GenerationKeys, UpperKeys},
     ecdsa, eddsa,
-    entry::{self, Actor, CODE_ID, Entry, Kind, MAX_MEMBERS, ParseError},
+    entry::{self, Actor, CODE_ID, Entry, Kind, MAX_MEMBERS, ParseError, Version},
     envelope::hash,
     ids, keys,
     recovery::Derived,
@@ -15,10 +15,14 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+pub use crate::entry::DeviceKind;
+
 /// A device in the membership.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Member {
     pub id: [u8; 16],
+    /// Fixed for the device's membership: the entry that added it says it.
+    pub kind: DeviceKind,
     /// SEC1 uncompressed.
     pub p256: [u8; 65],
     pub hpke: [u8; 32],
@@ -58,6 +62,10 @@ pub struct State {
     /// started (`None` while it is a member). It was a member in `added_in ..= removed_in − 1` (§10.2).
     pub(crate) added_in: Vec<u32>,
     pub(crate) removed_in: Vec<Option<u32>>,
+    pub(crate) listed_kinds: Vec<DeviceKind>,
+    /// The generation the first entry of version 3 started, `f`: from then on every entry is of version 3, and each
+    /// generation has an upper secret. `None` while the log is of version 1.
+    pub(crate) upper_from: Option<u32>,
     pub(crate) erased: bool,
 }
 
@@ -81,6 +89,8 @@ impl State {
             listed_p256: vec![],
             added_in: vec![],
             removed_in: vec![],
+            listed_kinds: vec![],
+            upper_from: None,
             erased: false,
         }
     }
@@ -130,6 +140,18 @@ impl State {
         self.erased
     }
 
+    /// The generation the log's first entry of version 3 started, or `None` while the log is of version 1.
+    pub fn upper_from(&self) -> Option<u32> {
+        self.upper_from
+    }
+
+    /// The kind of a device the log has listed, a removed one included: what says which envelope version its batches
+    /// have (§5.1).
+    pub fn kind_of(&self, id: &[u8; 16]) -> Option<DeviceKind> {
+        let at = self.listed_ids.iter().position(|listed| listed == id)?;
+        Some(self.listed_kinds[at])
+    }
+
     /// §10.2: the P-256 key the log lists for `id`, **if `id` was a member in `generation`**: the generation its adding
     /// entry started, up to the one before the generation its removal started. A batch whose author was not a member in
     /// the generation it names is refused; the last generation of a removed device is still its own, so a late batch
@@ -146,7 +168,7 @@ impl State {
         let mut members: Vec<Member> =
             self.members.iter().filter(|m| !entry.head.removed.contains(&m.id)).copied().collect();
         if let Some(a) = &entry.head.added {
-            members.push(Member { id: *a.id(), p256: a.p256, hpke: a.hpke });
+            members.push(Member { id: *a.id(), kind: a.kind, p256: a.p256, hpke: a.hpke });
         }
         members.sort_by_key(|m| m.id);
         members
@@ -165,6 +187,9 @@ impl State {
         next.members = self.members_after(entry);
         next.generation = head.new_generation();
         next.commitments.push(head.commitment);
+        if head.version == Version::Three {
+            next.upper_from.get_or_insert(next.generation);
+        }
         if head.kind == Kind::Genesis || head.sets_code_keys() {
             next.code = Some(CodeKeys { signing: head.new_code_sign, hpke: head.new_code_hpke });
         }
@@ -178,6 +203,7 @@ impl State {
             next.listed_p256.push(a.p256);
             next.added_in.push(next.generation);
             next.removed_in.push(None);
+            next.listed_kinds.push(a.kind);
         }
         next
     }
@@ -315,6 +341,10 @@ pub enum Forbidden {
     SignatureInvalid,
     /// A device's entry sets code keys (O2).
     CodeKeysByDevice,
+    /// §6.9: an assistant writes no entry.
+    ActorIsAssistant,
+    /// §6.4: an assistant would be left with no full device beside it.
+    AssistantAlone,
     /// The code's change sets one code key and not the other.
     CodeKeysIncomplete,
     /// The code proof does not verify under the new R.
@@ -336,6 +366,14 @@ pub enum Invalid {
     VaultIdNotDerived,
     /// Genesis at an index other than the first, or a change or erase as the first entry.
     KindNotExpected,
+    /// §6.4: version 1 until the first entry of version 3, which is a change that adds no device, and 3 from then on.
+    VersionNotExpected,
+    /// An entry of version 1 adds an assistant: its layout carries no kind.
+    AssistantNeedsVersion3,
+    /// The previous upper secret is not 48 zero bytes in the log's first entry of version 3.
+    FirstPreviousUpperNotZero,
+    /// The previous upper secret is 48 zero bytes in a later entry of version 3.
+    PreviousUpperZero,
     /// The entry's generation is not the current one (`1` for genesis).
     GenerationNotCurrent,
     /// A change at generation `2^32 − 1` has no next generation.
@@ -387,8 +425,8 @@ pub fn service_verdict(
     if let Some(r) = gone(state) {
         return Err(r);
     }
-    // The index and `prev` sit at fixed offsets of a format-1 entry, so `409` can come before the rest is read.
-    if bytes.first() == Some(&entry::FORMAT_VERSION) && bytes.len() >= 58 {
+    // The index and `prev` sit at fixed offsets of an entry of either version, so `409` can come before the rest is read.
+    if bytes.first().is_some_and(|&v| Version::from_code(v).is_some()) && bytes.len() >= 58 {
         let index = u64::from_be_bytes(bytes[18..26].try_into().expect("8 bytes"));
         if let Some(r) = moved(state, index, &bytes[26..58]) {
             return Err(r);
@@ -485,6 +523,9 @@ fn forbidden(state: &State, entry: &Entry, party: &Party, signed: bool) -> Optio
             let Some(member) = state.members.iter().find(|m| m.id == *id) else {
                 return Some(Forbidden::ActorNotCurrent);
             };
+            if member.kind == DeviceKind::Assistant {
+                return Some(Forbidden::ActorIsAssistant);
+            }
             if signed {
                 match ecdsa::verify_p256_low_s(&member.p256, &message, &entry.signature) {
                     Ok(()) => {}
@@ -526,8 +567,12 @@ fn forbidden(state: &State, entry: &Entry, party: &Party, signed: bool) -> Optio
     if head.added.as_ref().is_some_and(|a| state.listed_ids.contains(a.id())) {
         return Some(Forbidden::AddedIdListed);
     }
-    if state.members_after(entry).len() > MAX_MEMBERS {
+    let after = state.members_after(entry);
+    if after.len() > MAX_MEMBERS {
         return Some(Forbidden::TooManyMembers);
+    }
+    if after.iter().any(|m| m.kind == DeviceKind::Assistant) && after.iter().all(|m| m.kind != DeviceKind::Full) {
+        return Some(Forbidden::AssistantAlone);
     }
     None
 }
@@ -547,6 +592,9 @@ fn invalid_entry(state: &State, entry: &Entry, code_key_held: &dyn Fn(&[u8; 32])
     }
     if head.kind == Kind::Change && head.generation == u32::MAX {
         return Some(Invalid::GenerationExhausted);
+    }
+    if let Some(i) = invalid_version(state, entry) {
+        return Some(i);
     }
     match head.kind {
         Kind::Genesis => {
@@ -608,6 +656,27 @@ fn invalid_entry(state: &State, entry: &Entry, code_key_held: &dyn Fn(&[u8; 32])
     None
 }
 
+/// §6.4's *its version*: `1` until the first entry of version 3, a change that adds no device, and `3` from then on; the
+/// previous upper secret is zeros in that first entry, and in no other.
+fn invalid_version(state: &State, entry: &Entry) -> Option<Invalid> {
+    let head = &entry.head;
+    let zeros = entry.previous_upper_secret == Some([0; entry::SEALED_SECRET_LEN]);
+    match (state.upper_from, head.version) {
+        (None, Version::One) => {
+            head.added.is_some_and(|a| a.kind != DeviceKind::Full).then_some(Invalid::AssistantNeedsVersion3)
+        }
+        (None, Version::Three) => {
+            if head.kind != Kind::Change || head.added.is_some() {
+                Some(Invalid::VersionNotExpected)
+            } else {
+                (!zeros).then_some(Invalid::FirstPreviousUpperNotZero)
+            }
+        }
+        (Some(_), Version::One) => Some(Invalid::VersionNotExpected),
+        (Some(_), Version::Three) => zeros.then_some(Invalid::PreviousUpperZero),
+    }
+}
+
 /// Why a member does not apply an entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Broken {
@@ -639,7 +708,13 @@ fn previous_commitment<'a>(state: &'a State, entry: &Entry) -> Option<&'a [u8; 3
         .flatten()
 }
 
-/// §6.5: every check the service makes, against `state`, then the reader's own slot, the previous secret and the
+/// Which secret the reader's slot holds in `entry`, by the membership after it: an assistant's `G`, or `U`, for a full
+/// device and for the code, whose label is no member's. A label that is no member after the entry holds no slot.
+fn reader_kind(state: &State, entry: &Entry, label: &[u8; 16]) -> DeviceKind {
+    state.members_after(entry).iter().find(|m| m.id == *label).map_or(DeviceKind::Full, |m| m.kind)
+}
+
+/// §6.5: every check the service makes, against `state`, then the reader's own slot, the previous secrets and the
 /// name. The one check a member cannot make is that a new R is held by no vault.
 pub fn member_verdict(state: &State, bytes: &[u8], reader: &Reader) -> Outcome {
     let entry = match member_checks(state, bytes) {
@@ -647,7 +722,8 @@ pub fn member_verdict(state: &State, bytes: &[u8], reader: &Reader) -> Outcome {
         Err(Stop::Unknown) => return Outcome::Unknown,
         Err(Stop::Rejected(r)) => return Outcome::Broken(Broken::Rejected(r)),
     };
-    match slot::open_entry_secrets(&entry, reader, previous_commitment(state, &entry)) {
+    let kind = reader_kind(state, &entry, &reader.label);
+    match slot::open_entry_secrets(&entry, reader, kind, previous_commitment(state, &entry)) {
         Ok(secrets) => Outcome::Apply {
             state: Box::new(state.apply(&entry, bytes)),
             entry: Box::new(entry),
@@ -661,6 +737,7 @@ pub fn member_verdict(state: &State, bytes: &[u8], reader: &Reader) -> Outcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoggedDevice {
     pub id: [u8; 16],
+    pub kind: DeviceKind,
     /// Its name in the clear, where the reader reaches the generation the entry that added it starts; otherwise `None`.
     pub name: Option<Vec<u8>>,
     /// Who wrote the entry that added it.
@@ -675,8 +752,43 @@ pub struct OpenLog {
     /// Every generation the reader reaches, ascending: the ones its own slots and previous secrets give, and those
     /// below them by walking back (§4.2). Each secret reproduced its generation's commitment.
     pub keys: Vec<GenerationKeys>,
+    /// The upper chain, which only a full device and the code hold.
+    pub chain: Chain,
     /// Every device the log ever added, in the order it added them.
     pub devices: Vec<LoggedDevice>,
+}
+
+/// What a reader holds of the upper secrets (§4.2): by the kind the log lists for its label, and the code as a full
+/// device. An assistant's reading has no upper keys, so nothing that takes `UpperKeys` can be called with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Chain {
+    Assistant,
+    Full(UpperChain),
+}
+
+/// The upper keys a full device reaches: every generation from the first entry of version 3 that its slots and the walk
+/// back give, ascending; none in a log of version 1.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpperChain {
+    first: Option<u32>,
+    keys: Vec<UpperKeys>,
+}
+
+impl UpperChain {
+    pub fn keys(&self) -> &[UpperKeys] {
+        &self.keys
+    }
+
+    /// The upper keys of generation `g`, such as the current one, which a change takes (`writer::Plan::change_v3`).
+    pub fn of(&self, generation: u32) -> Option<&UpperKeys> {
+        self.keys.iter().find(|k| k.generation() == generation)
+    }
+
+    /// §4.2's copy key, from the upper secret of the first entry of version 3, so it never changes. `None` while the log
+    /// is of version 1, or where the reader does not reach that generation.
+    pub fn copy_key(&self) -> Option<[u8; 32]> {
+        Some(self.of(self.first?)?.copy_key_of_first())
+    }
 }
 
 /// Why a log is not opened.
@@ -719,13 +831,18 @@ pub fn open_log(vault_id: [u8; 16], entries: &[&[u8]], anchor: &Anchor, reader: 
     let reader = Reader { held: None, ..reader.clone() };
     let (mut state, mut parsed) = (State::new(vault_id), Vec::with_capacity(entries.len()));
     let mut keys: BTreeMap<u32, GenerationKeys> = BTreeMap::new();
+    let mut upper: BTreeMap<u32, UpperKeys> = BTreeMap::new();
     for (at, bytes) in entries.iter().enumerate() {
         let entry = fold_step(&state, at, bytes).map_err(OpenStop::Log)?;
         if holds_slot(&state, &entry, &reader) {
-            let opened = slot::open_entry_secrets(&entry, &reader, previous_commitment(&state, &entry))
+            let kind = reader_kind(&state, &entry, &reader.label);
+            let opened = slot::open_entry_secrets(&entry, &reader, kind, previous_commitment(&state, &entry))
                 .map_err(|refusal| OpenStop::Secret { at, refusal })?;
             for k in opened.iter().flat_map(|s| std::iter::once(s.new_keys()).chain(s.previous_keys())) {
                 keys.insert(k.generation(), k.clone());
+            }
+            for k in opened.iter().flat_map(|s| s.upper().into_iter().chain(s.previous_upper())) {
+                upper.insert(k.generation(), k.clone());
             }
         }
         state = state.apply(&entry, bytes);
@@ -740,6 +857,18 @@ pub fn open_log(vault_id: [u8; 16], entries: &[&[u8]], anchor: &Anchor, reader: 
             keys.insert(k.generation(), k);
         }
     }
+    let chain = if state.kind_of(&reader.label) == Some(DeviceKind::Assistant) {
+        Chain::Assistant
+    } else {
+        if let (Some(first), Some(lowest)) = (state.upper_from, upper.values().next().cloned()) {
+            for k in slot::walk_back_upper_at(&lowest, first, &parsed, &state.commitments)
+                .map_err(|(at, refusal)| OpenStop::Secret { at, refusal })?
+            {
+                upper.insert(k.generation(), k);
+            }
+        }
+        Chain::Full(UpperChain { first: state.upper_from, keys: upper.into_values().collect() })
+    };
     let mut devices = vec![];
     for (at, entry) in parsed.iter().enumerate() {
         let Some(added) = &entry.head.added else { continue };
@@ -747,9 +876,9 @@ pub fn open_log(vault_id: [u8; 16], entries: &[&[u8]], anchor: &Anchor, reader: 
             Some(k) => Some(slot::open_name_of(entry, k).map_err(|refusal| OpenStop::Secret { at, refusal })?),
             None => None,
         };
-        devices.push(LoggedDevice { id: *added.id(), name, added_by: entry.head.actor });
+        devices.push(LoggedDevice { id: *added.id(), kind: added.kind, name, added_by: entry.head.actor });
     }
-    Ok(OpenLog { state, keys: keys.into_values().collect(), devices })
+    Ok(OpenLog { state, keys: keys.into_values().collect(), chain, devices })
 }
 
 /// Why a removed device does not take its removal as verified (§6.7 step 3).

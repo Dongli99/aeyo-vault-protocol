@@ -1,13 +1,20 @@
 //! §5: the sealed batch envelope. Building `M`, the batch hash and the inner plaintext; padding to §5.4's class;
 //! sealing; and one verdict on an envelope that arrives: accept, refuse with its reason, or hold.
 
-use crate::{Error, aead, derive, derive::GenerationKeys, ecdsa};
+use crate::{Error, aead, derive, derive::GenerationKeys, ecdsa, entry::DeviceKind};
 use rand_core::CryptoRng;
 use ring::digest;
 
 pub const FORMAT_VERSION: u8 = 1;
+/// §5.1: the version of an assistant's envelope, whose header names `latest`.
+pub const ASSISTANT_FORMAT_VERSION: u8 = 3;
 pub const KIND_BATCH: u8 = 1;
 pub const HEADER_LEN: usize = 78;
+/// The clear header of an assistant's envelope: a full device's, then `latest`.
+pub const ASSISTANT_HEADER_LEN: usize = HEADER_LEN + LATEST_LEN;
+const LATEST_LEN: usize = 6;
+/// The largest `latest` six bytes hold.
+pub const LATEST_MAX: u64 = (1 << 48) - 1;
 /// The inner plaintext before its payload: version, kind, `prev`, payload length.
 const INNER_PREFIX_LEN: usize = 1 + 1 + 32 + 4;
 const SIGNATURE_LEN: usize = 64;
@@ -39,18 +46,33 @@ pub struct Header {
     pub n: u64,
     /// The object key's salt (§4.3).
     pub r: [u8; 32],
+    /// An assistant's envelope only, which is what makes it version 3: the latest time any of the batch's operations is
+    /// stamped with, in milliseconds since 1970 (`0` for none), at most `LATEST_MAX`.
+    pub latest: Option<u64>,
 }
 
 impl Header {
-    pub fn encode(&self) -> [u8; HEADER_LEN] {
-        let mut out = [0u8; HEADER_LEN];
-        out[0] = FORMAT_VERSION;
+    /// How long this header is: its envelope's clear part.
+    pub fn len(&self) -> usize {
+        if self.latest.is_some() { ASSISTANT_HEADER_LEN } else { HEADER_LEN }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = vec![0u8; self.len()];
+        out[0] = if self.latest.is_some() { ASSISTANT_FORMAT_VERSION } else { FORMAT_VERSION };
         out[1] = KIND_BATCH;
         out[2..18].copy_from_slice(&self.vault_id);
         out[18..22].copy_from_slice(&self.generation.to_be_bytes());
         out[22..38].copy_from_slice(&self.d);
         out[38..46].copy_from_slice(&self.n.to_be_bytes());
         out[46..78].copy_from_slice(&self.r);
+        if let Some(latest) = self.latest {
+            out[HEADER_LEN..].copy_from_slice(&latest.to_be_bytes()[8 - LATEST_LEN..]);
+        }
         out
     }
 
@@ -58,13 +80,15 @@ impl Header {
     /// the reason it is not read: a version or kind this build does not know, bytes shorter than a header and its
     /// tag, another vault's id, `n` of 0. Nothing past the header is read.
     pub fn parse(envelope: &[u8], vault_id: &[u8; 16]) -> Result<Header, HeaderStop> {
-        if envelope.first().is_some_and(|&v| v != FORMAT_VERSION) {
+        if envelope.first().is_some_and(|&v| v != FORMAT_VERSION && v != ASSISTANT_FORMAT_VERSION) {
             return Err(HeaderStop::Hold(Hold::UnknownFormatVersion));
         }
         if envelope.get(1).is_some_and(|&k| k != KIND_BATCH) {
             return Err(HeaderStop::Hold(Hold::UnknownObjectKind));
         }
-        if envelope.len() < HEADER_LEN + aead::TAG_LEN {
+        let assistant = envelope.first() == Some(&ASSISTANT_FORMAT_VERSION);
+        let header_len = if assistant { ASSISTANT_HEADER_LEN } else { HEADER_LEN };
+        if envelope.len() < header_len + aead::TAG_LEN {
             return Err(HeaderStop::Refuse(Refusal::FieldsOverrun));
         }
         let header = Header {
@@ -73,6 +97,9 @@ impl Header {
             d: envelope[22..38].try_into().expect("16 bytes"),
             n: u64::from_be_bytes(envelope[38..46].try_into().expect("8 bytes")),
             r: envelope[46..78].try_into().expect("32 bytes"),
+            latest: assistant.then(|| {
+                envelope[HEADER_LEN..ASSISTANT_HEADER_LEN].iter().fold(0, |latest, &b| (latest << 8) | u64::from(b))
+            }),
         };
         if header.vault_id != *vault_id {
             return Err(HeaderStop::Refuse(Refusal::VaultMismatch));
@@ -135,12 +162,45 @@ impl Batch<'_> {
     }
 }
 
+/// An assistant's batch (§5.1): the batch, and `latest`, the latest time any of its operations is stamped with as the
+/// merge layer gives it (`0` for none), in milliseconds since 1970. Its envelope is version 3, and `latest` stands in
+/// `M` after `n`, so the assistant signs it and a reseal keeps it.
+#[derive(Clone, Debug)]
+pub struct AssistantBatch<'a> {
+    pub batch: Batch<'a>,
+    pub latest: u64,
+}
+
+impl AssistantBatch<'_> {
+    /// §5.2: `M`, the bytes the assistant's signing key signs. Refuses a `latest` past `LATEST_MAX`.
+    pub fn signed_message(&self) -> Result<Vec<u8>, Error> {
+        if self.latest > LATEST_MAX {
+            return Err(Error::LatestTooLarge);
+        }
+        let b = &self.batch;
+        Ok(message(&b.vault_id, &b.d, b.n, Some(self.latest), &b.inner_prefix()?))
+    }
+
+    /// §5.2: the batch hash, `H(M)`.
+    pub fn hash(&self) -> Result<[u8; 32], Error> {
+        Ok(hash(&self.signed_message()?))
+    }
+}
+
 /// §5.2: `"aeyo-vault/1 batch" ‖ vault_id ‖ d ‖ u64(n) ‖ inner plaintext from inner version through payload`.
 pub fn signed_message(vault_id: &[u8; 16], d: &[u8; 16], n: u64, inner_prefix: &[u8]) -> Vec<u8> {
+    message(vault_id, d, n, None, inner_prefix)
+}
+
+/// `M`, with `latest`'s six bytes after `n` in an assistant's batch.
+fn message(vault_id: &[u8; 16], d: &[u8; 16], n: u64, latest: Option<u64>, inner_prefix: &[u8]) -> Vec<u8> {
     let mut m = b"aeyo-vault/1 batch".to_vec();
     m.extend_from_slice(vault_id);
     m.extend_from_slice(d);
     m.extend_from_slice(&n.to_be_bytes());
+    if let Some(latest) = latest {
+        m.extend_from_slice(&latest.to_be_bytes()[8 - LATEST_LEN..]);
+    }
     m.extend_from_slice(inner_prefix);
     m
 }
@@ -161,6 +221,30 @@ pub fn seal_batch(
     signature: &[u8; 64],
     rng: &mut impl CryptoRng,
 ) -> Result<Vec<u8>, Error> {
+    seal(batch, None, keys, signature, rng)
+}
+
+/// `seal_batch` for an assistant's batch, in an envelope of version 3 (§5.1). `signature` is over
+/// `AssistantBatch::signed_message`. Refuses also a `latest` past `LATEST_MAX`.
+pub fn seal_assistant_batch(
+    batch: &AssistantBatch,
+    keys: &GenerationKeys,
+    signature: &[u8; 64],
+    rng: &mut impl CryptoRng,
+) -> Result<Vec<u8>, Error> {
+    if batch.latest > LATEST_MAX {
+        return Err(Error::LatestTooLarge);
+    }
+    seal(&batch.batch, Some(batch.latest), keys, signature, rng)
+}
+
+fn seal(
+    batch: &Batch,
+    latest: Option<u64>,
+    keys: &GenerationKeys,
+    signature: &[u8; 64],
+    rng: &mut impl CryptoRng,
+) -> Result<Vec<u8>, Error> {
     if keys.vault_id != batch.vault_id {
         return Err(Error::KeysOfAnotherVault);
     }
@@ -172,15 +256,17 @@ pub fn seal_batch(
     }
     let mut inner = batch.inner_prefix()?;
     inner.extend_from_slice(signature);
-    let unpadded = (HEADER_LEN + inner.len() + aead::TAG_LEN) as u64;
+    let header_len = if latest.is_some() { ASSISTANT_HEADER_LEN } else { HEADER_LEN };
+    let unpadded = (header_len + inner.len() + aead::TAG_LEN) as u64;
     let class = size_class(unpadded);
     if class > MAX_ENVELOPE {
         return Err(Error::EnvelopeTooLarge);
     }
     let mut r = [0u8; 32];
     rng.fill_bytes(&mut r);
-    let header = Header { vault_id: batch.vault_id, generation: keys.generation, d: batch.d, n: batch.n, r }.encode();
-    let padded_inner = class as usize - HEADER_LEN - aead::TAG_LEN;
+    let header =
+        Header { vault_id: batch.vault_id, generation: keys.generation, d: batch.d, n: batch.n, r, latest }.encode();
+    let padded_inner = class as usize - header_len - aead::TAG_LEN;
     inner.resize(padded_inner, 0);
 
     let sealed = aead::seal_object(&derive::object_key(&keys.batch_root, &r), &header, &inner);
@@ -196,6 +282,8 @@ pub enum Lookup {
         batch_root: [u8; 32],
         /// The author's P-256 key as the log lists it, 65 bytes SEC1 uncompressed.
         author_key: [u8; 65],
+        /// The author's kind as the log lists it (`log::State::kind_of`): it says which envelope version is its.
+        author_kind: DeviceKind,
     },
     /// The device cannot reach the header's generation yet (§10.2): its log stopped at an entry it does not know.
     Unreachable,
@@ -243,6 +331,8 @@ pub enum Refusal {
     SignatureInvalid,
     /// The log lists no member `d` in that generation (§10.2).
     AuthorNotMember,
+    /// The version is not the author's kind's (§5.1): 3 for an assistant, 1 for a full device.
+    VersionNotAuthorKind,
 }
 
 /// Why a member keeps an envelope unapplied, and reports nothing (§5.1, §10.2).
@@ -265,21 +355,27 @@ pub enum Verdict {
 /// §5.1: the verdict on an envelope that arrived. `lookup` is called once, with the clear header, to select the
 /// keys. A hold is decided from the bytes alone, wherever they are first known: a version or kind this build does
 /// not know is held before anything else is read of it. Where an envelope breaks more than one rule, the first
-/// in this order is its reason: vault id, `n`, seal, overrun, size class, padding, signature.
+/// in this order is its reason: vault id, `n`, the version against the author's kind, seal, overrun, size class,
+/// padding, signature.
 pub fn open_batch(envelope: &[u8], vault_id: &[u8; 16], lookup: impl FnOnce(&Header) -> Lookup) -> Verdict {
     let header = match Header::parse(envelope, vault_id) {
         Ok(header) => header,
         Err(HeaderStop::Hold(hold)) => return Verdict::Hold(hold),
         Err(HeaderStop::Refuse(refusal)) => return Verdict::Refuse(refusal),
     };
-    let (batch_root, author_key) = match lookup(&header) {
-        Lookup::Keys { batch_root, author_key } => (batch_root, author_key),
+    let (batch_root, author_key, author_kind) = match lookup(&header) {
+        Lookup::Keys { batch_root, author_key, author_kind } => (batch_root, author_key, author_kind),
         Lookup::Unreachable => return Verdict::Hold(Hold::GenerationUnreachable),
         Lookup::NotMember => return Verdict::Refuse(Refusal::AuthorNotMember),
     };
 
+    if header.latest.is_some() != (author_kind == DeviceKind::Assistant) {
+        return Verdict::Refuse(Refusal::VersionNotAuthorKind);
+    }
+
+    let header_len = header.len();
     let key = derive::object_key(&batch_root, &header.r);
-    let Ok(inner) = aead::open_object(&key, &envelope[..HEADER_LEN], &envelope[HEADER_LEN..]) else {
+    let Ok(inner) = aead::open_object(&key, &envelope[..header_len], &envelope[header_len..]) else {
         return Verdict::Refuse(Refusal::AuthenticationFailed);
     };
 
@@ -300,7 +396,7 @@ pub fn open_batch(envelope: &[u8], vault_id: &[u8; 16], lookup: impl FnOnce(&Hea
     }
     let (signed_end, signature_end) = (signed_end as usize, signature_end as usize);
 
-    let unpadded = (HEADER_LEN + signature_end + aead::TAG_LEN) as u64;
+    let unpadded = (header_len + signature_end + aead::TAG_LEN) as u64;
     if envelope.len() as u64 != size_class(unpadded) {
         return Verdict::Refuse(Refusal::LengthNotClass);
     }
@@ -308,7 +404,7 @@ pub fn open_batch(envelope: &[u8], vault_id: &[u8; 16], lookup: impl FnOnce(&Hea
         return Verdict::Refuse(Refusal::PaddingNotZero);
     }
 
-    let m = signed_message(vault_id, &header.d, header.n, &inner[..signed_end]);
+    let m = message(vault_id, &header.d, header.n, header.latest, &inner[..signed_end]);
     let signature: [u8; 64] = inner[signed_end..signature_end].try_into().expect("64 bytes");
     if ecdsa::verify_p256(&author_key, &m, &signature).is_err() {
         return Verdict::Refuse(Refusal::SignatureInvalid);

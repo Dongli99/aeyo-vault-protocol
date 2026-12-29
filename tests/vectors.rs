@@ -3,6 +3,7 @@
 
 mod common;
 
+use aeyo_vault::entry::DeviceKind;
 use aeyo_vault::{
     Error, aead, derive, ecdsa, eddsa,
     envelope::{self, Batch, Lookup, Refusal, Verdict},
@@ -219,7 +220,11 @@ fn lookup_of(v: &Value) -> Lookup {
     match &v["lookup"] {
         Value::String(x) if x == "unreachable" => Lookup::Unreachable,
         Value::String(x) if x == "not-member" => Lookup::NotMember,
-        k => Lookup::Keys { batch_root: unhex_n(s(k, "batch_root")), author_key: unhex_n(s(k, "author_key")) },
+        k => Lookup::Keys {
+            batch_root: unhex_n(s(k, "batch_root")),
+            author_key: unhex_n(s(k, "author_key")),
+            author_kind: DeviceKind::Full,
+        },
     }
 }
 
@@ -250,7 +255,11 @@ fn envelope() {
             assert_eq!(sealed.len() as u64, v["envelope_length"].as_u64().unwrap(), "{name}");
             assert_eq!(envelope::size_class(v["unpadded_length"].as_u64().unwrap()), sealed.len() as u64, "{name}");
 
-            let lookup = Lookup::Keys { batch_root: *keys.batch_root(), author_key: unhex_n(s(&v, "author_key")) };
+            let lookup = Lookup::Keys {
+                batch_root: *keys.batch_root(),
+                author_key: unhex_n(s(&v, "author_key")),
+                author_kind: DeviceKind::Full,
+            };
             match envelope::open_batch(&sealed, &vault_id, |_| lookup) {
                 Verdict::Accept(o) => {
                     assert_eq!(

@@ -5,7 +5,7 @@
 
 use crate::{
     Error,
-    derive::GenerationKeys,
+    derive::{GenerationKeys, UpperKeys},
     entry::{self, AddedDevice, Entry},
     hpke_seal::{self, Sealed},
     log::{FoldStop, State},
@@ -247,8 +247,8 @@ pub fn seal_slots(
     rng: &mut impl CryptoRng,
 ) -> Result<Vec<crate::entry::Slot>, Error> {
     let recipients: Vec<slot::Recipient> =
-        recipients.iter().map(|r| slot::Recipient { label: r.label, pk: r.pk }).collect();
-    slot::seal_slots(vault_id, index, new_generation, head, secret, &recipients, rng)
+        recipients.iter().map(|r| slot::Recipient { label: r.label, pk: r.pk, secret: *secret }).collect();
+    slot::seal_slots(vault_id, index, new_generation, head, &recipients, rng)
 }
 
 /// An HPKE base-mode seal to a key given as bytes.
@@ -281,7 +281,31 @@ pub fn open_entry_secrets(
     reader: &Reader,
     previous_commitment: Option<&[u8; 32]>,
 ) -> Result<Option<EntrySecrets>, SecretRefusal> {
-    slot::open_entry_secrets(entry, reader, previous_commitment)
+    slot::open_entry_secrets(entry, reader, crate::log::DeviceKind::Full, previous_commitment)
+}
+
+/// §4.2's upper keys of a secret, checked against nothing.
+pub fn upper_keys(vault_id: &[u8; 16], generation: u32, secret: &[u8; 32]) -> UpperKeys {
+    UpperKeys::derive(vault_id, generation, secret)
+}
+
+/// §4.2's copy key, as the upper keys of any generation would give it.
+pub fn copy_key(first: &UpperKeys) -> [u8; 32] {
+    first.copy_key_of_first()
+}
+
+/// §6.2's key and sealer for the previous upper secret, under a `UPRK` the caller names.
+pub fn previous_upper_key(uprk: &[u8; 32], new_generation: u32) -> [u8; 32] {
+    entry::previous_upper_key(uprk, new_generation)
+}
+
+pub fn seal_previous_upper(
+    uprk: &[u8; 32],
+    new_generation: u32,
+    aad: &[u8],
+    secret: &[u8; 32],
+) -> [u8; entry::SEALED_SECRET_LEN] {
+    entry::seal_previous_upper(uprk, new_generation, aad, secret)
 }
 
 impl GenerationKeys {

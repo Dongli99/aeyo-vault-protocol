@@ -372,13 +372,23 @@ const CLOSED: &[(&str, &str, &str)] = &[
     ),
     (
         "an AddedDevice from fields: its id is the one its key derives, never given",
-        "pub fn f() { let _ = aeyo_vault::entry::AddedDevice { id: [0; 16], p256: [0; 65], hpke: [0; 32] }; }",
+        "pub fn f() { let _ = aeyo_vault::entry::AddedDevice { id: [0; 16], kind: aeyo_vault::entry::DeviceKind::Full, p256: [0; 65], hpke: [0; 32] }; }",
         "private",
+    ),
+    (
+        "UpperKeys from a secret: they come only from a draw or an opened, committed secret",
+        "pub fn f() { let _ = aeyo_vault::derive::UpperKeys::derive(&[0; 16], 1, &[0; 32]); }",
+        "derive",
+    ),
+    (
+        "the copy key of any upper keys: only the chain knows which generation is the first",
+        "pub fn f(k: &aeyo_vault::derive::UpperKeys) { let _ = k.copy_key_of_first(); }",
+        "copy_key_of_first",
     ),
     ("NewDevice::from_fields", "pub fn f() { let _ = aeyo_vault::pairing::NewDevice::from_fields; }", "from_fields"),
     (
         "a Qr from fields",
-        "pub fn f() { let _ = aeyo_vault::pairing::Qr { device_id: [0; 16], p256: [0; 65], hpke: [0; 32], s: [0; 32], m: [0; 16], name: String::new() }; }",
+        "pub fn f() { let _ = aeyo_vault::pairing::Qr { kind: aeyo_vault::entry::DeviceKind::Full, device_id: [0; 16], p256: [0; 65], hpke: [0; 32], s: [0; 32], m: [0; 16], name: String::new() }; }",
         "private",
     ),
     ("an Offer from fields", "pub fn f() { let _ = aeyo_vault::pairing::Offer { s: [0; 32] }; }", "private"),
@@ -393,7 +403,7 @@ const CLOSED: &[(&str, &str, &str)] = &[
     ("Added::from_fields", "pub fn f() { let _ = aeyo_vault::writer::Added::from_fields; }", "from_fields"),
     (
         "an EntrySecrets from fields",
-        "pub fn f(k: aeyo_vault::derive::GenerationKeys) -> aeyo_vault::slot::EntrySecrets { aeyo_vault::slot::EntrySecrets { new_keys: k, previous_keys: None, name: None } }",
+        "pub fn f(k: aeyo_vault::derive::GenerationKeys) -> aeyo_vault::slot::EntrySecrets { aeyo_vault::slot::EntrySecrets { new_keys: k, previous_keys: None, upper: None, previous_upper: None, name: None } }",
         "private",
     ),
 ];

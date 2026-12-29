@@ -52,6 +52,8 @@ pub enum Error {
     PayloadTooLong,
     /// §5.1: `n` is 0; batch numbers start at 1.
     BatchNumberZero,
+    /// §5.1: an assistant's `latest` does not fit its six bytes.
+    LatestTooLarge,
     /// §5.1: the author's first batch has `prev` of 32 zero bytes.
     FirstBatchPrevNotZero,
     /// §5.1: the keys given to seal belong to another vault than the batch's.
@@ -88,8 +90,10 @@ pub enum Error {
     /// §6.3: two slots with one label.
     SlotLabelRepeated,
 
-    /// §7: a QR payload whose version is not 1.
+    /// §7: a QR payload whose version is neither 1 nor 3.
     QrUnknownVersion,
+    /// §7: a pasted text that is a full device's: only the app's own scanner adds one.
+    QrPastedFullDevice,
     /// §7: a QR payload shorter than its fixed fields.
     QrTruncated,
     /// §7: a QR text that does not start with the link prefix.
@@ -127,7 +131,7 @@ pub enum Error {
     WireLookupCount,
     /// §13.3: a lookup whose pairs do not strictly ascend by `d` then `n`; `CART.md` §9.3: by membership id then tag.
     WireLookupOrder,
-    /// §13.3: a batch's `409` whose reason is neither `1` nor `2`.
+    /// §13.3: a batch's `409` whose reason is not `1`, `2` or `3`.
     WireReasonUnknown,
 
     /// `CART.md` §7.4: the entry a link is made from is not an invite adding the keys of the link's secret.

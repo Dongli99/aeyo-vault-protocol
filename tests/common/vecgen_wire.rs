@@ -162,7 +162,7 @@ fn wire_vectors() -> Value {
         &[vec![1], head.clone(), vec![0]].concat(),
         "WireTrailingBytes",
     ));
-    v.push(refused("conflict", "reason 3", &[3], "WireReasonUnknown"));
+    v.push(refused("conflict", "reason 4", &[4], "WireReasonUnknown"));
     v.push(refused("conflict", "reason 0", &[0], "WireReasonUnknown"));
     v.push(refused("conflict", "no body", &[], "WireTruncated"));
 
@@ -237,7 +237,7 @@ fn wire_vectors() -> Value {
 
     file(
         "wire",
-        "§13.3: the bodies the endpoints name. A 'head', 'entries', 'page', 'conflict' (a batch's 409), 'created' (a 201's number) or 'lookup' (the request) has its 'fields' and its 'body'; an encoder given the fields writes the body, and a parser given the body reads the fields. Numbers are decimal strings, since a u64 does not fit a JSON number. A '<op>_refused' vector is a body a parser refuses, with the Error variant: a body shorter than its structure, bytes after it, a lookup of no pair or of more than 64, a lookup whose pairs do not strictly ascend by d then n, or a conflict whose reason is neither 1 nor 2.",
+        "§13.3: the bodies the endpoints name. A 'head', 'entries', 'page', 'conflict' (a batch's 409), 'created' (a 201's number) or 'lookup' (the request) has its 'fields' and its 'body'; an encoder given the fields writes the body, and a parser given the body reads the fields. Numbers are decimal strings, since a u64 does not fit a JSON number. A '<op>_refused' vector is a body a parser refuses, with the Error variant: a body shorter than its structure, bytes after it, a lookup of no pair or of more than 64, a lookup whose pairs do not strictly ascend by d then n, or a conflict whose reason is not 1, 2 or 3.",
         v,
     )
 }

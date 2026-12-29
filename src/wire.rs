@@ -139,6 +139,9 @@ pub enum Conflict {
     Generation(Head),
     /// Reason `2`: `(d, n)` holds another envelope.
     Number,
+    /// Reason `3`: an assistant's envelope names a `latest` too far ahead of the service's time (§10.1). The assistant
+    /// keeps the envelope and sends it again later.
+    Ahead,
 }
 
 /// A batch's `409` body: `u8` reason, then for reason `1` the `head`.
@@ -146,6 +149,7 @@ pub fn encode_conflict(conflict: &Conflict) -> Vec<u8> {
     match conflict {
         Conflict::Generation(head) => [&[1u8][..], &head.encode()].concat(),
         Conflict::Number => vec![2],
+        Conflict::Ahead => vec![3],
     }
 }
 
@@ -154,6 +158,7 @@ pub fn parse_conflict(body: &[u8]) -> Result<Conflict, Error> {
     let conflict = match r.u8()? {
         1 => Conflict::Generation(r.head()?),
         2 => Conflict::Number,
+        3 => Conflict::Ahead,
         _ => return Err(Error::WireReasonUnknown),
     };
     r.finish()?;

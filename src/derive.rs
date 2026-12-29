@@ -120,6 +120,56 @@ impl core::fmt::Debug for GenerationKeys {
     }
 }
 
+/// §4.2: a generation of version 3, which starts from an **upper secret** `U_g`: its `G_g` is derived from it, so a holder
+/// of this holds that generation's `GenerationKeys` too, and nothing leads back from those to `U_g`. **Only a full
+/// device and the code hold one**: what needs `U_g` takes this type, which an assistant's reading never makes. Made only
+/// from a secret the crate drew (a writer's `U_new`) or opened and checked against the generation's commitment.
+#[derive(Clone, PartialEq, Eq)]
+pub struct UpperKeys {
+    pub(crate) secret: [u8; 32],
+    pub(crate) uprk: [u8; 32],
+    pub(crate) keys: GenerationKeys,
+}
+
+impl UpperKeys {
+    pub(crate) fn derive(vault_id: &[u8; 16], generation: u32, secret: &[u8; 32]) -> Self {
+        let uprk = hkdf_extract(vault_id, secret);
+        let g = expand32(&uprk, &labelled(b"aeyo-vault/1 generation", generation));
+        UpperKeys { secret: *secret, uprk, keys: GenerationKeys::derive(vault_id, generation, &g) }
+    }
+
+    /// The keys of this generation that a full device and an assistant share, from `G_g`.
+    pub fn generation_keys(&self) -> &GenerationKeys {
+        &self.keys
+    }
+
+    pub fn generation(&self) -> u32 {
+        self.keys.generation
+    }
+
+    /// `U_g`.
+    pub fn secret(&self) -> &[u8; 32] {
+        &self.secret
+    }
+
+    /// `UPRK_g`: what only a full device may derive comes from it.
+    pub fn uprk(&self) -> &[u8; 32] {
+        &self.uprk
+    }
+
+    /// §4.2's copy key, as this generation would give it. It is the vault's only where this generation is the one the
+    /// log's first entry of version 3 starts (`log::UpperChain::copy_key`).
+    pub(crate) fn copy_key_of_first(&self) -> [u8; 32] {
+        expand32(&self.uprk, &labelled(b"aeyo-vault/1 copy key", self.keys.generation))
+    }
+}
+
+impl core::fmt::Debug for UpperKeys {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("UpperKeys").field("generation", &self.keys.generation).finish_non_exhaustive()
+    }
+}
+
 /// §4.3: `K_obj = HKDF(salt = r, IKM = batch_root_g, info = "aeyo-vault/1 object key", L = 32)`.
 pub(crate) fn object_key(batch_root: &[u8; 32], r: &[u8; 32]) -> [u8; 32] {
     expand32(&hkdf_extract(r, batch_root), b"aeyo-vault/1 object key")

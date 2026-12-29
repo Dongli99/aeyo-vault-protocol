@@ -4,6 +4,8 @@
 use crate::{Error, aead, derive, envelope::hash, ids};
 
 pub const FORMAT_VERSION: u8 = 1;
+/// §6.2: the version of the entries that let an assistant in. Version 2 is the shared cart's (`CART.md`).
+pub const FORMAT_VERSION_3: u8 = 3;
 /// §6.3: at most 15 member devices, so at most 16 slots with the code's.
 pub const MAX_MEMBERS: usize = 15;
 pub const SEALED_SECRET_LEN: usize = 48;
@@ -17,6 +19,56 @@ pub const CODE_ID: [u8; 16] = [0; 16];
 const SIGNATURE_LABEL: &[u8] = b"aeyo-vault/1 log";
 const PROOF_LABEL: &[u8] = b"aeyo-vault/1 code proof";
 const ZEROS_32: [u8; 32] = [0; 32];
+
+/// §6.2: an entry's format version. A vault starts at `One`, and once it writes `Three` every entry after is `Three`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Version {
+    One,
+    Three,
+}
+
+impl Version {
+    pub fn code(self) -> u8 {
+        match self {
+            Version::One => FORMAT_VERSION,
+            Version::Three => FORMAT_VERSION_3,
+        }
+    }
+
+    pub(crate) fn from_code(code: u8) -> Option<Version> {
+        match code {
+            FORMAT_VERSION => Some(Version::One),
+            FORMAT_VERSION_3 => Some(Version::Three),
+            _ => None,
+        }
+    }
+}
+
+/// §6.2, §6.9: which kind of device a member is. Fixed for a device: another kind is a new device, with new keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceKind {
+    /// Every device that is not an assistant: it holds the upper secrets, and writes entries.
+    Full,
+    /// §6.9: reads and writes batches, and changes nothing about the vault.
+    Assistant,
+}
+
+impl DeviceKind {
+    pub fn code(self) -> u8 {
+        match self {
+            DeviceKind::Full => 1,
+            DeviceKind::Assistant => 2,
+        }
+    }
+
+    fn from_code(code: u8) -> Option<DeviceKind> {
+        match code {
+            1 => Some(DeviceKind::Full),
+            2 => Some(DeviceKind::Assistant),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -70,14 +122,21 @@ impl Actor {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AddedDevice {
     id: [u8; 16],
+    /// Carried only by an entry of version 3; a device an entry of version 1 adds is a full device.
+    pub kind: DeviceKind,
     /// SEC1 uncompressed.
     pub p256: [u8; 65],
     pub hpke: [u8; 32],
 }
 
 impl AddedDevice {
+    /// A full device.
     pub fn new(p256: [u8; 65], hpke: [u8; 32]) -> AddedDevice {
-        AddedDevice { id: ids::device_id(&p256), p256, hpke }
+        AddedDevice::of_kind(DeviceKind::Full, p256, hpke)
+    }
+
+    pub fn of_kind(kind: DeviceKind, p256: [u8; 65], hpke: [u8; 32]) -> AddedDevice {
+        AddedDevice { id: ids::device_id(&p256), kind, p256, hpke }
     }
 
     /// The id the P-256 key derives.
@@ -98,6 +157,7 @@ pub struct Slot {
 /// §6.2: every field from the format version through the removed devices.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Head {
+    pub version: Version,
     pub kind: Kind,
     pub vault_id: [u8; 16],
     pub index: u64,
@@ -115,7 +175,7 @@ pub struct Head {
 
 impl Head {
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = vec![FORMAT_VERSION, self.kind.code()];
+        let mut out = vec![self.version.code(), self.kind.code()];
         out.extend_from_slice(&self.vault_id);
         out.extend_from_slice(&self.index.to_be_bytes());
         out.extend_from_slice(&self.prev);
@@ -128,6 +188,9 @@ impl Head {
             None => out.push(0),
             Some(a) => {
                 out.push(1);
+                if self.version == Version::Three {
+                    out.push(a.kind.code());
+                }
                 out.extend_from_slice(&a.p256);
                 out.extend_from_slice(&a.hpke);
             }
@@ -161,6 +224,8 @@ pub struct Entry {
     pub slots: Vec<Slot>,
     /// Change only: `G_g` sealed, with its tag.
     pub previous_secret: Option<[u8; SEALED_SECRET_LEN]>,
+    /// A change of version 3 only: `U_g` sealed, with its tag; zeros in the log's first entry of version 3.
+    pub previous_upper_secret: Option<[u8; SEALED_SECRET_LEN]>,
     /// When the head adds a device: its name, sealed, with its tag.
     pub name: Option<[u8; SEALED_NAME_LEN]>,
     /// A change that sets code keys: Ed25519 by the new R.
@@ -182,6 +247,8 @@ pub enum ParseError {
     CodeActorIdNotZero,
     /// The added count is neither `0` nor `1`.
     AddedCountInvalid,
+    /// An entry of version 3 adds a device whose kind byte is neither `1` nor `2`.
+    AddedKindInvalid,
 }
 
 struct Cursor<'a> {
@@ -209,9 +276,7 @@ impl Cursor<'_> {
 impl Entry {
     pub fn parse(bytes: &[u8]) -> Result<Entry, ParseError> {
         let mut c = Cursor { bytes, pos: 0 };
-        if c.u8()? != FORMAT_VERSION {
-            return Err(ParseError::UnknownVersion);
-        }
+        let version = Version::from_code(c.u8()?).ok_or(ParseError::UnknownVersion)?;
         let kind = Kind::from_code(c.u8()?).ok_or(ParseError::UnknownKind)?;
         let vault_id = c.array()?;
         let index = u64::from_be_bytes(c.array()?);
@@ -228,12 +293,19 @@ impl Entry {
         let commitment = c.array()?;
         let added = match c.u8()? {
             0 => None,
-            1 => Some(AddedDevice::new(c.array()?, c.array()?)),
+            1 => {
+                let kind = match version {
+                    Version::One => DeviceKind::Full,
+                    Version::Three => DeviceKind::from_code(c.u8()?).ok_or(ParseError::AddedKindInvalid)?,
+                };
+                Some(AddedDevice::of_kind(kind, c.array()?, c.array()?))
+            }
             _ => return Err(ParseError::AddedCountInvalid),
         };
         let removed_count = c.u8()?;
         let removed = (0..removed_count).map(|_| c.array()).collect::<Result<Vec<_>, _>>()?;
         let head = Head {
+            version,
             kind,
             vault_id,
             index,
@@ -252,13 +324,15 @@ impl Entry {
             .map(|_| Ok(Slot { label: c.array()?, enc: c.array()?, ciphertext: c.array()? }))
             .collect::<Result<Vec<_>, ParseError>>()?;
         let previous_secret = if kind == Kind::Change { Some(c.array()?) } else { None };
+        let previous_upper_secret =
+            if kind == Kind::Change && version == Version::Three { Some(c.array()?) } else { None };
         let name = if head.added.is_some() { Some(c.array()?) } else { None };
         let code_proof = if kind == Kind::Change && head.sets_code_keys() { Some(c.array()?) } else { None };
         let signature = c.array()?;
         if c.pos != bytes.len() {
             return Err(ParseError::TrailingBytes);
         }
-        Ok(Entry { head, slots, previous_secret, name, code_proof, signature })
+        Ok(Entry { head, slots, previous_secret, previous_upper_secret, name, code_proof, signature })
     }
 
     /// The head, the slot count and the slots: the associated data of the previous secret.
@@ -273,16 +347,23 @@ impl Entry {
         out
     }
 
-    /// Through the previous secret: the associated data of the name.
+    /// Through the previous secret: the associated data of the previous upper secret, and, in version 1, of the name.
     pub fn through_previous_secret(&self) -> Vec<u8> {
         let mut out = self.through_slots();
         out.extend(self.previous_secret.iter().flatten());
         out
     }
 
+    /// Through both previous secrets: the associated data of the name.
+    pub fn through_previous_secrets(&self) -> Vec<u8> {
+        let mut out = self.through_previous_secret();
+        out.extend(self.previous_upper_secret.iter().flatten());
+        out
+    }
+
     /// Through the name: every byte above the code proof.
     pub fn through_name(&self) -> Vec<u8> {
-        let mut out = self.through_previous_secret();
+        let mut out = self.through_previous_secrets();
         out.extend(self.name.iter().flatten());
         out
     }
@@ -319,6 +400,32 @@ impl Entry {
 /// §6.2: the key of the sealed previous secret, from `log_root` of the generation the entry starts.
 pub(crate) fn previous_secret_key(log_root: &[u8; 32]) -> [u8; 32] {
     derive::expand32(log_root, b"aeyo-vault/1 log previous secret")
+}
+
+/// §6.2: the key of the sealed previous upper secret, from `UPRK` of the generation the entry starts, `g + 1`.
+pub(crate) fn previous_upper_key(uprk: &[u8; 32], new_generation: u32) -> [u8; 32] {
+    derive::expand32(uprk, &derive::labelled(b"aeyo-vault/1 log previous upper secret", new_generation))
+}
+
+/// Seals `U_g`: ChaCha20-Poly1305, the zero nonce, `aad` every byte before it (`Entry::through_previous_secret`).
+pub(crate) fn seal_previous_upper(
+    uprk: &[u8; 32],
+    new_generation: u32,
+    aad: &[u8],
+    secret: &[u8; 32],
+) -> [u8; SEALED_SECRET_LEN] {
+    let key = previous_upper_key(uprk, new_generation);
+    aead::seal(&key, &aead::ZERO_NONCE, aad, secret).try_into().expect("32 + 16 bytes")
+}
+
+pub(crate) fn open_previous_upper(
+    uprk: &[u8; 32],
+    new_generation: u32,
+    aad: &[u8],
+    sealed: &[u8; SEALED_SECRET_LEN],
+) -> Result<[u8; 32], Error> {
+    let plain = aead::open(&previous_upper_key(uprk, new_generation), &aead::ZERO_NONCE, aad, sealed)?;
+    Ok(plain.try_into().expect("48 − 16 bytes"))
 }
 
 /// §6.2: the key of the sealed name.

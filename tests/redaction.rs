@@ -67,7 +67,11 @@ fn no_type_that_holds_a_secret_prints_it() {
     let signature = sign_raw(&w.a.sk, &batch.signed_message().unwrap());
     let envelope =
         envelope::seal_batch(&batch, &keys, &signature, &mut Script::one(&seed::<32>("redaction r"))).unwrap();
-    let lookup = envelope::Lookup::Keys { batch_root: *keys.batch_root(), author_key: w.a.p256 };
+    let lookup = envelope::Lookup::Keys {
+        batch_root: *keys.batch_root(),
+        author_key: w.a.p256,
+        author_kind: aeyo_vault::entry::DeviceKind::Full,
+    };
     let Verdict::Accept(opened) = envelope::open_batch(&envelope, st.vault_id(), |_| lookup) else { panic!() };
 
     let everything: Vec<(&str, String, Vec<&[u8]>)> = vec![

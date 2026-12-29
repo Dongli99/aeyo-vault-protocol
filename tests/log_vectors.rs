@@ -4,6 +4,7 @@
 
 mod common;
 
+use aeyo_vault::entry::Version;
 use aeyo_vault::{
     Error, b64,
     derive::GenerationKeys,
@@ -115,6 +116,7 @@ fn entry() {
         let new_generation = v["new_generation"].as_u64().unwrap() as u32;
         let keys = aeyo_vault::derive::GenerationKeys::from_secret(&vault_id, new_generation, &secret);
         let head = Head {
+            version: Version::One,
             kind,
             vault_id,
             index: v["index"].as_u64().unwrap(),
@@ -149,6 +151,7 @@ fn entry() {
             head,
             slots: vec![],
             previous_secret: None,
+            previous_upper_secret: None,
             name: None,
             code_proof: None,
             signature: unhex_n(s(&v, "signature")),

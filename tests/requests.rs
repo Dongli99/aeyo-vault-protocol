@@ -151,9 +151,9 @@ fn a_genesis_is_judged_as_every_entry_is_on_the_empty_log_of_its_own_vault() {
 #[test]
 fn an_envelopes_header_is_read_with_no_key_and_refused_as_open_batch_refuses() {
     let vault = [1u8; 16];
-    let header = Header { vault_id: vault, generation: 3, d: [2; 16], n: 5, r: [4; 32] };
+    let header = Header { vault_id: vault, generation: 3, d: [2; 16], n: 5, r: [4; 32], latest: None };
     // A header and a tag's worth of bytes: nothing past the header is read.
-    let envelope = [header.encode().to_vec(), vec![0; 16]].concat();
+    let envelope = [header.encode(), vec![0; 16]].concat();
     assert_eq!(envelope.len(), HEADER_LEN + 16);
     assert_eq!(Header::parse(&envelope, &vault), Ok(header.clone()));
 

@@ -4,7 +4,7 @@
 
 use crate::{
     Error, b64,
-    entry::{self, AddedDevice, Entry, Kind, ParseError},
+    entry::{self, AddedDevice, DeviceKind, Entry, Kind, ParseError},
     envelope::hash,
     hpke_seal, ids, keys,
     log::{Anchor, FoldStop, State},
@@ -13,6 +13,8 @@ use crate::{
 use rand_core::CryptoRng;
 
 pub const QR_VERSION: u8 = 1;
+/// §7 step 2: the version of an assistant's code or link.
+pub const QR_VERSION_ASSISTANT: u8 = 3;
 /// §7 step 2: the text every QR code starts with, so a phone's camera opens the app.
 pub const QR_PREFIX: &str = "https://aeyo.app/p#";
 /// A device name in the QR code: 1 to 24 bytes.
@@ -68,12 +70,21 @@ impl Offer {
     }
 }
 
-/// §7 step 2: the QR payload for `me` and `offer`. A name longer than 24 bytes is cut on a character boundary; what
-/// remains must be 1 to 24 bytes with no zero byte.
+/// §7 step 2: the QR payload for `me` and `offer`, of a full device. A name longer than 24 bytes is cut on a character
+/// boundary; what remains must be 1 to 24 bytes with no zero byte.
 pub fn encode_qr(me: &NewDevice, offer: &Offer, name: &str) -> Result<Vec<u8>, Error> {
+    encode_payload(QR_VERSION, me, offer, name)
+}
+
+/// `encode_qr`'s payload for an assistant: version 3, and otherwise the same.
+pub fn encode_assistant_qr(me: &NewDevice, offer: &Offer, name: &str) -> Result<Vec<u8>, Error> {
+    encode_payload(QR_VERSION_ASSISTANT, me, offer, name)
+}
+
+fn encode_payload(version: u8, me: &NewDevice, offer: &Offer, name: &str) -> Result<Vec<u8>, Error> {
     let name = cut_name(name, QR_NAME_MAX).as_bytes();
     entry::check_name_bytes(name, QR_NAME_MAX)?;
-    let mut out = vec![QR_VERSION];
+    let mut out = vec![version];
     out.extend_from_slice(&keys::compress_p256(&me.p256)?);
     out.extend_from_slice(&me.hpke_public);
     out.extend_from_slice(&offer.s);
@@ -85,6 +96,12 @@ pub fn encode_qr(me: &NewDevice, offer: &Offer, name: &str) -> Result<Vec<u8>, E
 /// `encode_qr`'s bytes, at most 182 characters.
 pub fn qr_text(me: &NewDevice, offer: &Offer, name: &str) -> Result<String, Error> {
     Ok(format!("{QR_PREFIX}{}", b64::encode(&encode_qr(me, offer, name)?)))
+}
+
+/// §7 step 2: the link an assistant sends, since it may have no screen a phone can scan: `qr_text`'s text, of
+/// `encode_assistant_qr`'s bytes. A screen may show it as a code.
+pub fn assistant_text(me: &NewDevice, offer: &Offer, name: &str) -> Result<String, Error> {
+    Ok(format!("{QR_PREFIX}{}", b64::encode(&encode_assistant_qr(me, offer, name)?)))
 }
 
 /// §7: the pairing check, six decimal digits.
@@ -118,6 +135,8 @@ pub fn check(s: &[u8; 32], entry_bytes: &[u8]) -> PairingCheck {
 /// and its device id and mailbox id the ones those keys derive (§4.1, §7).
 #[derive(Clone, PartialEq, Eq)]
 pub struct Qr {
+    /// The kind the version says.
+    pub(crate) kind: DeviceKind,
     pub(crate) device_id: [u8; 16],
     /// The key as the entry carries it, decompressed (§4.6).
     pub(crate) p256: [u8; 65],
@@ -134,6 +153,12 @@ impl core::fmt::Debug for Qr {
 }
 
 impl Qr {
+    /// §7 step 3: what the person is told before their authentication: for an assistant, that it will read everything
+    /// in the vault, its past included, and that the name is only what the link says.
+    pub fn kind(&self) -> DeviceKind {
+        self.kind
+    }
+
     pub fn device_id(&self) -> &[u8; 16] {
         &self.device_id
     }
@@ -166,9 +191,12 @@ impl Qr {
 /// §7 step 3: refuses a payload of another version or too short, an HPKE key that is not a valid X25519 key, a P-256
 /// key that does not decompress to a valid point, and a name that is not 1 to 24 bytes of UTF-8 with no zero byte.
 pub fn parse_qr(bytes: &[u8]) -> Result<Qr, Error> {
-    if bytes.first() != Some(&QR_VERSION) {
-        return Err(if bytes.is_empty() { Error::QrTruncated } else { Error::QrUnknownVersion });
-    }
+    let kind = match bytes.first() {
+        Some(&QR_VERSION) => DeviceKind::Full,
+        Some(&QR_VERSION_ASSISTANT) => DeviceKind::Assistant,
+        Some(_) => return Err(Error::QrUnknownVersion),
+        None => return Err(Error::QrTruncated),
+    };
     if bytes.len() < QR_FIXED {
         return Err(Error::QrTruncated);
     }
@@ -179,6 +207,7 @@ pub fn parse_qr(bytes: &[u8]) -> Result<Qr, Error> {
     let name = &bytes[QR_FIXED..];
     entry::check_name_bytes(name, QR_NAME_MAX)?;
     Ok(Qr {
+        kind,
         device_id: ids::device_id(&p256),
         p256,
         hpke,
@@ -197,6 +226,16 @@ pub fn parse_qr_text(text: &str) -> Result<Qr, Error> {
         return Err(Error::QrTextTooLong);
     }
     parse_qr(&b64::decode(body)?)
+}
+
+/// §7 step 3: `parse_qr_text` of a text the person pasted, which takes only an assistant's link: **a full device is
+/// added only by a code the app's own scanner reads,** so a pasted text of version 1 is refused.
+pub fn parse_pasted_text(text: &str) -> Result<Qr, Error> {
+    let qr = parse_qr_text(text)?;
+    match qr.kind {
+        DeviceKind::Assistant => Ok(qr),
+        DeviceKind::Full => Err(Error::QrPastedFullDevice),
+    }
 }
 
 /// §7: `"aeyo-vault/1 pairing" ‖ m`, the HPKE `info` and `psk_id` of the pairing message.
@@ -351,6 +390,8 @@ pub enum JoinRefusal {
     NoDeviceAdded,
     AddedP256Mismatch,
     AddedHpkeMismatch,
+    /// The entry adds the device as another kind than the one its code said (§7 step 5).
+    AddedKindMismatch,
     /// The fetched log does not fold up to the entry, or does not hold it at its index (§6.5).
     Log(FoldStop),
     Secret(SecretRefusal),
@@ -381,24 +422,42 @@ pub struct Joined {
 /// device, with both its public keys (its id follows from its P-256 key), and its slot opens and reproduces the
 /// commitment, and the previous secret and the name open, by the code a member's verdict uses. Entries of `log` after the entry are the caller's to
 /// take through `log::member_verdict`.
+///
+/// This is the join of a full device, whose code was version 1: an entry that adds it as an assistant is refused. An
+/// assistant joins by `join_assistant`.
 pub fn join(log: &[&[u8]], entry_bytes: &[u8], me: &NewDevice) -> Result<Joined, JoinRefusal> {
+    join_as(DeviceKind::Full, log, entry_bytes, me)
+}
+
+/// `join` for an assistant, whose code or link was version 3: the entry must add it as an assistant, and its secrets hold
+/// no upper keys.
+pub fn join_assistant(log: &[&[u8]], entry_bytes: &[u8], me: &NewDevice) -> Result<Joined, JoinRefusal> {
+    join_as(DeviceKind::Assistant, log, entry_bytes, me)
+}
+
+fn join_as(kind: DeviceKind, log: &[&[u8]], entry_bytes: &[u8], me: &NewDevice) -> Result<Joined, JoinRefusal> {
     let entry = Entry::parse(entry_bytes).map_err(JoinRefusal::EntryMalformed)?;
     if entry.head.kind != Kind::Change {
         return Err(JoinRefusal::NotAChange);
     }
-    let Some(AddedDevice { p256, hpke, .. }) = entry.head.added else { return Err(JoinRefusal::NoDeviceAdded) };
+    let Some(AddedDevice { kind: added_as, p256, hpke, .. }) = entry.head.added else {
+        return Err(JoinRefusal::NoDeviceAdded);
+    };
     if p256 != me.p256 {
         return Err(JoinRefusal::AddedP256Mismatch);
     }
     if hpke != me.hpke_public {
         return Err(JoinRefusal::AddedHpkeMismatch);
     }
+    if added_as != kind {
+        return Err(JoinRefusal::AddedKindMismatch);
+    }
     let index = entry.head.index;
     let upto = usize::try_from(index).ok().and_then(|i| i.checked_add(1)).map_or(log.len(), |end| end.min(log.len()));
     let anchor = Anchor::Entry { index, hash: hash(entry_bytes) };
     let state = State::fold(entry.head.vault_id, &log[..upto], &anchor).map_err(JoinRefusal::Log)?;
     let previous_commitment = (entry.head.generation as usize).checked_sub(1).and_then(|i| state.commitments.get(i));
-    match slot::open_entry_secrets(&entry, &Reader::device(me), previous_commitment) {
+    match slot::open_entry_secrets(&entry, &Reader::device(me), kind, previous_commitment) {
         Ok(Some(secrets)) => Ok(Joined { state, secrets }),
         // The fold has checked that the entry has a slot for every member it leaves, this device included.
         Ok(None) => Err(JoinRefusal::Secret(SecretRefusal::SlotDoesNotOpen)),

@@ -615,7 +615,8 @@ fn positive(f: &Fixture, name: &str, n: u64, prev: [u8; 32], payload_len: usize,
 
 /// Rebuilds the sealed inner plaintext of a fixture batch by hand, so a negative vector can break exactly one rule.
 fn raw_envelope(f: &Fixture, n: u64, r: &[u8; 32], inner: &[u8]) -> Vec<u8> {
-    let header = envelope::Header { vault_id: f.vault_id, generation: f.generation, d: f.d, n, r: *r }.encode();
+    let header =
+        envelope::Header { vault_id: f.vault_id, generation: f.generation, d: f.d, n, r: *r, latest: None }.encode();
     let mut out = header.to_vec();
     out.extend_from_slice(&aead::seal_object(&vectors::object_key(&f.batch_root, r), &header, inner));
     out

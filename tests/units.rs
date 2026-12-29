@@ -2,6 +2,7 @@
 
 mod common;
 
+use aeyo_vault::entry::DeviceKind;
 use aeyo_vault::{
     Error, aead,
     derive::GenerationKeys,
@@ -239,7 +240,7 @@ impl Rig {
     }
 
     fn lookup(&self) -> Lookup {
-        Lookup::Keys { batch_root: self.batch_root, author_key: self.pk }
+        Lookup::Keys { batch_root: self.batch_root, author_key: self.pk, author_kind: DeviceKind::Full }
     }
 
     fn seal(&self, payload: &[u8]) -> Vec<u8> {
