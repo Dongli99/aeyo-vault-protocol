@@ -606,7 +606,7 @@ included, and can do less.
 | **It may not** | Write a log entry (§6.1). Hold the code: it is never shown one, and puts none in escrow (§8.4). Hold an upper secret (§4.2). Delete anything, or write anything else: the merge layer never applies it (M14). **So a person will find that it cannot** remove an item, take back a purchase it recorded, make a list, a store or a category, or move an item into a shared cart. |
 | **Moves** | Moving an item from one vault to another is a person's act. An assistant's own app refuses to write one, and no device carries one out that an assistant's write asks for: to add to a shared cart, an assistant writes in that cart. |
 | **Its share of the space** | §13.3. |
-| **Its end** | A removal like any other (§6.7). The vault's last full device removes the assistants with itself (§6.4). |
+| **Its end** | A removal like any other (§6.7). A change that would leave no full device removes every assistant too (§6.4), and the screen that asks for it lists them. A recovery adds the device it is on, so it keeps them. |
 
 **An assistant is added in three steps, in this order,** the first two once for a vault:
 
@@ -839,7 +839,7 @@ decides, in this order, and in one step with storing it:**
 
 | Step | When | Answer |
 |---|---|---|
-| 1 | **The device is current,** and the envelope's vault id and `d` are the path's and the requesting device's, and its version that device's kind's (§5.1). | Otherwise `403` or `400`. |
+| 1 | **The device is current,** and the envelope's vault id and `d` are the path's and the requesting device's, and its version that device's kind's (§5.1). | Otherwise `403` for a device that is not current, or is not `d`, and `400` for the rest. |
 | 2 | **An identical envelope is already stored.** | `201`, with that envelope's arrival sequence. |
 | 3 | **`(d, n)` already holds another envelope.** | `409`, reason `2`: a clone (§10.3). A device resends only the bytes it persisted (§13.3), and step 2 answers those `201`, so its own upload never reaches this step. |
 | 4 | **The header's generation is not the current one.** | `409`, reason `1`, with the head. The device applies the log, and reseals the same signed content under the current generation (§5.3). |
