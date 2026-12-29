@@ -17,7 +17,7 @@
 //! | `envelope::seal_batch`, `seal_assistant_batch` | `r` (32) |
 //! | `cart::keys::InviteSecret::draw` | `s` (32) |
 //! | `cart::keys::draw_lane` | the lane (16) |
-//! | `cart::envelope::seal_batch` | `r` (32) |
+//! | `cart::envelope::seal_batch`, `seal_assistant_batch` | `r` (32) |
 //! | `cart::writer::write` | `G_new` (32), then each slot's HPKE seed (32), in ascending label order; an erase draws nothing |
 //!
 //! **A key reaches a seal from a checked place only.** A secret is wrapped to a key a `log::State` holds, to a parsed QR

@@ -6,7 +6,7 @@ use crate::{
     cart::{
         entry::{Entry, Kind},
         ids,
-        keys::{InviteKeys, MemberKeys},
+        keys::{AssistantKeys, InviteKeys, MemberKeys},
     },
     eddsa,
 };
@@ -30,7 +30,7 @@ impl Authoriser {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Auth {
     pub authoriser: Authoriser,
-    /// The membership's id or the invite's.
+    /// The membership's id, its assistants' id, or the invite's.
     pub principal_id: [u8; 16],
     pub signature: [u8; 64],
 }
@@ -98,6 +98,18 @@ pub fn sign_member(
     body: &[u8],
 ) -> Result<Auth, Error> {
     sign(&keys.0.sign_seed, Authoriser::Membership, member_id, method, target, vault_id, body)
+}
+
+/// An assistant's `Aeyo-Auth` (§9.2): its assistants' id signs as a member does, under its assistants' key.
+pub fn sign_assistant(
+    keys: &AssistantKeys,
+    assistants_id: [u8; 16],
+    method: &str,
+    target: &str,
+    vault_id: &[u8; 16],
+    body: &[u8],
+) -> Result<Auth, Error> {
+    sign(&keys.0.sign_seed, Authoriser::Membership, assistants_id, method, target, vault_id, body)
 }
 
 /// An invite's `Aeyo-Auth`: its id is the one its signing key and the vault give.

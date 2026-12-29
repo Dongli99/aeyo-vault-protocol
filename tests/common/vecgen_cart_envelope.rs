@@ -149,6 +149,7 @@ impl Fixture {
             membership_id: top.membership_id,
             tag: top.tag,
             r: *r,
+            latest: None,
         }
         .encode();
         let mut out = header.to_vec();

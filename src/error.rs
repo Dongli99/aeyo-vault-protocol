@@ -155,8 +155,12 @@ pub enum Error {
     EnvelopePaddingNotZero,
     /// `CART.md` §5.2: the signature does not verify under the key the log lists for the membership.
     EnvelopeSignatureInvalid,
-    /// `CART.md` §5.2: the log lists no such membership in the envelope's generation.
+    /// `CART.md` §5.2: the log lists no such membership, and no assistants, in the envelope's generation.
     EnvelopeAuthorNotMember,
+    /// `CART.md` §5.1: the version is not the author's: 3 under an assistants' id, 2 under a membership's.
+    EnvelopeVersionNotAuthorKind,
+    /// `CART.md` §5.1: a snapshot part under an assistants' id, which an assistant writes none of.
+    EnvelopeAssistantSnapshot,
     /// `CART.md` §5.1: the header's lane tag is not its `(lane, n)`'s.
     LaneTagMismatch,
     /// `CART.md` §5.1: the lane was seen under another membership.

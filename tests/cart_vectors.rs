@@ -2,6 +2,7 @@
 
 mod common;
 
+use aeyo_vault::entry::DeviceKind;
 use aeyo_vault::{
     Error,
     cart::{
@@ -261,7 +262,11 @@ fn lookup_of(v: &Value) -> Lookup {
     match v {
         Value::String(x) if x == "unreachable" => Lookup::Unreachable,
         Value::String(x) if x == "not-member" => Lookup::NotMember,
-        k => Lookup::Keys { batch_root: n(k, "batch_root"), author_key: n(k, "author_key") },
+        k => Lookup::Keys {
+            batch_root: n(k, "batch_root"),
+            author_key: n(k, "author_key"),
+            author_kind: DeviceKind::Full,
+        },
     }
 }
 
@@ -297,7 +302,11 @@ fn accepted(v: &Value) {
     let unpadded = number(v, "unpadded_length");
     assert_eq!(aeyo_vault::envelope::size_class(unpadded), sealed.len() as u64, "{name}");
 
-    let lookup = Lookup::Keys { batch_root: *keys.batch_root(), author_key: *member.signing_public() };
+    let lookup = Lookup::Keys {
+        batch_root: *keys.batch_root(),
+        author_key: *member.signing_public(),
+        author_kind: DeviceKind::Full,
+    };
     let lane = batch.lane;
     let got = envelope::open_batch(&sealed, &vault_id, |_| lookup, |l| seen_of(v).filter(|_| *l == lane));
     let Verdict::Accept(o) = got else { panic!("{name}: {got:?}") };
@@ -412,7 +421,11 @@ fn reseal(v: &Value) {
         let member = member_of(&side["member"]);
         let sealed = envelope::seal_batch(&batch, &keys, &member, &mut Script::one(&n::<32>(side, "r"))).unwrap();
         expect(name, side, "envelope", &sealed);
-        let lookup = Lookup::Keys { batch_root: *keys.batch_root(), author_key: *member.signing_public() };
+        let lookup = Lookup::Keys {
+            batch_root: *keys.batch_root(),
+            author_key: *member.signing_public(),
+            author_kind: DeviceKind::Full,
+        };
         let got = envelope::open_batch(&sealed, &vault_id, |_| lookup, |_| None);
         let Verdict::Accept(o) = got else { panic!("{name}: {got:?}") };
         opened.push((sealed, *keys.batch_root(), *member.signing_public(), *o));
@@ -425,7 +438,7 @@ fn reseal(v: &Value) {
     assert_ne!(one.header.generation, two.header.generation, "{name}");
     // Under the other generation's listed key, each is refused.
     for (envelope, batch_root, author_key) in [(&first, root_1, key_2), (&second, root_2, key_1)] {
-        let lookup = Lookup::Keys { batch_root, author_key };
+        let lookup = Lookup::Keys { batch_root, author_key, author_kind: DeviceKind::Full };
         let got = envelope::open_batch(envelope, &vault_id, |_| lookup, |_| None);
         assert_eq!(got, Verdict::Refuse(Error::EnvelopeSignatureInvalid), "{name}");
     }

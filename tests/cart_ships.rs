@@ -13,6 +13,7 @@ use aeyo_vault::cart::{
     slot::Reader,
     writer::{self, Plan},
 };
+use aeyo_vault::entry::DeviceKind;
 use common::Draws;
 
 #[test]
@@ -76,6 +77,7 @@ fn a_shipping_build_shares_a_cart_joins_it_and_seals_a_batch_the_founder_opens()
     let lookup = |h: &envelope::Header| Lookup::Keys {
         batch_root: *secrets.new_keys().batch_root(),
         author_key: *state.member_key_in(&h.membership_id, h.generation).unwrap(),
+        author_kind: DeviceKind::Full,
     };
     let Verdict::Accept(got) = envelope::open_batch(&sealed, &vault, lookup, |_| None) else {
         panic!("the founder does not open the batch");
