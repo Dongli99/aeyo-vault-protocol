@@ -8,12 +8,29 @@ use crate::{
     derive::{GenerationKeys, UpperKeys},
     entry::{self, AddedDevice, Entry},
     hpke_seal::{self, Sealed},
-    log::{FoldStop, State},
+    log::{FoldStop, Held, Party, State},
     recovery::Derived,
     slot::{self, EntrySecrets, Reader, SecretRefusal},
     writer::{self, Added, Draft, Plan, Refusal},
 };
 use rand_core::CryptoRng;
+
+impl<'a> From<&'a GenerationKeys> for Held<'a> {
+    fn from(keys: &'a GenerationKeys) -> Held<'a> {
+        Held { keys, upper: None }
+    }
+}
+
+impl<'a> From<&'a UpperKeys> for Held<'a> {
+    fn from(upper: &'a UpperKeys) -> Held<'a> {
+        Held { keys: upper.generation_keys(), upper: Some(upper) }
+    }
+}
+
+/// §6.1's change from the keys a test names, of the log's current generation or not: `Plan::change` takes the opened log.
+pub fn change<'a>(by: Party, previous: impl Into<Held<'a>>) -> Plan<'a> {
+    Plan::closing(by, Some(previous.into()))
+}
 
 /// Format 2's raw derivations (`CART.md` §4), the secrets of its keys, and what its log's writer will call.
 pub mod cart {
@@ -31,9 +48,19 @@ pub mod cart {
     };
     use rand_core::CryptoRng;
 
-    /// §4.3's account root of a `PRK` or a `UPRK` the caller names: a device's roots come from `keys::account_roots`.
-    pub fn account_root(prk: &[u8; 32], generation: u32) -> AccountRoot {
-        AccountRoot::derive(prk, generation)
+    /// §4.3's account root of one generation's keys, or upper keys: a device's roots come from `keys::account_roots`.
+    pub fn account_root<'a>(private: impl Into<crate::log::Held<'a>>) -> AccountRoot {
+        AccountRoot::derive(private.into())
+    }
+
+    /// An account root and an assistant root as bytes, of one generation or not.
+    pub fn account_root_from(root: &[u8; 32], assistants: &[u8; 32]) -> AccountRoot {
+        AccountRoot { root: *root, assistants: AssistantRoot::restore(assistants) }
+    }
+
+    /// A membership's keys that carry other assistants' keys than their root gives: no reader may take the yes they write.
+    pub fn with_assistants(keys: &MemberKeys, assistants: &AssistantKeys) -> MemberKeys {
+        MemberKeys(keys.0.clone(), assistants.listed())
     }
 
     /// §4.3's assistant root of one generation's keys.

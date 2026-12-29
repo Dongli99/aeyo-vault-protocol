@@ -9,7 +9,8 @@ use aeyo_vault::{
     log::{Anchor, Party, State, StopReason},
     pairing::{self, NewDevice, Offer},
     recovery::Code,
-    writer::{self, Added, Plan},
+    vectors as tools,
+    writer::{self, Added},
 };
 use common::{
     Script,
@@ -22,7 +23,7 @@ fn pairing_entry(w: &common::vecgen_log::World, st: &State, x: &NewDevice) -> wr
     let offer = Offer::draw(&mut Script::one(&seed::<32>("attack s")));
     let qr = pairing::parse_qr(&pairing::encode_qr(x, &offer, "Xavi’s phone").unwrap()).unwrap();
     let prev = aeyo_vault::derive::GenerationKeys::from_secret(st.vault_id(), st.generation(), &secret("3"));
-    let plan = Plan::change(Party::Device(w.a.id), &prev).adding(Added::from_qr(&qr));
+    let plan = tools::change(Party::Device(w.a.id), &prev).adding(Added::from_qr(&qr));
     let mut rng = Script::new([
         secret("4w").to_vec(),
         seed::<32>("attack slot code").to_vec(),

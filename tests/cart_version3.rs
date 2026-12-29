@@ -49,9 +49,11 @@ impl Account {
     }
 
     fn keys(name: &str, root: u32, j: &JoinValue) -> (MemberKeys, AssistantKeys) {
-        let account = raw::account_root(&seed(&format!("v3 account root {name} {root}")), root);
-        let assistant = AssistantRoot::restore(&seed(&format!("v3 assistant root {name} {root}")));
-        (MemberKeys::derive(j, &account), AssistantKeys::derive(j, &assistant))
+        let account = seed(&format!("v3 account root {name} {root}"));
+        let assistant = seed(&format!("v3 assistant root {name} {root}"));
+        // The assistants' keys as an assistant derives them, from its own root alone.
+        let theirs = AssistantKeys::derive(j, &AssistantRoot::restore(&assistant));
+        (MemberKeys::derive(j, &raw::account_root_from(&account, &assistant)), theirs)
     }
 
     /// The same account under a newer root.
@@ -128,7 +130,7 @@ impl Cart {
     fn genesis(founder: &str, yes: bool) -> Cart {
         let a = Account::new(Box::leak(founder.to_owned().into_boxed_str()));
         let mut draws = Draws(0);
-        let plan = Plan::Genesis { founder: &a.member, assistants: yes.then_some(&a.assistants) };
+        let plan = Plan::Genesis { founder: &a.member, yes };
         let written = writer::write(None, &plan, &mut draws).unwrap();
         let mut cart = Cart { steps: vec![], accounts: vec![a.clone()], tickets: vec![], secrets: vec![], draws };
         cart.push(None, written, Signing::member(&a.member));
@@ -204,8 +206,7 @@ impl Cart {
         let newcomer = Account::new(Box::leak(name.to_owned().into_boxed_str()));
         self.accounts.push(newcomer.clone());
         let (invite, generation) = (self.tickets[ticket].keys.clone(), self.generation_keys());
-        let assistants = yes.then_some(&newcomer.assistants);
-        let plan = Plan::Join { invite: &invite, member: &newcomer.member, generation: &generation, assistants };
+        let plan = Plan::Join { invite: &invite, member: &newcomer.member, generation: &generation, yes };
         let signing = Signing { member: None, invite: Some(invite.clone()), prover: Some(newcomer.member.clone()) };
         self.write(&plan, signing);
     }
@@ -218,8 +219,7 @@ impl Cart {
 
     fn answer(&mut self, by: &str, yes: bool) {
         let (actor, generation) = (self.account(by), self.generation_keys());
-        let assistants = yes.then_some(&actor.assistants);
-        let plan = Plan::Answer { actor: &actor.member, generation: &generation, assistants };
+        let plan = Plan::Answer { actor: &actor.member, generation: &generation, yes };
         self.write(&plan, Signing::member(&actor.member));
     }
 
@@ -228,12 +228,7 @@ impl Cart {
         let new = old.newer();
         let at = self.accounts.iter().position(|a| a.name == by).unwrap();
         self.accounts[at] = new.clone();
-        let plan = Plan::Rekey {
-            actor: &old.member,
-            successor: &new.member,
-            generation: &generation,
-            assistants: Some(&new.assistants),
-        };
+        let plan = Plan::Rekey { actor: &old.member, successor: &new.member, generation: &generation };
         let signing = Signing { member: Some(old.member.clone()), invite: None, prover: Some(new.member.clone()) };
         self.write(&plan, signing);
     }
@@ -792,7 +787,8 @@ fn a_yes_lists_no_key_ever_listed_but_the_one_its_own_answer_lists_again() {
     let (a, b) = (c.account("a"), c.account("b"));
     let answer = |c: &mut Cart, who: &Account, keys: &AssistantKeys| {
         let generation = c.generation_keys();
-        let plan = Plan::Answer { actor: &who.member, generation: &generation, assistants: Some(keys) };
+        let actor = raw::with_assistants(&who.member, keys);
+        let plan = Plan::Answer { actor: &actor, generation: &generation, yes: true };
         c.try_write(&plan)
     };
 
@@ -813,23 +809,15 @@ fn a_yes_lists_no_key_ever_listed_but_the_one_its_own_answer_lists_again() {
     // A re-key lists a key no entry has, and so does a join: the same key of any membership is refused.
     let (old, generation) = (c.account("b"), c.generation_keys());
     let next = old.newer();
-    let plan = Plan::Rekey {
-        actor: &old.member,
-        successor: &next.member,
-        generation: &generation,
-        assistants: Some(&old.assistants),
-    };
+    let successor = raw::with_assistants(&next.member, &old.assistants);
+    let plan = Plan::Rekey { actor: &old.member, successor: &successor, generation: &generation };
     forbidden(c.try_write(&plan));
 
     let ticket = c.invite("a");
     let newcomer = Account::new("f");
     let (invite, generation) = (c.tickets[ticket].keys.clone(), c.generation_keys());
-    let plan = Plan::Join {
-        invite: &invite,
-        member: &newcomer.member,
-        generation: &generation,
-        assistants: Some(&a.assistants),
-    };
+    let member = raw::with_assistants(&newcomer.member, &a.assistants);
+    let plan = Plan::Join { invite: &invite, member: &member, generation: &generation, yes: true };
     forbidden(c.try_write(&plan));
 }
 
@@ -871,10 +859,10 @@ fn the_writer_writes_the_answer_that_stands() {
     assert!(!c.state().version3());
     let a = c.account("a");
     let generation = c.generation_keys();
-    let none = Plan::Answer { actor: &a.member, generation: &generation, assistants: None };
+    let none = Plan::Answer { actor: &a.member, generation: &generation, yes: false };
     assert_eq!(c.try_write(&none).unwrap_err(), Refusal::Service(Reject::Invalid(Invalid::VersionNotExpected)));
 
-    // With no yes, a re-key stays version 2, whatever keys its plan gives.
+    // With no yes, a re-key stays version 2, though the keys it lists carry assistants'.
     let before = c.steps.len();
     c.rekey("a");
     assert_eq!(c.steps.len(), before + 1);
@@ -883,11 +871,7 @@ fn the_writer_writes_the_answer_that_stands() {
 
     c.answer("a", true);
     assert!(c.state().version3() && c.steps.last().unwrap().bytes[0] == 3);
-    // A standing yes needs the new root's keys.
-    let (old, generation) = (c.account("a"), c.generation_keys());
-    let next = old.newer();
-    let plan = Plan::Rekey { actor: &old.member, successor: &next.member, generation: &generation, assistants: None };
-    assert_eq!(c.try_write(&plan).unwrap_err(), Refusal::Service(Reject::Forbidden(Forbidden::RekeyAnswer)));
+    // A standing yes is carried to the new root's keys, with nothing said of it.
     c.rekey("a");
     let entry = Entry::parse(&c.steps.last().unwrap().bytes).unwrap();
     assert_eq!(entry.head.yes().unwrap().signing, *c.account("a").assistants.signing_public());

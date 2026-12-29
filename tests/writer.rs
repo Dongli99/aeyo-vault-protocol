@@ -12,6 +12,7 @@ use aeyo_vault::{
     pairing::{self, NewDevice, Offer, Qr},
     recovery::Derived,
     slot::Reader,
+    vectors as tools,
     writer::{self, Added, Draft, Plan, Refusal, Written},
 };
 use common::{
@@ -125,7 +126,7 @@ fn a_member_adds_the_device_a_qr_code_shows() {
     let st = &w.chain.states[3];
     let x = &w.x;
     let prev = keys(st, "3");
-    let plan = Plan::change(Party::Device(w.a.id), &prev).adding(Added::from_qr(&scanned(x)));
+    let plan = tools::change(Party::Device(w.a.id), &prev).adding(Added::from_qr(&scanned(x)));
     let written = signed_by(writer::write(st, &plan, &mut fresh("4w")).unwrap(), &w.a).unwrap();
     let readers = [reader(&w.a), reader(&w.b), reader(&w.c), reader(x), code_reader(&w.code1)];
     assert_everyone_opens(st, &written, &Party::Device(w.a.id), &secret("4w"), &readers);
@@ -145,7 +146,7 @@ fn a_member_removes_devices_and_none_is_left_a_slot() {
     let mut ids = vec![w.a.id, w.c.id];
     ids.sort();
     let prev = keys(st, "3");
-    let plan = Plan::change(Party::Device(w.b.id), &prev).removing(&ids);
+    let plan = tools::change(Party::Device(w.b.id), &prev).removing(&ids);
     let written = signed_by(writer::write(st, &plan, &mut fresh("4w")).unwrap(), &w.b).unwrap();
     assert_everyone_opens(st, &written, &Party::Device(w.b.id), &secret("4w"), &[reader(&w.b), code_reader(&w.code1)]);
     let labels: Vec<_> = written.entry.slots.iter().map(|s| s.label).collect();
@@ -160,7 +161,7 @@ fn a_high_s_signature_from_the_platform_is_normalized() {
     let w = world();
     let st = &w.chain.states[3];
     let prev = keys(st, "3");
-    let plan = Plan::change(Party::Device(w.b.id), &prev).removing(&[w.c.id]);
+    let plan = tools::change(Party::Device(w.b.id), &prev).removing(&[w.c.id]);
     let (raw, label) = (0..64)
         .map(|i| {
             let label = format!("hs{i}");
@@ -180,7 +181,7 @@ fn the_code_replaces_itself_and_signs_with_the_old_keys() {
     let w = world();
     let st = &w.chain.states[3];
     let prev = keys(st, "3");
-    let plan = Plan::change(Party::Code, &prev)
+    let plan = tools::change(Party::Code, &prev)
         .replacing_code(&w.code2)
         .adding(Added::from_qr(&scanned(&w.x)))
         .removing(&[w.c.id]);
@@ -212,7 +213,7 @@ fn the_writer_draws_g_new_then_each_slots_seed_in_label_order_and_an_erase_draws
     let w = world();
     let st = &w.chain.states[3];
     let prev = keys(st, "3");
-    let plan = Plan::change(Party::Device(w.a.id), &prev).adding(Added::from_qr(&scanned(&w.x)));
+    let plan = tools::change(Party::Device(w.a.id), &prev).adding(Added::from_qr(&scanned(&w.x)));
     // The code's zeros first, then the members and the new device by ascending id.
     let mut labels = [[0u8; 16], w.a.id, w.b.id, w.c.id, w.x.id];
     labels.sort();
@@ -241,13 +242,13 @@ fn a_retry_draws_afresh_so_the_device_a_landed_entry_removed_never_reads_the_new
     let st = &w.chain.states[3];
     let prev = keys(st, "3");
     // Attempt 1 keeps C and does not land; the service saw it, and C opens its slot. The retry removes C.
-    let first_plan = Plan::change(Party::Device(w.a.id), &prev).adding(Added::from_qr(&scanned(&w.x)));
+    let first_plan = tools::change(Party::Device(w.a.id), &prev).adding(Added::from_qr(&scanned(&w.x)));
     let first = writer::write(st, &first_plan, &mut fresh("4w")).unwrap();
     let c_saw = match log::member_verdict(st, &signed_by(first, &w.a).unwrap().bytes, &reader(&w.c)) {
         Outcome::Apply { secrets: Some(s), .. } => *s.new_keys().secret(),
         other => panic!("{other:?}"),
     };
-    let retry_plan = Plan::change(Party::Device(w.a.id), &prev).removing(&[w.c.id]);
+    let retry_plan = tools::change(Party::Device(w.a.id), &prev).removing(&[w.c.id]);
     let retry = signed_by(writer::write(st, &retry_plan, &mut fresh("4r")).unwrap(), &w.a).unwrap();
     let new = retry.keys.as_ref().unwrap();
     assert_ne!(*new.secret(), c_saw, "the retry's G_new is not the one C saw");
@@ -261,10 +262,10 @@ fn a_previous_secret_that_does_not_reproduce_its_commitment_is_not_sealed() {
     let w = world();
     let st = &w.chain.states[3];
     let wrong = keys(st, "zz");
-    let plan = Plan::change(Party::Device(w.a.id), &wrong);
+    let plan = tools::change(Party::Device(w.a.id), &wrong);
     assert_eq!(writer::write(st, &plan, &mut fresh("4w")).unwrap_err(), Refusal::PreviousSecretWrong);
     let right = keys(st, "3");
-    let mut none = Plan::change(Party::Device(w.a.id), &right);
+    let mut none = tools::change(Party::Device(w.a.id), &right);
     none.previous = None;
     assert_eq!(writer::write(st, &none, &mut fresh("4w")).unwrap_err(), Refusal::PreviousSecretMissing);
 }
@@ -281,19 +282,19 @@ fn what_the_service_would_refuse_is_refused_before_anyone_signs() {
     // A scan of a device the log listed before: A was removed, and its key, so the id it derives, stays listed.
     let again = NewDevice::from_fields(w.a.p256, w.x.hpke_pk, w.x.hpke_sk);
     assert_eq!(again.id(), &w.a.id);
-    let r = refused(Plan::change(Party::Device(w.b.id), &prev).adding(Added::from_qr(&scan(&again))), st);
+    let r = refused(tools::change(Party::Device(w.b.id), &prev).adding(Added::from_qr(&scan(&again))), st);
     assert_eq!(r, Reject::Forbidden(Forbidden::AddedIdListed));
     // A writer that is no member, a removal of one who is none, a device that replaces the code.
-    let r = refused(Plan::change(Party::Device(w.a.id), &prev), st);
+    let r = refused(tools::change(Party::Device(w.a.id), &prev), st);
     assert_eq!(r, Reject::Forbidden(Forbidden::ActorNotCurrent));
-    let r = refused(Plan::change(Party::Device(w.b.id), &prev).removing(&[w.x.id]), st);
+    let r = refused(tools::change(Party::Device(w.b.id), &prev).removing(&[w.x.id]), st);
     assert_eq!(r, Reject::Forbidden(Forbidden::RemovedNotMember));
-    let r = refused(Plan::change(Party::Device(w.b.id), &prev).replacing_code(&w.code2), st);
+    let r = refused(tools::change(Party::Device(w.b.id), &prev).replacing_code(&w.code2), st);
     assert_eq!(r, Reject::Forbidden(Forbidden::CodeKeysByDevice));
     // Nothing follows an erase.
     let after_erase = &w.chain.states[6];
     let prev5 = keys(after_erase, "5");
-    let r = refused(Plan::change(Party::Device(w.b.id), &prev5), after_erase);
+    let r = refused(tools::change(Party::Device(w.b.id), &prev5), after_erase);
     assert_eq!(r, Reject::Erased);
 }
 
@@ -307,13 +308,13 @@ fn a_sixteenth_member_has_no_slot_to_be_sealed() {
     st = w.state;
     for i in 1..15 {
         let prev = keys(&st, &format!("f{}", i - 1));
-        let plan = Plan::change(Party::Device(devs[i - 1].id), &prev).adding(Added::from_qr(&scanned(&devs[i])));
+        let plan = tools::change(Party::Device(devs[i - 1].id), &prev).adding(Added::from_qr(&scanned(&devs[i])));
         let w = signed_by(writer::write(&st, &plan, &mut fresh(&format!("f{i}"))).unwrap(), &devs[i - 1]).unwrap();
         st = w.state;
     }
     assert_eq!(st.members().len(), 15);
     let prev = keys(&st, "f14");
-    let plan = Plan::change(Party::Device(devs[14].id), &prev).adding(Added::from_qr(&scanned(&devs[15])));
+    let plan = tools::change(Party::Device(devs[14].id), &prev).adding(Added::from_qr(&scanned(&devs[15])));
     assert!(matches!(writer::write(&st, &plan, &mut fresh("f15")), Err(Refusal::Seal(_))));
     // Swapping one for the sixteenth keeps fifteen.
     let swap = plan.removing(&[devs[0].id]);
@@ -325,10 +326,10 @@ fn a_signature_that_does_not_verify_is_refused_when_the_entry_is_finished() {
     let w = world();
     let st = &w.chain.states[3];
     let prev = keys(st, "3");
-    let plan = Plan::change(Party::Device(w.a.id), &prev).removing(&[w.c.id]);
+    let plan = tools::change(Party::Device(w.a.id), &prev).removing(&[w.c.id]);
     let wrong_key = signed_by(writer::write(st, &plan, &mut fresh("4w")).unwrap(), &w.b);
     assert_eq!(wrong_key.unwrap_err(), Refusal::Service(Reject::Forbidden(Forbidden::SignatureInvalid)));
-    let code_plan = Plan::change(Party::Code, &prev).removing(&[w.c.id]);
+    let code_plan = tools::change(Party::Code, &prev).removing(&[w.c.id]);
     let wrong_code = writer::write(st, &code_plan, &mut fresh("4w")).unwrap().finish_code(&w.code2);
     assert_eq!(wrong_code.unwrap_err(), Refusal::Service(Reject::Forbidden(Forbidden::SignatureInvalid)));
 }
@@ -343,7 +344,7 @@ fn a_member_pairs_the_device_whose_screen_it_scanned() {
     let offer = Offer::draw(&mut Script::one(&seed::<32>("writer test s")));
     let qr = pairing::parse_qr(&pairing::encode_qr(&x, &offer, "Xavi’s phone").unwrap()).unwrap();
     let prev = keys(st, "3");
-    let plan = Plan::change(Party::Device(w.a.id), &prev).adding(Added::from_qr(&qr));
+    let plan = tools::change(Party::Device(w.a.id), &prev).adding(Added::from_qr(&qr));
     let written = signed_by(writer::write(st, &plan, &mut fresh("4w")).unwrap(), &w.a).unwrap();
     let message = pairing::seal_pairing(
         &qr,

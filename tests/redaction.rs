@@ -11,7 +11,8 @@ use aeyo_vault::{
     pairing::{self, NewDevice, Offer},
     recovery::Code,
     slot::Reader,
-    writer::{self, Added, Plan},
+    vectors as tools,
+    writer::{self, Added},
 };
 use common::{
     Draws, Script, hex,
@@ -44,10 +45,10 @@ fn no_type_that_holds_a_secret_prints_it() {
     let qr = pairing::parse_qr(&pairing::encode_qr(&x, &offer, "Xavi’s phone").unwrap()).unwrap();
     let (g3, g4) = (secret("3"), secret("4w"));
     let prev = GenerationKeys::from_secret(st.vault_id(), st.generation(), &g3);
-    let plan = Plan::change(Party::Device(w.a.id), &prev).adding(Added::from_qr(&qr));
+    let plan = tools::change(Party::Device(w.a.id), &prev).adding(Added::from_qr(&qr));
     let code = Code::generate(&mut Script::one(&seed::<25>("redaction code")));
     let derived = code.derive();
-    let replacing = Plan::change(Party::Code, &prev).replacing_code(&derived);
+    let replacing = tools::change(Party::Code, &prev).replacing_code(&derived);
 
     let draft = writer::write(st, &plan, &mut draws()).unwrap();
     let draft_shown = format!("{draft:?}");
@@ -119,12 +120,12 @@ fn no_type_prints_an_upper_secret() {
     let w = world();
     let st = &w.chain.states[3];
     let prev = GenerationKeys::from_secret(st.vault_id(), st.generation(), &secret("3"));
-    let plan = Plan::change(Party::Device(w.a.id), &prev).starting_version3();
+    let plan = tools::change(Party::Device(w.a.id), &prev).starting_version3();
     let first = writer::write(st, &plan, &mut Draws(40)).unwrap();
     let message = first.message();
     let first = first.finish_device(&sign_raw(&w.a.sk, &message)).unwrap();
     let upper = first.upper.clone().unwrap();
-    let change = Plan::change_v3(Party::Device(w.a.id), &upper);
+    let change = tools::change(Party::Device(w.a.id), &upper);
     let draft = writer::write(&first.state, &change, &mut Draws(50)).unwrap();
     let draft_shown = format!("{draft:?}");
     let message = draft.message();

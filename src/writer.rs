@@ -16,7 +16,7 @@ use crate::{
     derive::{GenerationKeys, UpperKeys},
     ecdsa, eddsa,
     entry::{self, Actor, AddedDevice, CODE_ID, Entry, Head, Kind, SEALED_SECRET_LEN, Version},
-    log::{self, DeviceKind, Party, Reject, State},
+    log::{self, DeviceKind, Held, OpenLog, Party, Reject, State},
     pairing::{NewDevice, Qr},
     recovery::Derived,
     slot::{self, Recipient},
@@ -45,33 +45,6 @@ impl Added {
     }
 }
 
-/// The generation a change closes, as its writer holds it: the keys of a log of version 1, or the upper keys of a log of
-/// version 3, whose `G`, and so whose commitment, come from them. **One value, so the two secrets an entry seals cannot
-/// be two generations':** `write` checks its commitment against the log's.
-#[derive(Clone, Copy, Debug)]
-pub enum Previous<'a> {
-    Generation(&'a GenerationKeys),
-    Upper(&'a UpperKeys),
-}
-
-impl<'a> Previous<'a> {
-    /// The keys that hold `G_g`, which either form gives.
-    pub fn keys(self) -> &'a GenerationKeys {
-        match self {
-            Previous::Generation(keys) => keys,
-            Previous::Upper(upper) => upper.generation_keys(),
-        }
-    }
-
-    /// `U_g`'s holder, where the writer gave one.
-    pub fn upper(self) -> Option<&'a UpperKeys> {
-        match self {
-            Previous::Generation(_) => None,
-            Previous::Upper(upper) => Some(upper),
-        }
-    }
-}
-
 /// What the entry is: §6.1's three kinds, with what each may carry. `Plan::genesis`, `change` and `erase` start one.
 #[derive(Clone, Debug)]
 pub struct Plan<'a> {
@@ -83,8 +56,9 @@ pub struct Plan<'a> {
     pub removed: Vec<[u8; 16]>,
     /// The code the entry installs: genesis's, or a change by the code that replaces itself.
     pub new_code: Option<&'a Derived>,
-    /// In a change, the generation the entry closes: `G_g`, and in a log that is of version 3 already, `U_g`.
-    pub previous: Option<Previous<'a>>,
+    /// In a change, what its writer holds of the generation the entry closes: `G_g`, and in a log that is of version 3
+    /// already, `U_g`.
+    pub previous: Option<Held<'a>>,
     /// The change is the log's first entry of version 3 (§6.9): it gives the vault its first upper secret.
     pub starts_version3: bool,
 }
@@ -103,24 +77,14 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// §6.1: a change by a device or the code, of a log of version 1. `previous` is the keys of the generation it closes.
-    /// On a log of version 3 the writer refuses it, for the previous upper secret it lacks: `change_v3`.
-    pub fn change(by: Party, previous: &'a GenerationKeys) -> Plan<'a> {
-        Plan {
-            kind: Kind::Change,
-            by,
-            added: None,
-            removed: vec![],
-            new_code: None,
-            previous: Some(Previous::Generation(previous)),
-            starts_version3: false,
-        }
+    /// §6.1: a change by a device or the code, of the log as its writer opened it. The generation it closes is that log's
+    /// current one, and what it seals of it is what the log says there is: `G_g`, and in version 3 `U_g` (§6.2).
+    pub fn change(by: Party, open: &'a OpenLog) -> Plan<'a> {
+        Plan::closing(by, open.held(open.state.generation))
     }
 
-    /// §6.2: a change of a log of version 3, from the upper keys of the generation it closes. Only a full device and the
-    /// code hold them (`log::Chain`).
-    pub fn change_v3(by: Party, upper: &'a UpperKeys) -> Plan<'a> {
-        Plan { previous: Some(Previous::Upper(upper)), ..Plan::change(by, upper.generation_keys()) }
+    pub(crate) fn closing(by: Party, previous: Option<Held<'a>>) -> Plan<'a> {
+        Plan { kind: Kind::Change, by, added: None, removed: vec![], new_code: None, previous, starts_version3: false }
     }
 
     /// §6.8: an erase by a device or the code.
@@ -162,11 +126,11 @@ impl<'a> Plan<'a> {
 /// Why the writer does not write an entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// A change was planned without the previous secret.
+    /// A change was planned from a log whose current generation its reader does not reach.
     PreviousSecretMissing,
     /// The previous secret does not reproduce the commitment the log holds for the generation it closes (§4.2).
     PreviousSecretWrong,
-    /// A change of a log of version 3 was planned without the previous upper secret.
+    /// A change of a log of version 3 was planned by a reader that holds no upper secret: an assistant.
     UpperSecretMissing,
     /// A slot for the code needs the code's RH, and neither the log nor the plan has one.
     NoCodeKey,
@@ -303,14 +267,14 @@ pub(crate) fn compose<'s>(state: &'s State, plan: &Plan, rng: &mut impl CryptoRn
 
     if plan.kind == Kind::Change {
         let previous = plan.previous.ok_or(Refusal::PreviousSecretMissing)?;
-        let closed_secret = &previous.keys().secret;
+        let closed_secret = &previous.keys.secret;
         e.previous_secret = Some(entry::seal_previous_secret(&keys.log_root, &e.through_slots(), closed_secret));
         if let Some(upper) = &upper {
             // The log's first entry of version 3 closes a generation that has no upper secret.
             e.previous_upper_secret = Some(match state.upper_from {
                 None => [0; SEALED_SECRET_LEN],
                 Some(_) => {
-                    let closed = previous.upper().ok_or(Refusal::UpperSecretMissing)?;
+                    let closed = previous.upper.ok_or(Refusal::UpperSecretMissing)?;
                     let aad = e.through_previous_secret();
                     entry::seal_previous_upper(&upper.uprk, new_generation, &aad, &closed.secret)
                 }
@@ -355,7 +319,7 @@ fn taking_assistants<'p, 'a>(state: &State, plan: &'p Plan<'a>) -> Cow<'p, Plan<
 pub fn write<'s>(state: &'s State, plan: &Plan, rng: &mut impl CryptoRng) -> Result<Draft<'s>, Refusal> {
     if let (Kind::Change, Some(previous)) = (plan.kind, plan.previous)
         && let Some(commitment) = (state.generation as usize).checked_sub(1).and_then(|i| state.commitments.get(i))
-        && *commitment != previous.keys().commit
+        && *commitment != previous.keys.commit
     {
         return Err(Refusal::PreviousSecretWrong);
     }

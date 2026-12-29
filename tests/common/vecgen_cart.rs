@@ -28,7 +28,7 @@ fn private_generation(label: &str, g: u32) -> (GenerationKeys, [u8; 16], [u8; 32
 
 fn root(label: &str) -> AccountRoot {
     let private = private_generation(label, 1).0;
-    raw::account_root(private.prk(), private.generation())
+    raw::account_root(&private)
 }
 
 // ---- cart-keys.json: §4.2 to §4.4 --------------------------------------------------------------------------------
@@ -78,7 +78,7 @@ fn keys_vectors() -> Value {
         v.push(json!({
             "op": "account_root", "name": name, "private_vault_id": hex(&vault), "generation": g, "secret": hex(&secret),
             "prk": hex(private.prk()),
-            "account_root": hex(raw::account_root(private.prk(), private.generation()).as_bytes()),
+            "account_root": hex(raw::account_root(&private).as_bytes()),
         }));
     }
 

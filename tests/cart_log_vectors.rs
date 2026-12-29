@@ -144,7 +144,7 @@ fn the_services_verdict() {
 
 fn member_keys_of(keys: &Value) -> MemberKeys {
     let j = JoinValue::restore(&unhex_n(s(keys, "j")));
-    let root = aeyo_vault::cart::keys::AccountRoot::restore(&unhex_n(s(keys, "account_root")));
+    let root = aeyo_vault::vectors::cart::account_root_from(&unhex_n(s(keys, "account_root")), &[0; 32]);
     MemberKeys::derive(&j, &root)
 }
 

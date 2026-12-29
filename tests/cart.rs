@@ -30,7 +30,7 @@ use common::{
 
 /// The root of a generation with no upper secret.
 fn account_root(private: &GenerationKeys) -> AccountRoot {
-    raw::account_root(private.prk(), private.generation())
+    raw::account_root(private)
 }
 
 fn root(label: &str) -> AccountRoot {
@@ -297,7 +297,7 @@ fn an_entry_without_the_proof_its_kind_needs_does_not_verify() {
 /// A record's ranges are counted in a `u16`; a writer refuses more, and draws nothing.
 #[test]
 fn coverage_of_more_ranges_than_it_can_count_is_refused() {
-    let member = MemberKeys::derive(&JoinValue::restore(&[1; 32]), &AccountRoot::restore(&[2; 32]));
+    let member = MemberKeys::derive(&JoinValue::restore(&[1; 32]), &raw::account_root_from(&[2; 32], &[2; 32]));
     let keys = raw::generation_keys(&[3; 16], 1, &[4; 32]);
     let ranges = |count: u64| (0..count).map(|i| Range { first: 2 * i + 1, last: 2 * i + 1 }).collect();
     let seal = |count: u64, rng: &mut common::Script| {
@@ -385,7 +385,7 @@ fn a_lanes_numbers_are_its_ranges_and_its_holes_are_what_lies_below_its_highest(
     assert_eq!(ranges([5, 1, 2, 2, 0, 4, 9]), vec![r(1, 2), r(4, 5), r(9, 9)], "sorted, merged, 0 left out");
     assert_eq!(ranges([]), vec![]);
     // What `ranges` gives is a coverage §5.4's checks accept: the sealer refuses one that breaks them.
-    let member = MemberKeys::derive(&JoinValue::restore(&[1; 32]), &AccountRoot::restore(&[2; 32]));
+    let member = MemberKeys::derive(&JoinValue::restore(&[1; 32]), &raw::account_root_from(&[2; 32], &[2; 32]));
     let keys = raw::generation_keys(&[3; 16], 1, &[4; 32]);
     let seal = |ranges: Vec<Range>| {
         let coverage =

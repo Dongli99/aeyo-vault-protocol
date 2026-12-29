@@ -7,23 +7,41 @@ use aeyo_vault::cart::{
     entry::InviteKind,
     envelope::{self, Batch, Lookup, Verdict},
     ids,
-    keys::{AccountRoot, InviteKeys, InviteSecret, JoinValue, MemberKeys},
+    keys::{AccountRoot, InviteKeys, InviteSecret, JoinValue, MemberKeys, account_roots},
     link::Link,
     log::{self, Anchor, Outcome},
     slot::Reader,
     writer::{self, Plan},
 };
-use aeyo_vault::entry::DeviceKind;
-use common::Draws;
+use aeyo_vault::{
+    entry::{self, DeviceKind},
+    log as private_log,
+    pairing::NewDevice,
+    recovery::Code,
+    slot, writer as private_writer,
+};
+use common::{Draws, vecgen_log::dev};
+
+/// The root of an account whose private vault its code founds now: the one way a build that ships comes by one.
+fn account_root(rng: &mut Draws) -> AccountRoot {
+    let code = Code::generate(rng).derive();
+    let state = private_log::State::new_vault(&code);
+    let me = NewDevice::generate(&dev("ships").p256, rng).unwrap();
+    let plan = private_writer::Plan::genesis(&code, private_writer::Added::own(&me, b"phone"));
+    let genesis = private_writer::write(&state, &plan, rng).unwrap().finish_code(&code).unwrap().bytes;
+    let (anchor, reader) = (private_log::Anchor::Code(&code), slot::Reader::code(&code));
+    let open = private_log::open_log(*state.vault_id(), &[&genesis], &anchor, &reader).unwrap();
+    account_roots(&open, &[entry::Entry::parse(&genesis).unwrap()]).pop().unwrap()
+}
 
 #[test]
 fn a_shipping_build_shares_a_cart_joins_it_and_seals_a_batch_the_founder_opens() {
     let mut rng = Draws(0);
-    let founder_root = AccountRoot::restore(&[1; 32]);
+    let founder_root = account_root(&mut rng);
     let founder = MemberKeys::derive(&JoinValue::for_share(&founder_root, &[2; 16]), &founder_root);
 
     // The share, and the invite with its link.
-    let genesis = writer::write(None, &Plan::Genesis { founder: &founder, assistants: None }, &mut rng).unwrap();
+    let genesis = writer::write(None, &Plan::Genesis { founder: &founder, yes: false }, &mut rng).unwrap();
     let vault = *genesis.state().vault_id();
     let s = InviteSecret::draw(&mut rng);
     let plan = Plan::Invite {
@@ -50,10 +68,10 @@ fn a_shipping_build_shares_a_cart_joins_it_and_seals_a_batch_the_founder_opens()
     assert_eq!(generation.generation(), opened.state().generation());
 
     // It joins, and seals its first batch under the keys its join started.
-    let root = AccountRoot::restore(&[4; 32]);
+    let root = account_root(&mut rng);
     let invite_id = ids::invite_id(&vault, invite.signing_public());
     let joiner = MemberKeys::derive(&JoinValue::for_invite(&root, &invite_id), &root);
-    let plan = Plan::Join { invite: &invite, member: &joiner, generation, assistants: None };
+    let plan = Plan::Join { invite: &invite, member: &joiner, generation, yes: false };
     let joined = writer::write(Some(opened.state()), &plan, &mut rng).unwrap();
     let joiner_id = ids::member_id(&vault, joiner.signing_public());
     let batch = Batch {

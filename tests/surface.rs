@@ -9,7 +9,7 @@ const CONTROL: &str = r#"
 use aeyo_vault::{
     cart::{
         self,
-        keys::{AccountRoot, InviteKeys, InviteSecret, JoinValue, MemberKeys},
+        keys::{InviteKeys, InviteSecret, JoinValue, MemberKeys},
         link::Link,
         wire as cart_wire,
     },
@@ -57,13 +57,10 @@ pub fn everything_a_device_does(
     let _sealed = envelope::seal_batch(&batch, keys, &[0; 64], rng);
 
     // Format 2: what a device does with a cart vault's keys, its requests and its link.
-    let root = opened
-        .ok()
-        .and_then(|open| {
-            let _assistants = cart::keys::assistant_roots(&open, &[]);
-            cart::keys::account_roots(&open, &[]).pop()
-        })
-        .unwrap_or_else(|| AccountRoot::restore(&[0; 32]));
+    let open = opened.unwrap();
+    let _change = Plan::change(Party::Code, &open);
+    let _assistants = cart::keys::assistant_roots(&open, &[]);
+    let root = cart::keys::account_roots(&open, &[]).pop().unwrap();
     let _root_entries = (cart::keys::root_generation(&[]), cart::keys::root_generations(&[]));
     let j = JoinValue::for_share(&root, &[0; 16]);
     let _join = (JoinValue::for_invite(&root, &[0; 16]), JoinValue::for_relay(&root, "0f8a3c5e-1b2d-4e6f-9a0b-c1d2e3f40516"), j.as_bytes());
@@ -135,6 +132,7 @@ pub fn what_a_device_writes_and_reads(
     s: &InviteSecret,
     generation: &cart::derive::GenerationKeys,
     entries: &[&[u8]],
+    roots: &[cart::keys::AccountRoot],
     id: [u8; 16],
 ) {
     use cart::{
@@ -154,13 +152,13 @@ pub fn what_a_device_writes_and_reads(
     };
     let plans = [
         invited,
-        Plan::Join { invite, member, generation, assistants: None },
+        Plan::Join { invite, member, generation, yes: false },
         Plan::Rotate { actor: member, generation, invites: &rules::expired_invites(state, 0) },
         Plan::Leave { actor: member, generation },
         Plan::Remove { actor: member, generation, members: &rules::removal_set(state, &id, &[id]) },
-        Plan::Rekey { actor: member, successor, generation, assistants: None },
+        Plan::Rekey { actor: member, successor, generation },
     ];
-    let _genesis: Result<Written, Refusal> = writer::write(None, &Plan::Genesis { founder: member, assistants: None }, rng);
+    let _genesis: Result<Written, Refusal> = writer::write(None, &Plan::Genesis { founder: member, yes: false }, rng);
     for plan in &plans {
         if let Ok(written) = writer::write(Some(state), plan, rng) {
             let _held = (written.bytes(), written.state(), written.keys(), rules::rotation_due(written.entry()));
@@ -168,8 +166,7 @@ pub fn what_a_device_writes_and_reads(
         }
     }
     let _stops = rules::writer_stops(state, &id);
-    let roots = [cart::keys::AccountRoot::restore(&[0; 32])];
-    let _listed: Option<rules::Listed> = rules::listed(state, &id, &cart::keys::JoinValue::restore(&[0; 32]), &roots);
+    let _listed: Option<rules::Listed> = rules::listed(state, &id, &cart::keys::JoinValue::restore(&[0; 32]), roots);
     let reader = cart::slot::Reader::member(id, member);
     let anchor = cart::log::Anchor::Own { keys: member };
     let opened: Result<cart::log::OpenLog, cart::log::OpenStop> =
@@ -231,8 +228,8 @@ const CLOSED: &[(&str, &str, &str)] = &[
     ),
     (
         "an AccountRoot from fields",
-        "pub fn f() { let _ = aeyo_vault::cart::keys::AccountRoot([0; 32]); }",
-        "AccountRoot",
+        "pub fn f(a: aeyo_vault::cart::keys::AssistantRoot) { let _ = aeyo_vault::cart::keys::AccountRoot { root: [0; 32], assistants: a }; }",
+        "private",
     ),
     ("the cart's test tools", "pub fn f() { let _ = aeyo_vault::vectors::cart::member_secrets; }", "vectors"),
     ("the cart's slot sealer", "pub fn f() { let _ = aeyo_vault::cart::slot::seal_slots; }", "seal_slots"),
@@ -283,6 +280,21 @@ const CLOSED: &[(&str, &str, &str)] = &[
         "a cart State's fields",
         "pub fn f(s: &aeyo_vault::cart::log::State) -> usize { s.memberships.len() }",
         "memberships",
+    ),
+    (
+        "an account root from bytes, whose assistant root could be another generation's",
+        "pub fn f() { let _ = aeyo_vault::cart::keys::AccountRoot::restore; }",
+        "restore",
+    ),
+    (
+        "what a change closes, from keys of the caller's choosing",
+        "pub fn f<'a>(k: &'a aeyo_vault::derive::GenerationKeys) -> aeyo_vault::log::Held<'a> { aeyo_vault::log::Held { keys: k, upper: None } }",
+        "private",
+    ),
+    (
+        "the assistants' keys a membership's carry",
+        "pub fn f(k: &aeyo_vault::cart::keys::MemberKeys) { let _ = &k.1; }",
+        "private",
     ),
     (
         "an account root from a PRK of the caller's choosing",

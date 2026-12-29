@@ -86,7 +86,7 @@ fn a_device_reads_its_own_log_after_a_restart_across_a_rotation_it_wrote() {
     let st = &w.chain.states[5];
     let g5 = aeyo_vault::derive::GenerationKeys::from_secret(st.vault_id(), st.generation(), &secret("5"));
     let draws = std::iter::once(secret("6").to_vec()).chain((0..3).map(|i| stream(&format!("open_log slot {i}"), 32)));
-    let draft = writer::write(st, &Plan::change(Party::Device(w.b.id), &g5), &mut Script::new(draws)).unwrap();
+    let draft = writer::write(st, &tools::change(Party::Device(w.b.id), &g5), &mut Script::new(draws)).unwrap();
     let signature = sign_raw(&w.b.sk, &draft.message());
     let written = draft.finish_device(&signature).unwrap();
     let mut bytes = w.chain.bytes[..5].to_vec();

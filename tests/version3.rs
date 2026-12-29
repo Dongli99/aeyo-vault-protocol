@@ -127,8 +127,8 @@ impl Vault {
     fn change(&mut self, by: By, edit: Edit) -> Written {
         let (keys, upper) = (self.keys.clone(), self.upper.clone());
         let mut plan = match &upper {
-            Some(upper) => Plan::change_v3(by.party(), upper),
-            None => Plan::change(by.party(), &keys),
+            Some(upper) => tools::change(by.party(), upper),
+            None => tools::change(by.party(), &keys),
         };
         if let Some(added) = edit.added {
             plan = plan.adding(added);
@@ -472,7 +472,7 @@ fn the_versions_rule() {
     // Adding an assistant before version 3: the writer refuses, and so does the service and a member.
     let added = pairs(&b, DeviceKind::Assistant, "b");
     let keys = vault.keys.clone();
-    let plan = Plan::change(Party::Device(a.id), &keys).adding(added);
+    let plan = tools::change(Party::Device(a.id), &keys).adding(added);
     let refused = writer::write(&state, &plan, &mut Draws(7)).unwrap_err();
     assert_eq!(refused, Refused::Service(Reject::Invalid(Invalid::AssistantNeedsVersion3)));
     let mut composed = tools::compose(&state, &plan, &mut Draws(7)).unwrap().into_entry();
@@ -481,7 +481,7 @@ fn the_versions_rule() {
     assert_eq!(parsed.head.added.unwrap().kind, DeviceKind::Full, "the layout of version 1 carries no kind");
 
     // The first entry of version 3 adds no device.
-    let adding = Plan::change(Party::Device(a.id), &keys)
+    let adding = tools::change(Party::Device(a.id), &keys)
         .starting_version3()
         .adding(Added::from_fields(b.p256, b.hpke_pk, b"b"));
     let refused = writer::write(&state, &adding, &mut Draws(7)).unwrap_err();
@@ -489,7 +489,7 @@ fn the_versions_rule() {
 
     vault.start_version3(By::Device(&a));
     let (keys, state) = (vault.keys.clone(), vault.state.clone());
-    let plain = Plan::change(Party::Device(a.id), &keys);
+    let plain = tools::change(Party::Device(a.id), &keys);
     assert_eq!(writer::write(&state, &plain, &mut Draws(8)).unwrap_err(), Refused::UpperSecretMissing);
 }
 
@@ -501,10 +501,38 @@ fn a_change_from_an_older_generations_upper_keys_is_refused_by_the_writer() {
     let (state, a) = (&story.vault.state, &story.a);
     let older = story.vault.first.clone().unwrap();
     assert!(older.generation() < state.generation());
-    let plan = Plan::change_v3(Party::Device(a.id), &older);
+    let plan = tools::change(Party::Device(a.id), &older);
     assert_eq!(writer::write(state, &plan, &mut Draws(60)).unwrap_err(), Refused::PreviousSecretWrong);
     let current = story.vault.upper.clone().unwrap();
-    assert!(writer::write(state, &Plan::change_v3(Party::Device(a.id), &current), &mut Draws(60)).is_ok());
+    assert!(writer::write(state, &tools::change(Party::Device(a.id), &current), &mut Draws(60)).is_ok());
+}
+
+/// `Plan::change` seals what the opened log says there is: `G_g` alone in version 1 and in the first entry of version 3,
+/// `U_g` beside it from then on, whoever writes. A log read by an assistant, and one that is not the head's, are refused.
+#[test]
+fn a_change_takes_what_it_closes_from_the_opened_log() {
+    let (a, x) = (dev("A"), dev("X"));
+    let mut vault = Vault::genesis(&a);
+    let code = vault.code.clone();
+    let full = Reader::device(&new_device(&a));
+    let stale = vault.open(&full);
+    vault.send(&Plan::change(Party::Device(a.id), &stale), By::Device(&a));
+    let open = vault.open(&full);
+    vault.send(&Plan::change(Party::Device(a.id), &open).starting_version3(), By::Device(&a));
+    let open = vault.open(&full);
+    let added = pairs(&x, DeviceKind::Assistant, "x");
+    vault.send(&Plan::change(Party::Device(a.id), &open).adding(added), By::Device(&a));
+    let open = vault.open(&Reader::code(&code));
+    vault.send(&Plan::change(Party::Code, &open), By::Code(&code));
+    let reached = vault.open(&full);
+    assert_eq!(upper_of(&reached).keys().iter().map(|k| k.generation()).collect::<Vec<_>>(), [3, 4, 5]);
+    assert_eq!(reached.keys.len(), 5);
+
+    let refused = |open: &OpenLog| {
+        writer::write(&vault.state, &Plan::change(Party::Device(a.id), open), &mut Draws(9)).unwrap_err()
+    };
+    assert_eq!(refused(&vault.open(&Reader::device(&new_device(&x)))), Refused::UpperSecretMissing);
+    assert_eq!(refused(&stale), Refused::PreviousSecretWrong);
 }
 
 // ---- what an assistant may not do ---------------------------------------------------------------------------------
@@ -517,10 +545,10 @@ fn an_assistant_that_signs_any_entry_is_refused_by_both() {
     let none = |_: &[u8; 32]| false;
     let by_x = Party::Device(x.id);
     let plans = [
-        ("a rotation", Plan::change_v3(by_x, &upper)),
-        ("its own removal", Plan::change_v3(by_x, &upper).removing(&[x.id])),
-        ("removing a device", Plan::change_v3(by_x, &upper).removing(&[a.id])),
-        ("adding a device", Plan::change_v3(by_x, &upper).adding(pairs(&dev("Z"), DeviceKind::Full, "z"))),
+        ("a rotation", tools::change(by_x, &upper)),
+        ("its own removal", tools::change(by_x, &upper).removing(&[x.id])),
+        ("removing a device", tools::change(by_x, &upper).removing(&[a.id])),
+        ("adding a device", tools::change(by_x, &upper).adding(pairs(&dev("Z"), DeviceKind::Full, "z"))),
         ("an erase", Plan::erase(by_x)),
     ];
     for (what, plan) in plans {
@@ -549,7 +577,7 @@ fn no_assistant_is_left_without_a_full_device() {
     let none = |_: &[u8; 32]| false;
 
     // Composed as given, the removal of every full device is refused.
-    let plan = Plan::change_v3(Party::Code, &upper).removing(&{
+    let plan = tools::change(Party::Code, &upper).removing(&{
         let mut ids = [a.id, b.id];
         ids.sort();
         ids
@@ -583,7 +611,7 @@ fn no_assistant_is_left_without_a_full_device() {
     ids.sort();
     let both = rules::removal_set(&state, &state, &ids);
     let written =
-        writer::write(&state, &Plan::change_v3(Party::Device(a.id), &upper).removing(&both), &mut Draws(15)).unwrap();
+        writer::write(&state, &tools::change(Party::Device(a.id), &upper).removing(&both), &mut Draws(15)).unwrap();
     assert_eq!(written.entry().head.removed.len(), 3);
 }
 
@@ -831,6 +859,18 @@ fn a_full_device_derives_each_account_root_and_an_assistant_none() {
     let want: Vec<[u8; 32]> =
         [1, 2, 6, 7].into_iter().map(|g| expanded(&prk(g), "aeyo-cart/2 assistant root", g)).collect();
     assert_eq!(assistants.iter().map(|r| *r.as_bytes()).collect::<Vec<_>>(), want);
+
+    // The yes a member writes under each root lists the keys the account's assistants derive from their own reading.
+    let join = cart::keys::JoinValue::restore(&[5; 32]);
+    assert_eq!(accounts.len(), assistants.len());
+    for (account, assistant) in accounts.iter().zip(&assistants) {
+        let founder = cart::keys::MemberKeys::derive(&join, account);
+        let plan = cart::writer::Plan::Genesis { founder: &founder, yes: true };
+        let genesis = cart::writer::write(None, &plan, &mut Draws(70)).unwrap();
+        let theirs = cart::keys::AssistantKeys::derive(&join, assistant);
+        assert_eq!(genesis.entry().head.yes().unwrap().signing, *theirs.signing_public());
+        assert_eq!(genesis.entry().head.yes().unwrap().hpke, *theirs.hpke_public());
+    }
 }
 
 /// §4.3, rule 4, beside rule 3: a first entry of version 3 that is also its actor's own removal is no root entry, since

@@ -11,13 +11,13 @@ use aeyo_vault::{
     entry::{self, Actor, AddedDevice, CODE_ID, Entry, Kind},
     envelope::hash,
     hpke_seal, ids,
-    log::{self, Party, State},
+    log::{self, Held, Party, State},
     pairing::{NewDevice, Offer},
     recovery::{Code, Derived},
     request, rules,
     slot::Reader,
     vectors::{self as tools, Recipient},
-    writer::{self, Added, Plan, Previous},
+    writer::{self, Added, Plan},
 };
 use p256::ecdsa::SigningKey;
 use serde_json::{Value, json};
@@ -123,7 +123,7 @@ fn plan_of<'a>(s: &Spec<'a>, previous: Option<&'a GenerationKeys>) -> Plan<'a> {
         added,
         removed: s.removed.clone(),
         new_code: s.new_code,
-        previous: previous.map(Previous::Generation),
+        previous: previous.map(Held::from),
         starts_version3: false,
     }
 }

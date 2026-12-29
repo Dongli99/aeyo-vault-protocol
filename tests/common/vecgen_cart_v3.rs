@@ -64,13 +64,14 @@ impl Private {
     fn new(label: &str, generation: u32, upper: bool) -> Private {
         let vault_id: [u8; 16] = seed(&format!("cart v3 private vault {label}"));
         let drawn = secret(&format!("cart v3 private secret {label}"));
-        let (upper_secret, keys, uprk) = if upper {
+        let (upper_secret, keys, uprk, account) = if upper {
             let u = tools::upper_keys(&vault_id, generation, &drawn);
-            (Some(drawn), u.generation_keys().clone(), Some(*u.uprk()))
+            (Some(drawn), u.generation_keys().clone(), Some(*u.uprk()), raw::account_root(&u))
         } else {
-            (None, PrivateKeys::from_secret(&vault_id, generation, &drawn), None)
+            let keys = PrivateKeys::from_secret(&vault_id, generation, &drawn);
+            let account = raw::account_root(&keys);
+            (None, keys, None, account)
         };
-        let account = raw::account_root(uprk.as_ref().unwrap_or(keys.prk()), generation);
         let assistant = raw::assistant_root(&keys);
         Private { vault_id, generation, upper_secret, keys, uprk, account, assistant }
     }
@@ -228,7 +229,7 @@ fn entries() -> Vec<Value> {
     log.vectors.push(keys_json("an account with an upper secret", &pa, &a, &vault_id));
     log.vectors.push(keys_json("an account with none", &pb, &b, &vault_id));
 
-    let plan = Plan::Genesis { founder: &a.member, assistants: Some(&a.assistants) };
+    let plan = Plan::Genesis { founder: &a.member, yes: true };
     log.write(
         "genesis with a yes: a slot for the member and one for its assistants",
         &plan,
@@ -250,22 +251,17 @@ fn entries() -> Vec<Value> {
     };
     log.write("an invite of version 3, which carries none", &plan, *a.member.signing_public(), None);
     let g = log.generation_keys();
-    let plan = Plan::Join { invite: &invite, member: &b.member, generation: &g, assistants: Some(&b.assistants) };
+    let plan = Plan::Join { invite: &invite, member: &b.member, generation: &g, yes: true };
     let signer = *invite.signing_public();
     log.write("a join with a yes: both kinds of label in one run", &plan, signer, Some(*b.member.signing_public()));
     let g = log.generation_keys();
-    let plan = Plan::Answer { actor: &b.member, generation: &g, assistants: None };
+    let plan = Plan::Answer { actor: &b.member, generation: &g, yes: false };
     log.write("an answer of none, which closes the cart", &plan, *b.member.signing_public(), None);
     let g = log.generation_keys();
-    let plan = Plan::Answer { actor: &b.member, generation: &g, assistants: Some(&b.assistants) };
+    let plan = Plan::Answer { actor: &b.member, generation: &g, yes: true };
     log.write("an answer of yes, listing the key listed before", &plan, *b.member.signing_public(), None);
     let g = log.generation_keys();
-    let plan = Plan::Rekey {
-        actor: &a.member,
-        successor: &a_next.member,
-        generation: &g,
-        assistants: Some(&a_next.assistants),
-    };
+    let plan = Plan::Rekey { actor: &a.member, successor: &a_next.member, generation: &g };
     let prover = Some(*a_next.member.signing_public());
     log.write("a re-key, which lists the new root's assistants' keys", &plan, *a.member.signing_public(), prover);
 

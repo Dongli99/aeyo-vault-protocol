@@ -66,9 +66,7 @@ impl Ring {
         };
         let generation = || generation.expect("every entry but genesis seals a previous secret");
         match head.kind {
-            Kind::Genesis => {
-                Plan::Genesis { founder: self.member(&head.added_member.unwrap().signing), assistants: None }
-            }
+            Kind::Genesis => Plan::Genesis { founder: self.member(&head.added_member.unwrap().signing), yes: false },
             Kind::Invite => {
                 let i = head.added_invite.unwrap();
                 Plan::Invite {
@@ -89,7 +87,7 @@ impl Ring {
                     invite: &t.expect("an invite of the logs").keys,
                     member: self.member(&head.added_member.unwrap().signing),
                     generation: generation(),
-                    assistants: None,
+                    yes: false,
                 }
             }
             Kind::Rotate => {
@@ -104,7 +102,6 @@ impl Ring {
                 actor: actor.unwrap(),
                 successor: self.member(&head.new_keys.unwrap().signing),
                 generation: generation(),
-                assistants: None,
             },
         }
     }
@@ -223,7 +220,7 @@ fn the_writer_refuses_what_it_cannot_write_before_it_draws() {
     let gen_at = |applied: usize| log.generation_keys(state_at(&log, applied).generation());
     let (s3, g3) = (state_at(&log, 3), gen_at(3));
     // Which state.
-    let second = Plan::Genesis { founder: &cast.a.keys, assistants: None };
+    let second = Plan::Genesis { founder: &cast.a.keys, yes: false };
     refused_undrawn(Some(&s3), &second, Refusal::Service(Reject::Moved(Moved::IndexNotNext)));
     let kind_not_expected = Refusal::Service(Reject::Invalid(Invalid::KindNotExpected));
     refused_undrawn(None, &rotate(&cast.a.keys, &g3), kind_not_expected);
@@ -249,7 +246,7 @@ fn the_writer_refuses_what_it_cannot_write_before_it_draws() {
         (&cast.invite_qr, &s5, &g5, Forbidden::InviteDropped),
         (&never, &s3, &g3, Forbidden::ActorNotCurrent),
     ] {
-        let join = Plan::Join { invite: &invite.keys, member: &d, generation, assistants: None };
+        let join = Plan::Join { invite: &invite.keys, member: &d, generation, yes: false };
         refused_undrawn(Some(state), &join, forbidden(why));
     }
 
@@ -312,17 +309,12 @@ fn the_writer_refuses_what_the_service_would() {
 
     // Nothing is listed twice.
     let listed = Reject::Invalid(Invalid::KeyListed);
-    let plan =
-        Plan::Rekey { actor: &cast.b_next.keys, successor: &cast.b.keys, generation: &gen_at(6), assistants: None };
+    let plan = Plan::Rekey { actor: &cast.b_next.keys, successor: &cast.b.keys, generation: &gen_at(6) };
     refused(&state_at(&log, 6), &plan, listed);
     let plan = invite(&g5, &cast.invite_qr.s, InviteKind::Qr, 1, 9, [0; 32]);
     refused(&s5, &plan, listed);
-    let plan = Plan::Join {
-        invite: &cast.invite_link_c.keys,
-        member: &cast.b_next.keys,
-        generation: &gen_at(7),
-        assistants: None,
-    };
+    let plan =
+        Plan::Join { invite: &cast.invite_link_c.keys, member: &cast.b_next.keys, generation: &gen_at(7), yes: false };
     refused(&state_at(&log, 7), &plan, listed);
 
     // The last generation has no next one.

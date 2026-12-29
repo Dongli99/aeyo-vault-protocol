@@ -9,7 +9,7 @@ use aeyo_vault::{
         entry::{Actor, Entry as CartEntry, Invite, InviteKind, Keys, Kind, Slot},
         envelope::{self, Batch, Lookup, Verdict},
         ids,
-        keys::{self, AccountRoot, InviteKeys, InviteSecret, JoinValue, MemberKeys},
+        keys::{self, InviteKeys, InviteSecret, JoinValue, MemberKeys},
         link::Link,
         request::{self, Auth, Authoriser},
         slot::Reader,
@@ -62,10 +62,10 @@ fn keys_and_ids() {
                     number(&v, "generation") as u32,
                     &n(&v, "secret"),
                 );
-                expect(name, &v, "account_root", raw::account_root(private.prk(), private.generation()).as_bytes());
+                expect(name, &v, "account_root", raw::account_root(&private).as_bytes());
             }
             "join_value" => {
-                let root = AccountRoot::restore(&n(&v, "account_root"));
+                let root = raw::account_root_from(&n(&v, "account_root"), &[0; 32]);
                 let id = unhex(s(&v, "id"));
                 let j = match s(&v, "context") {
                     "share" => JoinValue::for_share(&root, &id.clone().try_into().unwrap()),
@@ -76,8 +76,10 @@ fn keys_and_ids() {
                 expect(name, &v, "j", j.as_bytes());
             }
             "member" => {
-                let keys =
-                    MemberKeys::derive(&JoinValue::restore(&n(&v, "j")), &AccountRoot::restore(&n(&v, "account_root")));
+                let keys = MemberKeys::derive(
+                    &JoinValue::restore(&n(&v, "j")),
+                    &raw::account_root_from(&n(&v, "account_root"), &[0; 32]),
+                );
                 let (sign_seed, hpke_secret) = raw::member_secrets(&keys);
                 expect(name, &v, "sign_seed", &sign_seed);
                 expect(name, &v, "signing_public", keys.signing_public());
@@ -230,7 +232,7 @@ fn links() {
 // ---- the envelope (§5) --------------------------------------------------------------------------------------------
 
 fn member_of(v: &Value) -> MemberKeys {
-    MemberKeys::derive(&JoinValue::restore(&n(v, "j")), &AccountRoot::restore(&n(v, "account_root")))
+    MemberKeys::derive(&JoinValue::restore(&n(v, "j")), &raw::account_root_from(&n(v, "account_root"), &[0; 32]))
 }
 
 fn snapshot_of(v: &Value) -> Option<Snapshot> {
@@ -349,7 +351,7 @@ fn writer_refuses(v: &Value) {
     let name = s(v, "name");
     let vault_id = [1; 16];
     let keys = raw::generation_keys(&vault_id, 1, &[2; 32]);
-    let member = MemberKeys::derive(&JoinValue::restore(&[3; 32]), &AccountRoot::restore(&[4; 32]));
+    let member = MemberKeys::derive(&JoinValue::restore(&[3; 32]), &raw::account_root_from(&[4; 32], &[4; 32]));
     let snapshot = snapshot_of(&v["snapshot"]);
     let batch = Batch {
         vault_id,

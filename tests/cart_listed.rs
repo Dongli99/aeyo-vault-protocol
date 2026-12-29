@@ -17,10 +17,10 @@ fn a_listed_key_is_matched_to_the_root_that_derives_it() {
     let k0 = MemberKeys::derive(&join, &r0);
     let k1 = MemberKeys::derive(&join, &r1);
     let mut rng = Draws(0);
-    let genesis = writer::write(None, &Plan::Genesis { founder: &k0, assistants: None }, &mut rng).unwrap();
+    let genesis = writer::write(None, &Plan::Genesis { founder: &k0, yes: false }, &mut rng).unwrap();
     let state = genesis.state();
     let id = *state.members().next().unwrap().id();
-    let roots = |rs: &[&AccountRoot]| rs.iter().map(|r| AccountRoot::restore(r.as_bytes())).collect::<Vec<_>>();
+    let roots = |rs: &[&AccountRoot]| rs.iter().map(|&r| r.clone()).collect::<Vec<_>>();
 
     assert_eq!(rules::listed(state, &id, &join, &roots(&[&r0])), Some(Listed::Current(k0.clone())));
     let owed = Listed::Owed { listed: k0.clone(), current: k1.clone() };
@@ -41,7 +41,7 @@ fn a_listed_key_is_matched_to_the_root_that_derives_it() {
     assert_eq!(rules::listed(state, &[9; 16], &join, &roots(&[&r0])), None, "never listed");
     assert_eq!(rules::listed(state, &id, &join, &[]), None, "no root");
 
-    let plan = Plan::Rekey { actor: &k0, successor: &k1, generation: genesis.keys().unwrap(), assistants: None };
+    let plan = Plan::Rekey { actor: &k0, successor: &k1, generation: genesis.keys().unwrap() };
     let rekeyed = writer::write(Some(state), &plan, &mut rng).unwrap();
     assert_eq!(rules::listed(rekeyed.state(), &id, &join, &roots(&[&r0, &r1])), Some(Listed::Current(k1)));
     assert_eq!(

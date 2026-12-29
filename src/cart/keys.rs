@@ -3,14 +3,18 @@
 //!
 //! **A secret here comes from a checked place or from the crate's own draw:** the roots from what a reading of the
 //! private vault's log opened (`crate::log::OpenLog`), everything else from those, or from `s`. A device stores the
-//! roots, the join value and `s`, and restores them from what it stored.
+//! join value and `s`, and restores them from what it stored; its account roots come from the log each time.
+//!
+//! **What one yes lists comes from one private generation:** an account root carries its generation's assistant root, and
+//! a membership's keys its assistants', so no caller pairs the two.
 
 use crate::{
+    cart::entry::Keys,
     derive::{GenerationKeys, expand32, hkdf_extract, labelled},
     eddsa,
     entry::{Actor, Entry, Kind, Version},
     hpke_seal,
-    log::{Chain, OpenLog},
+    log::{Chain, Held, OpenLog},
 };
 use rand_core::CryptoRng;
 
@@ -51,31 +55,26 @@ pub fn root_generations(log: &[Entry]) -> Vec<u32> {
 /// it has an upper secret. **Empty for an assistant's reading,** which holds no upper secret: nothing it reads gives a
 /// root, or so a member's key.
 pub fn account_roots(open: &OpenLog, log: &[Entry]) -> Vec<AccountRoot> {
-    let Chain::Full(upper) = &open.chain else { return vec![] };
-    let root_of = |g: u32| {
-        let prk = match open.state.upper_from() {
-            Some(first) if g >= first => upper.of(g)?.uprk(),
-            _ => generation_of(open, g)?.prk(),
-        };
-        Some(AccountRoot::derive(prk, g))
-    };
-    root_generations(log).into_iter().filter_map(root_of).collect()
+    if open.chain == Chain::Assistant {
+        return vec![];
+    }
+    root_generations(log).into_iter().filter_map(|g| open.held(g).map(AccountRoot::derive)).collect()
 }
 
 /// §4.3: every assistant root the account has had, in the order of `account_roots`. Every device derives them, an
 /// assistant included, from each generation's `PRK` and never its `UPRK`.
 pub fn assistant_roots(open: &OpenLog, log: &[Entry]) -> Vec<AssistantRoot> {
-    let root_of = |g: u32| generation_of(open, g).map(AssistantRoot::derive);
-    root_generations(log).into_iter().filter_map(root_of).collect()
+    root_generations(log).into_iter().filter_map(|g| open.held(g).map(|h| AssistantRoot::derive(h.keys))).collect()
 }
 
-fn generation_of(open: &OpenLog, g: u32) -> Option<&GenerationKeys> {
-    open.keys.iter().find(|k| k.generation() == g)
-}
-
-/// §4.3: an account's root, which every membership key of the account comes from.
+/// §4.3: an account's root, which every membership key of the account comes from, with the assistant root of the same
+/// private generation, so that a membership's keys and its assistants' are never two generations'. Made only by
+/// `account_roots`.
 #[derive(Clone, PartialEq, Eq)]
-pub struct AccountRoot([u8; 32]);
+pub struct AccountRoot {
+    pub(crate) root: [u8; 32],
+    pub(crate) assistants: AssistantRoot,
+}
 
 impl core::fmt::Debug for AccountRoot {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -85,18 +84,17 @@ impl core::fmt::Debug for AccountRoot {
 
 impl AccountRoot {
     /// `HKDF-Expand(PRK, "aeyo-cart/2 account root" || u32(g*), 32)`: `PRK` is `UPRK_g*` where `g*` has an upper secret,
-    /// else `PRK_g*`. Which one is `account_roots`' to say, so no caller chooses.
-    pub(crate) fn derive(prk: &[u8; 32], generation: u32) -> AccountRoot {
-        AccountRoot(expand32(prk, &labelled(b"aeyo-cart/2 account root", generation)))
-    }
-
-    /// A root as the device stored it: it keeps each one its account has had.
-    pub fn restore(bytes: &[u8; 32]) -> AccountRoot {
-        AccountRoot(*bytes)
+    /// else `PRK_g*`.
+    pub(crate) fn derive(held: Held) -> AccountRoot {
+        let prk = held.upper.map_or(held.keys.prk(), |upper| upper.uprk());
+        AccountRoot {
+            root: expand32(prk, &labelled(b"aeyo-cart/2 account root", held.keys.generation())),
+            assistants: AssistantRoot::derive(held.keys),
+        }
     }
 
     pub fn as_bytes(&self) -> &[u8; 32] {
-        &self.0
+        &self.root
     }
 }
 
@@ -157,7 +155,7 @@ impl JoinValue {
     }
 
     fn derive(root: &AccountRoot, context: &[u8], id: &[u8]) -> JoinValue {
-        let prk = hkdf_extract(b"aeyo-cart/2 join value", &root.0);
+        let prk = hkdf_extract(b"aeyo-cart/2 join value", &root.root);
         JoinValue(expand32(&prk, &[context, id].concat()))
     }
 
@@ -199,9 +197,10 @@ impl Pairs {
     }
 }
 
-/// §4.3: one membership's keys, under one root. A re-key makes another pair under a newer root.
+/// §4.3: one membership's keys, under one root, and its assistants' public keys under the same one, which a yes lists. A
+/// re-key makes another of each under a newer root.
 #[derive(Clone, PartialEq, Eq)]
-pub struct MemberKeys(pub(crate) Pairs);
+pub struct MemberKeys(pub(crate) Pairs, pub(crate) Keys);
 
 impl core::fmt::Debug for MemberKeys {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -210,10 +209,11 @@ impl core::fmt::Debug for MemberKeys {
 }
 
 impl MemberKeys {
-    /// `PRK_m = HKDF-Extract(salt = j, IKM = root)`, then the two pairs.
+    /// `PRK_m = HKDF-Extract(salt = j, IKM = root)`, then the two pairs; the assistants' as `AssistantKeys::derive` has it.
     pub fn derive(join: &JoinValue, root: &AccountRoot) -> MemberKeys {
-        let prk = hkdf_extract(&join.0, &root.0);
-        MemberKeys(Pairs::derive(&prk, b"aeyo-cart/2 member signing", b"aeyo-cart/2 member hpke"))
+        let prk = hkdf_extract(&join.0, &root.root);
+        let own = Pairs::derive(&prk, b"aeyo-cart/2 member signing", b"aeyo-cart/2 member hpke");
+        MemberKeys(own, AssistantKeys::derive(join, &root.assistants).listed())
     }
 
     pub fn signing_public(&self) -> &[u8; 32] {
@@ -241,6 +241,11 @@ impl AssistantKeys {
     pub fn derive(join: &JoinValue, root: &AssistantRoot) -> AssistantKeys {
         let prk = hkdf_extract(&join.0, &root.0);
         AssistantKeys(Pairs::derive(&prk, b"aeyo-cart/2 assistant signing", b"aeyo-cart/2 assistant hpke"))
+    }
+
+    /// The two keys as a yes lists them.
+    pub(crate) fn listed(&self) -> Keys {
+        Keys { signing: self.0.sign_public, hpke: self.0.hpke_public }
     }
 
     pub fn signing_public(&self) -> &[u8; 32] {

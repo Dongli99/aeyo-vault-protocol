@@ -8,12 +8,12 @@
 //!
 //! **A secret is wrapped to checked keys only** (§6.3). Each slot goes to a seat's HPKE key, or to a membership's
 //! assistants', as the log lists it after the entry: for the seats the entry adds, a re-key's successor and a yes's
-//! assistants, that is the key the plan's own `MemberKeys`, `AssistantKeys` or `InviteSecret` gives. No function here takes a recipient's key as bytes. The actor is found by its signing key in the
+//! assistants, that is the key the plan's own `MemberKeys` or `InviteSecret` gives. No function here takes a recipient's key as bytes. The actor is found by its signing key in the
 //! state, and a key the log does not list is refused before anything is drawn.
 //!
 //! **An entry's version is the writer's own** (§6.1): 2 until the log's first yes, and 3 from then on. A genesis, a
-//! join and an answer say yes where their plan gives the assistants' keys; a re-key says yes where its actor's answer is
-//! yes, and lists the keys its plan gives.
+//! join and an answer say what their plan says; a re-key carries its actor's answer as it stands, and no plan says one. A
+//! yes lists the assistants' keys that the membership's own keys in that entry carry.
 //!
 //! **Every call draws afresh,** `G_new`, then each slot's HPKE seed in ascending label order, so an entry signed again
 //! after a `409` shares nothing with the attempt before it; an erase draws nothing. `s` is not drawn here: the invite's
@@ -25,7 +25,7 @@ use crate::{
         derive::GenerationKeys,
         entry::{Actor, Answer, Entry, Head, Invite, InviteKind, Keys, Kind},
         ids,
-        keys::{AssistantKeys, InviteKeys, InviteSecret, MemberKeys},
+        keys::{InviteKeys, InviteSecret, MemberKeys},
         log::{self, Death, Forbidden, Invalid, Moved, Reject, State},
         slot::{self, Recipient},
     },
@@ -41,8 +41,8 @@ pub enum Plan<'a> {
     /// A vault's first entry, by its founding membership. Takes no state.
     Genesis {
         founder: &'a MemberKeys,
-        /// Its assistants' keys, from the root `founder` comes from, for a yes; `None` for none.
-        assistants: Option<&'a AssistantKeys>,
+        /// Whether its assistants may come in.
+        yes: bool,
     },
     Invite {
         actor: &'a MemberKeys,
@@ -63,9 +63,8 @@ pub enum Plan<'a> {
         invite: &'a InviteKeys,
         member: &'a MemberKeys,
         generation: &'a GenerationKeys,
-        /// The joiner's assistants' keys, from the root `member` comes from, for a yes; `None` for none, which closes
-        /// an open cart.
-        assistants: Option<&'a AssistantKeys>,
+        /// Whether the joiner's assistants may come in; `false` closes an open cart.
+        yes: bool,
     },
     /// Removes the invites named, any number including none, each one seated.
     Rotate {
@@ -88,15 +87,12 @@ pub enum Plan<'a> {
         actor: &'a MemberKeys,
         successor: &'a MemberKeys,
         generation: &'a GenerationKeys,
-        /// The assistants' keys from the new root, which the entry lists where the actor's answer is yes. Every account
-        /// derives them, whether it has an assistant or not.
-        assistants: Option<&'a AssistantKeys>,
     },
-    /// A membership's own answer: a yes with its assistants' keys, or none with `None`.
+    /// A membership's own answer.
     Answer {
         actor: &'a MemberKeys,
         generation: &'a GenerationKeys,
-        assistants: Option<&'a AssistantKeys>,
+        yes: bool,
     },
 }
 
@@ -199,21 +195,18 @@ fn keys_of(keys: &MemberKeys) -> Keys {
 /// has no yes.
 fn answer_of(state: &State, plan: &Plan, actor: Actor) -> Option<Answer> {
     let yes = match *plan {
-        Plan::Genesis { assistants, .. } | Plan::Join { assistants, .. } | Plan::Answer { assistants, .. } => {
-            assistants
-        }
+        Plan::Genesis { founder: keys, yes }
+        | Plan::Join { member: keys, yes, .. }
+        | Plan::Answer { actor: keys, yes, .. } => yes.then_some(keys),
         // The answer as it stands.
-        Plan::Rekey { assistants, .. } => {
+        Plan::Rekey { successor, .. } => {
             let Actor::Member(id) = actor else { unreachable!("a re-key is by a membership") };
-            assistants.filter(|_| state.membership(&id).is_some_and(|m| m.assistants().is_some()))
+            state.membership(&id).and_then(|m| m.assistants()).map(|_| successor)
         }
         _ => None,
     };
     let version3 = state.version3() || yes.is_some() || plan.kind() == Kind::Answer;
-    version3.then(|| match yes {
-        Some(keys) => Answer::Yes(Keys { signing: *keys.signing_public(), hpke: *keys.hpke_public() }),
-        None => Answer::No,
-    })
+    version3.then(|| yes.map_or(Answer::No, |keys| Answer::Yes(keys.1)))
 }
 
 /// Ascending and each once, as an entry carries them.

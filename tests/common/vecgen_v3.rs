@@ -95,8 +95,7 @@ impl Log {
                 "label": hex(l), "pk": hex(&pk), "kind": kind_of.code(), "ikm_e": hex(&slot_seed(index, l)),
             }));
         }
-        let previous_upper =
-            e.previous_upper_secret.map(|_| plan.previous.and_then(|p| p.upper()).map(|u| hex(u.secret())));
+        let previous_upper = e.previous_upper_secret.map(|_| self.upper.as_ref().map(|u| hex(u.secret())));
         let added_device = e
             .head
             .added
@@ -111,7 +110,7 @@ impl Log {
             "removed": e.head.removed.iter().map(|r| hex(r)).collect::<Vec<_>>(),
             "upper_secret": written.upper.as_ref().map(|u| hex(u.secret())),
             "generation_secret": written.keys.as_ref().map(|k| hex(k.secret())),
-            "previous_secret": plan.previous.map(|p| hex(p.keys().secret())),
+            "previous_secret": plan.previous.and(self.keys.as_ref()).map(|k| hex(k.secret())),
             "previous_upper_secret": previous_upper.flatten(),
             "recipients": recipients,
             "slots": e.slots.iter().map(|s| json!({ "label": hex(&s.label), "enc": hex(&s.enc), "ciphertext": hex(&s.ciphertext) })).collect::<Vec<_>>(),
@@ -137,8 +136,8 @@ impl Log {
 
     fn change<'a>(&'a self, by: Party) -> Plan<'a> {
         match &self.upper {
-            Some(upper) => Plan::change_v3(by, upper),
-            None => Plan::change(by, self.keys.as_ref().expect("genesis first")),
+            Some(upper) => tools::change(by, upper),
+            None => tools::change(by, self.keys.as_ref().expect("genesis first")),
         }
     }
 }
@@ -188,25 +187,25 @@ fn log_and_envelope() -> Vec<Value> {
     let b_added = Added::from_fields(b.p256, b.hpke_pk, b_name);
     let with = |log: &Log, by: Party| (log.upper.clone().unwrap(), by);
     let (upper, by) = with(&log, Party::Device(a.id));
-    let plan = Plan::change_v3(by, &upper).adding(b_added);
+    let plan = tools::change(by, &upper).adding(b_added);
     log.push("an add of a full device", "add full", &plan, Signer::Device(&a), &c, Some((&b, b_name)));
 
     let (upper, by) = with(&log, Party::Device(b.id));
-    let plan = Plan::change_v3(by, &upper).adding(assistant(&x, "an agent", &s));
+    let plan = tools::change(by, &upper).adding(assistant(&x, "an agent", &s));
     log.push("an add of an assistant", "add assistant", &plan, Signer::Device(&b), &c, Some((&x, b"an agent")));
     let after_add = log.state.clone();
     let keys = log.keys.clone().unwrap();
 
     let (upper, by) = with(&log, Party::Device(a.id));
-    let plan = Plan::change_v3(by, &upper);
+    let plan = tools::change(by, &upper);
     log.push("a later change", "later", &plan, Signer::Device(&a), &c, None);
 
     let (upper, by) = with(&log, Party::Device(a.id));
-    let plan = Plan::change_v3(by, &upper).removing(&[x.id]);
+    let plan = tools::change(by, &upper).removing(&[x.id]);
     log.push("a removal of an assistant", "removal", &plan, Signer::Device(&a), &c, None);
 
     let (upper, _) = with(&log, Party::Code);
-    let plan = Plan::change_v3(Party::Code, &upper).replacing_code(&next);
+    let plan = tools::change(Party::Code, &upper).replacing_code(&next);
     log.push("the code replaces itself", "replacement", &plan, Signer::Code(&c), &next, None);
 
     let plan = Plan::erase(Party::Device(b.id));
@@ -225,7 +224,7 @@ struct OwnedPlan {
 
 impl OwnedPlan {
     fn plan(&self) -> Plan<'_> {
-        Plan::change(self.by, &self.keys).starting_version3()
+        tools::change(self.by, &self.keys).starting_version3()
     }
 }
 

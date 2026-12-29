@@ -758,6 +758,27 @@ pub struct OpenLog {
     pub devices: Vec<LoggedDevice>,
 }
 
+/// What a reader holds of one generation: its keys, and its upper keys where it has them and the reader is a full device or
+/// the code. **One value, so what seals or derives from both cannot take two generations',** and made only from the log
+/// that says which there are (`OpenLog::held`), so no caller chooses.
+#[derive(Clone, Copy, Debug)]
+pub struct Held<'a> {
+    pub(crate) keys: &'a GenerationKeys,
+    pub(crate) upper: Option<&'a UpperKeys>,
+}
+
+impl OpenLog {
+    /// What the reader holds of generation `g`; `None` where it does not reach it.
+    pub(crate) fn held(&self, g: u32) -> Option<Held<'_>> {
+        let keys = self.keys.iter().find(|k| k.generation() == g)?;
+        let upper = match &self.chain {
+            Chain::Full(chain) if self.state.upper_from.is_some_and(|first| g >= first) => Some(chain.of(g)?),
+            _ => None,
+        };
+        Some(Held { keys, upper })
+    }
+}
+
 /// What a reader holds of the upper secrets (§4.2): by the kind the log lists for its label, and the code as a full
 /// device. An assistant's reading has no upper keys, so nothing that takes `UpperKeys` can be called with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -779,7 +800,7 @@ impl UpperChain {
         &self.keys
     }
 
-    /// The upper keys of generation `g`, such as the current one, which a change takes (`writer::Plan::change_v3`).
+    /// The upper keys of generation `g`.
     pub fn of(&self, generation: u32) -> Option<&UpperKeys> {
         self.keys.iter().find(|k| k.generation() == generation)
     }
