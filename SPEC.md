@@ -74,7 +74,7 @@ it is what this protocol needs of the merge layer once a vault has an assistant.
 | **M11** | No vault traffic timed by a relay delivery, and the reverse; no vault fetch begun by a relay delivery; acts that write both transports. | **Dropped,** so that an edit reaches the person's other devices in seconds, not minutes. The services still share no identifier, and both see the address and the time (§11). |
 | **M12** | A snapshot's record of the batches it reflects, and of every batch held unapplied. | **In a simpler form.** With no snapshot and no pruning, no device can mistake a pruned batch for a withheld one. |
 | **M13** | The horizon report reaches the person, not only a log. | As stated (§12). |
-| **M14** | **For assistants, the merge layer must:** mark every operation an assistant writes; let a marked operation do only what §6.9 says, and keep any other whole and unapplied; **hand this layer, with each batch an assistant writes, the latest time any of its operations is stamped with; and refuse whole an assistant's batch that holds an operation without the mark, one stamped later than the batch names, or one stamped as another device's,** recording its `(d, n)` as applied and applying nothing of it. | This layer says whose batch it is, from the log's kind for `d` (§6.2), and hands over the time the batch names (§5.1). It reads no operation. |
+| **M14** | **For assistants, the merge layer must:** mark every operation an assistant writes; let a marked operation do only what §6.9 says, and keep any other whole and unapplied; **hand this layer, with each batch an assistant writes, the latest time any of its operations is stamped with; and refuse whole an assistant's batch that holds an operation without the mark, one stamped later than the batch names, or one stamped as another device's,** recording its `(d, n)` as applied and applying nothing of it. | This layer says whose batch it is, from the log's kind for `d` (§6.2), and hands over the time the batch names (§5.1). To a full device's merge layer it also gives the copy key (§4.2). It reads no operation. |
 
 ### 1.3 Constraints on the design
 
@@ -226,6 +226,16 @@ G_g          = HKDF-Expand(UPRK_g, "aeyo-vault/1 generation" || u32(g), 32)
 Everything above follows from that `G_g` unchanged. **A full device and the code are given `U_g`, and an assistant
 `G_g`,** from which nothing leads back to `U_g`. What only a full device may derive comes from `UPRK_g` (`CART.md`
 §4.3).
+
+**The copy key** comes from the first upper secret alone, so it never changes: with `f` the generation the log's first
+entry of version 3 starts,
+
+```
+copy_key     = HKDF-Expand(UPRK_f, "aeyo-vault/1 copy key" || u32(f), 32)
+```
+
+This layer hands it to the merge layer on a full device, which puts it in the ids of the items its copies write
+(`CART.md` K8) and uses it for nothing else.
 
 | | |
 |---|---|

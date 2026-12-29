@@ -58,9 +58,9 @@ cart's contents. The bytes a batch carries stay opaque to the sealing layer.
 | **K5** | **Nothing here: K5 is the sealing side's.** The device that opens batches records what it has applied: per lane, the applied batch numbers as ranges, and the hash of the batch at the highest of them, the tip (§5.4); and each applied batch's arrival sequence. The merge layer keeps no second copy. |
 | **K6** | **Rebuild in scratch state,** from an earlier snapshot and the batches after it, what a later snapshot should hold, and say whether that snapshot agrees with it. |
 | **K7** | **Say when it holds a batch it cannot fold.** |
-| **K8** | **Copy a cart's content** into a private cart whose ids derive from the vault id and the membership id, so that a leave's and a removal's copies, on any device of the account, are one; and copy a private cart into a cart vault, as its first batch. |
+| **K8** | **Copy a cart's content** into a private cart whose ids derive from the vault id and the membership id, so that a leave's and a removal's copies, on any device of the account, are one; and copy a private cart into a cart vault, as its first batch. **In an account whose vault has an upper secret, the ids of the items a copy writes, either way, also take the copy key** (`SPEC.md` §4.2), so that no assistant can write at one before the copy does. |
 | **K9** | **Carry each member's display name** as an object of the cart, which can be deleted. The log holds no name. A crossover invite's person, who has not crossed yet, is named at the invite's id, by the member who drew the invites. **It also carries the names of the member's assistants,** in the order their private log added them, written by that member's full devices alone, an empty list where there is none (§7.10). |
-| **K10** | **Do for assistants what `SPEC.md` M14 says,** in K6's scratch state too. The sealing side says of each batch whether its author is an assistants' id, and hands over the time it names (§5.1). A snapshot keeps the mark on every operation that has one. **A copy (K8) lands whole, whatever an assistant wrote beforehand at the ids it derives.** |
+| **K10** | **Do for assistants what `SPEC.md` M14 says,** in K6's scratch state too. The sealing side says of each batch whether its author is an assistants' id, and hands over the time it names (§5.1). A snapshot keeps the mark on every operation that has one. |
 
 ## 2. Threat model: what changes against `SPEC.md` §2
 
@@ -724,15 +724,16 @@ joiner's floor, and a lookup returns nothing outside the asker's range (§9.3).
 
 ### 7.7 Leave and removal
 
-**Leave** (owner authentication): the device uploads its pending batches and the delete of its name object, fetches to the
-end, **persists the leave entry** (`SPEC.md` §13.3), makes the personal copy (K8), and only then sends the leave. **Once it
-lands, the device reads to its range's end with its last key** (§8, §9.2) and completes the copy. **The copy's ids derive
-from the vault id and the member id,** so a leave's and a removal's copies, on any device of the account, are one. **The
-last member's leave is the erase, which drops every batch** (§7.8), so it completes its copy before sending, fetching again
-after a `409`. **The first remaining member to apply a leave writes a rotate** before sealing anything new, unless a
-generation-starting entry already follows it, since the leaver drew the leave's generation (`SPEC.md` §6.7 step 5).
-**A leave replaces a join, a redeem or a take-up that is seated and waits for its snapshot,** and nothing else; a link of
-the same vault opened meanwhile carries that act on.
+**Leave** (owner authentication): the device uploads its pending batches and the delete of its name object, fetches to
+the end, **persists the leave entry** (`SPEC.md` §13.3), makes the personal copy (K8), and only then sends the leave.
+**Once it lands, the device reads to its range's end with its last key** (§8, §9.2) and completes the copy. **The copy's
+ids derive from the vault id and the member id,** and from the copy key where there is one (K8), so a leave's and a
+removal's copies, on any device of the account, are one. **The last member's leave is the erase, which drops every
+batch** (§7.8), so it completes its copy before sending, fetching again after a `409`. **The first remaining member to
+apply a leave writes a rotate** before sealing anything new, unless a generation-starting entry already follows it,
+since the leaver drew the leave's generation (`SPEC.md` §6.7 step 5). **A leave replaces a join, a redeem or a take-up
+that is seated and waits for its snapshot,** and nothing else; a link of the same vault opened meanwhile carries that
+act on.
 
 **Remove** (owner authentication): removes the memberships chosen and every invite the drop rules name (§6.1). **On `409`** the writer re-signs,
 removing only whom the person chose, those still present; a membership that joined meanwhile stays, and is shown. **In the
