@@ -35,6 +35,7 @@ pub mod vecgen_cart_envelope;
 pub mod vecgen_cart_log;
 pub mod vecgen_cart_state;
 pub mod vecgen_log;
+pub mod vecgen_v3;
 pub mod vecgen_wire;
 
 /// A log state as the vectors give it.

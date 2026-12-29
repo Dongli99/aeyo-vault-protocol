@@ -825,3 +825,217 @@ fn cart_entries_and_slots_from_the_cart_spec_text() {
     }
     assert_eq!(count, 14);
 }
+
+/// `version3.json` from SPEC.md's text: the two derivations of an upper secret, every entry of version 3 with its slots
+/// (`U` for a full device and the code, `G` for an assistant), its sealed previous secrets and name, its code proof and
+/// signature, an assistant's envelope, and the link.
+#[test]
+fn version_3_from_the_spec_text() {
+    let file = load("version3.json");
+    let vectors = file["vectors"].as_array().unwrap();
+    let of = |op: &'static str| vectors.iter().filter(move |v| v["op"] == op);
+    let label = |l: &str, g: u32| [l.as_bytes(), &g.to_be_bytes()].concat();
+    let upper_g = |vault: &[u8], u: &[u8], g: u32| {
+        let uprk = extract(vault, u);
+        let gg = expand(&uprk, &label("aeyo-vault/1 generation", g), 32);
+        (uprk, gg)
+    };
+
+    let mut derived = 0;
+    for v in of("upper") {
+        let g = v["generation"].as_u64().unwrap() as u32;
+        let vault = b(v, "vault_id");
+        let (uprk, secret) = upper_g(&vault, &b(v, "upper_secret"), g);
+        assert_eq!(hex(&uprk), s(v, "uprk"));
+        assert_eq!(hex(&secret), s(v, "generation_secret"));
+        let (batch_root, log_root, commit) = gen_keys(&vault, g, &secret);
+        assert_eq!(hex(&batch_root), s(v, "batch_root"));
+        assert_eq!(hex(&log_root), s(v, "log_root"));
+        assert_eq!(hex(&commit), s(v, "commit"));
+        let previous = expand(&uprk, &label("aeyo-vault/1 log previous upper secret", g), 32);
+        assert_eq!(hex(&previous), s(v, "previous_upper_key"));
+        derived += 1;
+    }
+    for v in of("copy_key") {
+        let key = expand(&b(v, "uprk"), &label("aeyo-vault/1 copy key", v["generation"].as_u64().unwrap() as u32), 32);
+        assert_eq!(hex(&key), s(v, "copy_key"));
+        derived += 1;
+    }
+    assert_eq!(derived, 3, "both derivations");
+
+    let zero = [0u8; 12];
+    let (mut entries, mut prev_hash) = (0, vec![0u8; 32]);
+    for v in of("entry") {
+        let name = s(v, "name");
+        let vault = b(v, "vault_id");
+        let kind = v["kind"].as_u64().unwrap() as u8;
+        let version = v["version"].as_u64().unwrap() as u8;
+        let index = v["index"].as_u64().unwrap();
+        let generation = v["generation"].as_u64().unwrap() as u32;
+        let new_gen = v["new_generation"].as_u64().unwrap() as u32;
+        assert_eq!(hex(&prev_hash), s(v, "prev"), "{name}: the chain");
+
+        let mut head = vec![version, kind];
+        head.extend(&vault);
+        head.extend(index.to_be_bytes());
+        head.extend(b(v, "prev"));
+        head.extend(generation.to_be_bytes());
+        match &v["actor"] {
+            Value::String(_) => head.extend([2u8].iter().chain(&[0u8; 16])),
+            a => head.extend([1u8].into_iter().chain(unhex(a["device"].as_str().unwrap()))),
+        }
+        head.extend(b(v, "new_code_sign"));
+        head.extend(b(v, "new_code_hpke"));
+        head.extend(b(v, "commitment"));
+        match &v["added"] {
+            Value::Null => head.push(0),
+            a => {
+                head.push(1);
+                if version == 3 {
+                    head.push(a["kind"].as_u64().unwrap() as u8);
+                }
+                let p256 = unhex(a["p256"].as_str().unwrap());
+                assert_eq!(hex(&derived_id("aeyo-vault/1 device id", &p256)), s(a, "id"), "{name}");
+                head.extend(p256);
+                head.extend(unhex(a["hpke"].as_str().unwrap()));
+            }
+        }
+        let removed = v["removed"].as_array().unwrap();
+        head.push(removed.len() as u8);
+        for r in removed {
+            head.extend(unhex(r.as_str().unwrap()));
+        }
+        assert_eq!(hex(&head), s(v, "head"), "{name}: head");
+
+        let mut slots = vec![];
+        let (mut log_root, mut uprk) = (vec![], vec![]);
+        if kind != 3 {
+            let secret = b(v, "generation_secret");
+            let upper = v["upper_secret"].as_str().map(unhex);
+            if let Some(u) = &upper {
+                let (derived, g) = upper_g(&vault, u, new_gen);
+                assert_eq!(hex(&g), hex(&secret), "{name}: G comes from U");
+                uprk = derived;
+            }
+            assert_eq!(upper.is_some(), version == 3, "{name}");
+            let (_, root, commit) = gen_keys(&vault, new_gen, &secret);
+            log_root = root;
+            assert_eq!(hex(&commit), s(v, "commitment"), "{name}: commitment");
+            for (r, js) in v["recipients"].as_array().unwrap().iter().zip(v["slots"].as_array().unwrap()) {
+                let recipient = b(r, "label");
+                // §6.3: in version 3, U for a full device and the code, G for an assistant.
+                let given = match (&upper, r["kind"].as_u64().unwrap()) {
+                    (Some(u), 1) => u.clone(),
+                    _ => secret.clone(),
+                };
+                let info =
+                    [b"aeyo-vault/1 slot".as_slice(), &vault, &index.to_be_bytes(), &new_gen.to_be_bytes(), &recipient]
+                        .concat();
+                let (enc, ct) = hpke_seal(&b(r, "pk"), &info, &head, &given, &b(r, "ikm_e"), None);
+                assert_eq!(hex(&enc), s(js, "enc"), "{name}: slot enc");
+                assert_eq!(hex(&ct), s(js, "ciphertext"), "{name}: slot ciphertext");
+                slots.extend([recipient.as_slice(), &enc, &ct].concat());
+            }
+        }
+        let mut out = head.clone();
+        out.push(v["slots"].as_array().unwrap().len() as u8);
+        out.extend(&slots);
+        if kind == 2 {
+            let key = expand(&log_root, b"aeyo-vault/1 log previous secret", 32);
+            let sealed = chacha_seal(&key, &zero, &out, &b(v, "previous_secret"));
+            assert_eq!(hex(&sealed), s(v, "previous_secret_sealed"), "{name}: previous secret");
+            out.extend(sealed);
+            if version == 3 {
+                let sealed = match v["previous_upper_secret"].as_str() {
+                    None => vec![0; 48],
+                    Some(u) => {
+                        let key = expand(&uprk, &label("aeyo-vault/1 log previous upper secret", new_gen), 32);
+                        chacha_seal(&key, &zero, &out, &unhex(u))
+                    }
+                };
+                assert_eq!(hex(&sealed), s(v, "previous_upper_secret_sealed"), "{name}: previous upper secret");
+                out.extend(sealed);
+            }
+        }
+        if !v["added"].is_null() {
+            let device_name = b(v, "device_name");
+            let mut plain = vec![device_name.len() as u8];
+            plain.extend(&device_name);
+            plain.resize(65, 0);
+            let key = expand(&log_root, b"aeyo-vault/1 log name", 32);
+            let sealed = chacha_seal(&key, &zero, &out, &plain);
+            assert_eq!(hex(&sealed), s(v, "name_sealed"), "{name}: name");
+            out.extend(sealed);
+        }
+        if let Some(proof) = v["code_proof"].as_str() {
+            let message = [b"aeyo-vault/1 code proof".as_slice(), &out].concat();
+            assert!(ed_verify(&b(v, "new_code_sign"), &message, &unhex(proof)), "{name}: code proof");
+            out.extend(unhex(proof));
+        }
+        let message = [b"aeyo-vault/1 log".as_slice(), &out].concat();
+        let (signer, signature) = (b(v, "signer_key"), b(v, "signature"));
+        match &v["actor"] {
+            Value::String(_) => assert!(ed_verify(&signer, &message, &signature), "{name}: the code's signature"),
+            _ => assert_eq!(p256_verify(&signer, &message, &signature), (true, true), "{name}: low-S signature"),
+        }
+        out.extend(signature);
+        assert_eq!(hex(&out), s(v, "entry"), "{name}");
+        prev_hash = sha256(&out);
+        assert_eq!(hex(&prev_hash), s(v, "entry_hash"), "{name}");
+        entries += 1;
+    }
+    assert_eq!(
+        entries, 8,
+        "genesis, the first entry, an add of each kind, a change, a removal, a replacement, an erase"
+    );
+
+    let mut envelopes = 0;
+    for v in of("envelope") {
+        let (vault, d, r) = (b(v, "vault_id"), b(v, "d"), b(v, "r"));
+        let (n, g) = (v["n"].as_u64().unwrap(), v["generation"].as_u64().unwrap() as u32);
+        let latest: u64 = s(v, "latest").parse().unwrap();
+        let six = latest.to_be_bytes()[2..].to_vec();
+        let (batch_root, _, _) = gen_keys(&vault, g, &b(v, "generation_secret"));
+        let mut header = vec![3u8, 1];
+        header.extend(&vault);
+        header.extend(g.to_be_bytes());
+        header.extend(&d);
+        header.extend(n.to_be_bytes());
+        header.extend(&r);
+        header.extend(&six);
+        assert_eq!(header.len(), 84);
+        let payload = b(v, "payload");
+        let mut prefix = vec![1u8, 1];
+        prefix.extend(b(v, "prev"));
+        prefix.extend((payload.len() as u32).to_be_bytes());
+        prefix.extend(&payload);
+        let m = [b"aeyo-vault/1 batch".as_slice(), &vault, &d, &n.to_be_bytes(), &six, &prefix].concat();
+        assert_eq!(hex(&m), s(v, "signed_message"));
+        assert_eq!(hex(&sha256(&m)), s(v, "batch_hash"));
+        let sig = b(v, "signature");
+        assert!(p256_verify(&b(v, "author_key"), &m, &sig).0, "batch signature");
+        let mut inner = prefix.clone();
+        inner.extend(&sig);
+        let class = padme((84 + inner.len() + 16) as u64);
+        inner.resize(class as usize - 84 - 16, 0);
+        let k_obj = expand(&extract(&r, &batch_root), b"aeyo-vault/1 object key", 32);
+        let env = [header.as_slice(), &chacha_seal(&k_obj, &[0; 12], &header, &inner)].concat();
+        assert_eq!(hex(&env), s(v, "envelope"));
+        envelopes += 1;
+    }
+    assert_eq!(envelopes, 2);
+    assert_eq!(of("envelope_refused").count(), 4);
+
+    for v in of("link") {
+        let compressed = {
+            use p256::elliptic_curve::sec1::ToSec1Point;
+            p256::PublicKey::from_sec1_bytes(&b(v, "p256")).unwrap().to_sec1_point(true).as_bytes().to_vec()
+        };
+        let payload = [&[3u8][..], &compressed, &b(v, "hpke"), &b(v, "s"), &b(v, "device_name")].concat();
+        assert_eq!(format!("https://aeyo.app/p#{}", base64url(&payload)), s(v, "text"));
+        assert_eq!(hex(&derived_id("aeyo-vault/1 device id", &b(v, "p256"))), s(v, "device_id"));
+        assert_eq!(hex(&derived_id("aeyo-vault/1 mailbox", &b(v, "hpke"))), s(v, "m"));
+    }
+    assert_eq!(of("link").count(), 1);
+    assert_eq!(of("conflict").map(|v| s(v, "body")).collect::<Vec<_>>(), ["03"]);
+}
