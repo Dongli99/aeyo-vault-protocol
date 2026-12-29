@@ -21,9 +21,9 @@ format 2 input.
 | **lane** | One device's writer sequence within one membership: a 16-byte id, its batches numbered from 1. |
 | **seat** | A membership or a live invite. |
 | **answer** | What a membership says of assistants in this cart: yes, or none. One yes covers every member's assistants, later ones included (§7.10). |
-| **open** | A cart that takes assistants: every membership's answer is yes, and its memberships, seated invites and listed assistants' keys number at most 32. It is derived from the log, never written. |
+| **open** | A cart that takes assistants: every membership's answer is yes, and twice its memberships plus its seated invites, expired ones included, is at most 32. So it has 16 members at most. It is derived from the log, never written. |
 | **assistants' id** | What the log, an envelope and a request call one membership's assistants, all of them together (§4.3), as its full devices are together the membership. |
-| **per-cart state** | What one device keeps for one cart: its keys, lane, log and records, outside every backup, as `SPEC.md` §4.1's device state. |
+| **per-cart state** | What one device keeps for one cart: its keys, lane, log and records, outside every backup, as `SPEC.md` §4.1's device state. **In §3, §4 and §7 a device of the account is a full device,** unless the text names an assistant. |
 | **the relay** | Aeyo's shared-cart relay. A cart it holds can cross into a cart vault once (the **crossover**, §7.3). |
 
 ## 1. Format 2 and version 1
@@ -59,8 +59,8 @@ cart's contents. The bytes a batch carries stay opaque to the sealing layer.
 | **K6** | **Rebuild in scratch state,** from an earlier snapshot and the batches after it, what a later snapshot should hold, and say whether that snapshot agrees with it. |
 | **K7** | **Say when it holds a batch it cannot fold.** |
 | **K8** | **Copy a cart's content** into a private cart whose ids derive from the vault id and the membership id, so that a leave's and a removal's copies, on any device of the account, are one; and copy a private cart into a cart vault, as its first batch. |
-| **K9** | **Carry each member's display name** as an object of the cart, which can be deleted. The log holds no name. A crossover invite's person, who has not crossed yet, is named at the invite's id, by the member who drew the invites. **It also carries the names of the member's assistants,** in the order their private log added them, written by that member's full devices alone (§7.10). |
-| **K10** | **Do for assistants what `SPEC.md` M14 says,** in K6's scratch state too. The sealing side says of each batch whether its author is an assistants' id, and hands over the time it names (§5.1). A snapshot keeps the mark on every operation that has one. |
+| **K9** | **Carry each member's display name** as an object of the cart, which can be deleted. The log holds no name. A crossover invite's person, who has not crossed yet, is named at the invite's id, by the member who drew the invites. **It also carries the names of the member's assistants,** in the order their private log added them, written by that member's full devices alone, an empty list where there is none (§7.10). |
+| **K10** | **Do for assistants what `SPEC.md` M14 says,** in K6's scratch state too. The sealing side says of each batch whether its author is an assistants' id, and hands over the time it names (§5.1). A snapshot keeps the mark on every operation that has one. **A copy (K8) lands whole, whatever an assistant wrote beforehand at the ids it derives.** |
 
 ## 2. Threat model: what changes against `SPEC.md` §2
 
@@ -83,7 +83,7 @@ cart's contents. The bytes a batch carries stay opaque to the sealing layer.
 | **An invite holder** | Reads the log and appends one join; is served no batch. **Joined, it is a member, and can do what a member can, removing every other member included.** As a member's modified code could in any entry, its join can hold slots, or a previous secret, that no member can open: that ends the cart for every member (§6.5). **With the operator's ciphertext it reads every batch written before the invite died, at any later time: a link is a key.** Accepted. |
 | **A device removed from its account** | **New.** Holds the membership key until each cart's re-key lands (§7.6). Honest code sends a cart nothing once its account removes it (§7.1). Modified code can act as the account until then, and get ahead of the re-key (§12, limit 1). After it, the old key reads the log up to that re-key (§9.2). **With the recovery code (`SPEC.md` §8.4) it also derives every root the account has, and so every re-keyed membership key, until the code is replaced** (§4.3). With a dishonest service it can show a new install of the account a forked log, since its own-key anchor (§6.5) accepts a key under any root the account has had, as `SPEC.md` §2.3 accepts a removal hidden with a removed device's help. With crossover secrets (§7.3) it can take an unredeemed seat, loudly. |
 | **A stolen device, unlocked, with its passcode** | As `SPEC.md` §2.2, less the code: it can remove every other membership, **and nothing undoes that;** the removed keep copies and can share anew; no record a device had synced is lost. **Where its thief reaches the recovery code (`SPEC.md` §8.4), removing the device does not end it:** the code derives every root until it is replaced (§4.3). |
-| **A member's assistant,** whatever code it runs | **New.** With an honest service it reads and writes only while the cart is open: it reads what its membership reads, its whole range, and writes items and purchases, marked (K10), never as the member. It signs no entry and no snapshot. What it read, and the secrets it held, stay with it: *doesn't send*, never *can't read*. **Once it is removed from its account,** it keeps its key to an open cart until that cart's re-key lands (§7.6), as a removed device does. It also derives the account's roots from before the first upper secret (`SPEC.md` §4.2), so it can read, as the member could, a cart the account left before then, up to the day it left. |
+| **A member's assistant,** whatever code it runs | **New.** With an honest service it reads and writes only while the cart is open: it reads what its membership reads, its whole range, and writes items and purchases, marked (K10), never as the member. It signs no entry and no snapshot. What it read, and the secrets it held, stay with it: *doesn't send*, never *can't read*. **Once it is removed from its account,** it keeps its key to an open cart until that cart's re-key lands (§7.6), as a removed device does. It also derives the account's roots from before the first upper secret (`SPEC.md` §4.2), so it can read, as the member could, a cart the account left before then, up to the day it left. **And whenever its member leaves a cart or is removed, the copy they keep (K8) is in their private vault, where it reads all of it, whatever the other members answered.** |
 | **Malware that extracts a membership key** | **New: the key is software** (§4.3). It writes as the member until the account removes the infected device, which re-keys. |
 | **The relay operator, at the crossover** | **The crossover trusts Aeyo, once, to introduce the members.** An active operator can serve crossers a mark naming a vault it founded, and stay a hidden member: the anchor shows only that a log matches the mark. A passive one with a crossover secret silently reads until that invite dies. **The crossover also links each relay id to its membership** for the operator, **for good**. A later screen comparing key fingerprints needs no format change. Links and QR codes, sent outside Aeyo, lack the gap; a link opened in a browser meets the next row. |
 | **The link page's operator** | **Serves the page a link opens in a browser,** whose script can read the fragment, `s` included (§7.4). An honest page sends nothing; a hostile one can send `s` from each link opened in a browser, one person at a time, and no app build can single that out. With the operator's ciphertext, that reads as an invite holder does (above). |
@@ -98,7 +98,7 @@ cart's contents. The bytes a batch carries stay opaque to the sealing layer.
 |---|---|---|
 | The vault id | Names the cart; derived from the founding key (§4.4). | Life and tombstone |
 | Each membership's id and floor, **every public key it has had** with the index of each re-key, and each entry's clear part | Authenticate; check entries; enforce the range rule. | Life |
-| Each membership's answer on assistants, and its assistants' public keys | To refuse assistants while one member has not said yes. | Life |
+| Each membership's answer on assistants, and a public key pair with every yes | To refuse assistants while one member has not said yes. The keys come with every yes, so they do not say whether that member has an assistant; its requests here do. | Life |
 | Each invite's id, keys, kind, `not_after`, `uses`, floor, snapshot hash, and death | Authorise the joiner; check the drop rules. | Life |
 | Which membership made each request, or that its assistants did, and when | To authorise it, and to hold assistants to their share of the space (§9.3). | Each request |
 | **Which private vault, and which device by its version-1 id, each membership's requests come from** | §7.1 pairs every cart request with a private-vault request to the same service (`SPEC.md` §13.2). | Each request |
@@ -119,7 +119,7 @@ request paired with it does (§7.1).
 | Key | From | Lives |
 |---|---|---|
 | **Account root** | The private-vault log (§4.3) | Derived on each device of the account |
-| **Assistant root** | The private-vault log (§4.3) | Derived on each device of the account, assistants included |
+| **Assistant root** | The private-vault log (§4.3) | Derived on each device of the account, assistants included, whether it has one or not |
 | **Join value `j`,** 32 bytes | §4.2 | The private vault, before the cart's first write |
 | **Membership keys,** Ed25519 and X25519 | Root and `j` (§4.3) | Each device of the account, in software, in the per-cart state |
 | **Assistants' keys,** Ed25519 and X25519 | The assistant root and `j` (§4.3) | As the membership keys, on the account's assistants too |
@@ -185,7 +185,7 @@ reads as succession. A device keeps each root its account has had, to recognise 
 membership's id fixes and no re-key changes:
 
 ```
-assistant_root = HKDF-Expand(PRK_g*, "aeyo-cart/2 assistant root" || u32(g*), 32)     where g* has an upper secret
+assistant_root = HKDF-Expand(PRK_g*, "aeyo-cart/2 assistant root" || u32(g*), 32)     PRK_g*: never UPRK_g*
 
 PRK_a          = HKDF-Extract(salt = j, IKM = assistant_root)
 sign_seed      = HKDF-Expand(PRK_a, "aeyo-cart/2 assistant signing", 32)  → Ed25519 key pair
@@ -193,7 +193,10 @@ hpke_ikm       = HKDF-Expand(PRK_a, "aeyo-cart/2 assistant hpke", 32)     → De
 assistants' id = first 16 bytes of H("aeyo-cart/2 assistants id" || vault_id || member id)
 ```
 
-**All of an account's assistants share them,** so adding a second one changes nothing in a cart's log.
+`PRK_g*` is `SPEC.md` §4.2's, from `G_g*`, which every device holds, so an account whose vault has no upper secret
+derives them too. **A yes always lists them, from the root its membership's own keys in that entry come from,** so a yes
+says nothing of whether the account has an assistant, and adding the first one, or another, changes nothing in a cart's
+log. All of an account's assistants share them.
 
 ### 4.4 Invites, and the vault id
 
@@ -224,7 +227,8 @@ The sealed previous secret's key is `HKDF-Expand(log_root, "aeyo-cart/2 log prev
 tag = first 16 bytes of H("aeyo-cart/2 lane tag" || vault_id || lane || u64(n))
 ```
 
-A sealed 128-bit lane cannot be guessed: the tag needs no key.
+A sealed 128-bit lane cannot be guessed: the tag needs no key. **A cart has no upper secret:** `SPEC.md` §4.2's and
+§6.3's `G` is what every generation starts from and every slot holds, in version 3 too.
 
 ## 5. The sealed batch envelope
 
@@ -279,8 +283,8 @@ signature  = Ed25519(membership signing key, M)
 batch hash = H(M)
 ```
 
-**In an assistant's batch, `latest` stands in `M` after the membership id.** An assistants' key signs only that form,
-and a membership's never does.
+**In an assistant's batch, `latest` stands in `M` after the membership id,** as the header's 6 bytes, and the label is
+the same. An assistants' key signs only that form, and a membership's never does.
 
 A writer fixes content, lane and `n` when it writes, and MUST NOT put two contents at one `(lane, n)`. **It signs each
 time it seals,** with the key current at that generation, so a queued batch survives a re-key. `M` carries no generation
@@ -296,7 +300,8 @@ the generation, if the cart was open after that entry, and otherwise there is no
   across re-keys; `n` runs from 1, contiguous, chained by `prev` (`SPEC.md` §5.3).
 - **A clone at upload:** two installs under one lane meet one `(membership id, tag)`; the service refuses the second,
   different envelope (`409` reason 2), and that install draws a new lane and keeps its state (K2). A resend of stored
-  bytes gets `201`.
+  bytes gets `201`. **An assistant does not keep it:** what it has queued is stamped as the old lane's, which K10
+  refuses in another. It drops the cart's state with its queue, and takes the cart up again (§7.10).
 - **A clone at a member** (two batches at one `(lane, n)`, or a disagreeing `prev`) is reported as `SPEC.md` §10.3, naming
   the member (*a device of this person's account appears to be running twice*), not the device.
 - **Withholding** is undetected (`SPEC.md` §10.4); **a gap** is filled by a lookup by `(membership id, tag)` (§9.3).
@@ -320,12 +325,14 @@ attribute what it reads to the member who wrote it, before its invite too. The l
 unapplied, so a device holding a batch it cannot fold writes no snapshot.
 
 **A snapshot may be taken over a hole,** a batch of a lane the device holds later batches of and not that one: once the
-device has asked for it by a lookup in this run (§9.3), the ranges say what it lacks, and the snapshot goes. A batch held
-for an inner version this device cannot read still blocks it (§7.3). **A reader keeps ranges as ranges:** it merges
-them, never counts the numbers in them out, and its arithmetic on `last` saturates, so a range to `2^64 - 1` costs it
-nothing. **A covered `(lane, n)` is not skipped when it arrives:** it is applied and folded like any batch, since folding
-twice is harmless (K2); only the tip's check stands. **A lane is its coverage's:** where a reader takes a coverage, rows it
-holds of a covered lane under another membership are dropped in that commit.
+device has asked for it by a lookup in this run (§9.3), the ranges say what it lacks, and the snapshot goes. A batch
+held for an inner version this device cannot read still blocks it (§7.3). **An assistant's never does:** a batch under
+an assistants' id that is held, or that the merge layer cannot fold (K7), and the hole it leaves in its lane, block no
+snapshot, no invite (§7.3) and no check (§7.5). The coverage leaves it out. **A reader keeps ranges as ranges:** it
+merges them, never counts the numbers in them out, and its arithmetic on `last` saturates, so a range to `2^64 - 1`
+costs it nothing. **A covered `(lane, n)` is not skipped when it arrives:** it is applied and folded like any batch,
+since folding twice is harmless (K2); only the tip's check stands. **A lane is its coverage's:** where a reader takes a
+coverage, rows it holds of a covered lane under another membership are dropped in that commit.
 
 **The tip is the batch hash of the lane's highest applied number,** the last range's `last`; a hole below it does not
 change it. It is the one number a reader can check from: the lane's next batch names that hash in `prev`, and a second
@@ -339,22 +346,23 @@ member (§5.3). The batches beside a hole stay unchecked until the reader holds 
 
 | Kind | Code | Actor, and its signature | Owner auth | What it does |
 |---|---|---|---|---|
-| **genesis** | 1 | the founding membership | the share's; none at the crossover | Index 0: one membership, floor 0, generation 1. May carry a yes, but not at the crossover. |
+| **genesis** | 1 | the founding membership | the share's; none at the crossover | Index 0: one membership, floor 0, generation 1. May carry a yes. |
 | **invite** | 2 | a current membership | yes; none at the crossover | Adds one invite. |
-| **join** | 3 | the invite; proof by the new membership | the joiner's confirm; none at the crossover | Adds one membership, spends one use of the invite, removes it at the last. May carry a yes, but not at the crossover; without one it closes an open cart. |
+| **join** | 3 | the invite; proof by the new membership | the joiner's confirm; none at the crossover | Adds one membership, spends one use of the invite, removes it at the last. May carry a yes; without one it closes an open cart. |
 | **rotate** | 4 | a current membership | yes; none for an expiry, after a leave, or at the crossover | Removes any invites, or none. |
 | **leave** | 5 | the leaving membership | yes; none at the crossover | Removes itself; **the erase** when no membership remains (§7.8). |
 | **remove** | 6 | a current membership | yes | Removes other memberships. |
-| **re-key** | 7 | the membership, by its **old** key; proof by the new | none: the account's removal act | Replaces its two keys; keeps id, floor and answer. Replaces its assistants' keys, or drops them where its account has no assistant left. |
-| **answer** | 8, in version 3 | a current membership | yes; none to change its assistants' keys alone (§7.10) | Sets its own answer, and its assistants' keys. |
+| **re-key** | 7 | the membership, by its **old** key; proof by the new | none: the account's removal act | Replaces its two keys; keeps id, floor and answer. Where that is a yes, lists the new root's assistants' keys. |
+| **answer** | 8, in version 3 | a current membership | yes | Sets its own answer: a yes with its assistants' keys, or none. |
 
 Every kind but the erase starts a generation. A leave and a remove take the membership's answer and its assistants' keys
 with it, so either can open a cart.
 
 **Versions.** An entry is version 2 until the log's first entry of version 3, and version 3 from then on, whatever its
 kind, a join or a re-key without a yes included. **The first one carries a yes:** it is a genesis, a join or an answer.
-Its layout has one field more (§6.2). An assistant's envelope is version 3 too (§5.1). No other byte of this format
-changes: a member's envelope, a link and a request stay version 2.
+At the crossover no person acts, so no yes is written there; a reader does not refuse one. Its layout has one field more
+(§6.2). An assistant's envelope is version 3 too (§5.1). No other byte of this format changes: a member's envelope, a
+link and a request stay version 2.
 
 **The drop rules;** leave, remove and re-key drop by them. An invite dies by an entry that removes it, checkable from the
 log, and gets no slot after.
@@ -399,7 +407,7 @@ An entry is its **head**, slots, sealed previous secret, proof and signature. Al
 | added invite | 106 | kind `u8` (`1` link, `2` QR, `3` crossover); `not_after` `u64` ms; `uses` `u8`, at least 1 (the app writes 1); signing key 32; HPKE key 32; batch hash of the snapshot's last part 32, zeros for a crossover. The id is derived (§4.4) |
 | new key count | 1 | `1` in a re-key, else `0` |
 | new keys | 64 | the actor's successor signing key 32 and HPKE key 32 |
-| answer | 1, or 65 | **version 3 only.** `0` none; `1` yes; `2` yes, then the membership's assistants' signing key 32 and HPKE key 32. `0` but in a genesis, a join, an answer and a re-key |
+| answer | 1, or 65 | **version 3 only.** `0` none; `1` yes, then the membership's assistants' signing key 32 and HPKE key 32 (§4.3). `0` but in a genesis, a join, an answer and a re-key |
 | removed member count | 1 | |
 | removed members | 16 each | ids, strictly ascending |
 | removed invite count | 1 | |
@@ -424,8 +432,9 @@ less the removed, plus the added. The previous secret is sealed by `SPEC.md` §6
 
 `SPEC.md` §6.3 holds, with no code slot and without its bound of 15 (§10.1). **Each entry that starts a generation has
 one slot per seat after it,** labelled by its id, ascending, to its HPKE key as last listed (a re-keying membership's
-new key). **Where the cart is open after the entry, it also has one per listed assistants' key,** labelled by the
-assistants' id, in the same order and holding the same secret. `info` is
+new key). **Where the cart is open after the entry, it also has one per membership for its assistants,** labelled by the
+assistants' id, to their listed HPKE key, holding the same secret. All the labels, seats' and assistants' ids alike,
+ascend strictly in one run. `info` is
 `"aeyo-cart/2 slot" ‖ vault_id ‖ u64(index) ‖ u32(the generation the entry starts) ‖ label`. **An invite follows
 rotations it never witnessed:** writers wrap to it, and only to keys from checked entries.
 
@@ -438,8 +447,8 @@ rotations it never witnessed:** writers wrap to it, and only to keys from checke
 | **It continues the head** | `SPEC.md` §6.4's. Genesis only through `POST /v2/carts`; nothing after an erase. |
 | **Its generation** | The current one. |
 | **Its version** | §6.1's. |
-| **Its layout** | §6.2's: counts allowed by the kind (§6.1); zero fields zero; slot labels exactly the seats after it, and in an open cart the assistants' ids (§6.3), ascending; the entry at most 4,096 bytes. |
-| **Its keys** | Every Ed25519 key passes `SPEC.md` §4.5's rules 2 and 3; every X25519 key is valid (`SPEC.md` §4.4); no added membership id, invite id or new signing key was ever listed in this vault. **So a re-key can never return to an old key.** Nor was an assistants' signing key ever listed, but by the same membership since its own keys last changed. In genesis, the vault id is the one the added signing key derives (§4.4). |
+| **Its layout** | §6.2's: counts allowed by the kind (§6.1); zero fields zero; slot labels exactly the seats after it and, in an open cart, the assistants' ids, ascending in one run (§6.3); the entry at most 4,096 bytes. |
+| **Its keys** | Every Ed25519 key passes `SPEC.md` §4.5's rules 2 and 3; every X25519 key is valid (`SPEC.md` §4.4); no added membership id, invite id or new signing key was ever listed in this vault. **So a re-key can never return to an old key.** Nor was the assistants' signing key a yes lists, except that an answer may list again the one its own membership has listed since it joined or was last re-keyed. In genesis, the vault id is the one the added signing key derives (§4.4). |
 | **Its actor** | Genesis: the added member, signing under the key it adds. Join: a **live** invite, signing under its key, with a proof under the added key. Others: a current membership, under its current key; in a re-key, a proof under the new key. |
 | **Its authority** | **Invite:** kind 1 to 3; `uses ≥ 1`; `now < not_after`. Link or QR: `not_after ≤ now +` 7 days or 10 minutes, plus 60 s; floor at most the current arrival sequence. Crossover: floor 0, snapshot zeros, and **only at the vault's opening:** every earlier entry is genesis or an invite entry adding a crossover invite. **Join:** spends one of its actor's uses, removing that invite exactly at the last, nothing else; the invite's floor. **Leave:** removes exactly its actor. **Remove:** only other memberships. **Leave, remove, re-key:** the removed invites are exactly those §6.1's table drops, expired ones still seated included. **Re-key:** the actor's floor; a yes exactly where the actor's answer is yes. **Rotate:** only invites. **At most 32 seats after,** expired invites included. |
 
@@ -464,7 +473,7 @@ founder's genesis among them); **its own key,** which the log lists for a member
 code, where the log holds that hash at that index, that entry adds this invite's key, and the invite is a seat at the
 head (§7.5); a crosser's, from the relay's mark (§7.3), where the log holds the mark's hash at its index and the
 crosser's own invite is a seat at the head; and an assistant's, the member id in its private vault's record, which the
-log lists with the assistants' key it derives. That id fixes the membership's first key, each key signs the entry that
+log lists with an assistants' key it derives. That id fixes the membership's first key, each key signs the entry that
 replaces it, and the key then current signs the entry that lists the assistants'. **Its own key** anchors a device that
 holds no entry: a sibling after a genesis `409` (§7.2), another device of a member's account, a new install. It holds
 because every entry that lists a key carries that key's signature or proof (genesis, join, re-key), which no one outside
@@ -473,7 +482,7 @@ entry anchors from the entry.
 
 | Check | What must hold |
 |---|---|
-| **Everything the service checks** | **But** `not_after` against now, an invite's floor against the arrival sequence, the 32 seats and the 4,096 bytes (§10.3). |
+| **Everything the service checks** | **But** `not_after` against now, an invite's floor against the arrival sequence, the 32 seats and the 4,096 bytes (§10.3). The 32 of an open cart (§0) it does check, since the slots follow from it. |
 | **Uses** | A join's invite is a seat just before it, and leaves at its last use, so a service that ignores counts cannot admit more. |
 | **Its slot and the previous secret** | Each opens where it can, and reproduces its generation's commitment. It can where the log lists its key for the seat: a key a re-key replaced opens nothing from that re-key on, which it applies all the same (§7.6). An assistant has a slot only in an entry that leaves the cart open; it checks the others without one, and reads their generations by walking back. |
 
@@ -633,7 +642,8 @@ refuses** a text without the prefix; a text after it that is longer than 188 cha
 3. It opens the invite's newest slot, checks the commitment, and walks back as needed.
 4. It derives `j` (`"invite"`) and the keys, stores the membership's record in the private vault (vault id, member id,
    `j`, invite id), and waits for acceptance. The member id keeps two devices' records apart. **Where every membership
-   has said yes, the app asks for one at the confirm, and sends no join without it.**
+   has said yes, the app asks for one at the confirm, and sends no join without it.** That is the app's rule: the format
+   takes a join without a yes, which closes the cart.
 5. It sends the join, as the invite. **After a refusal or a lost answer it first reads the log with its membership key:**
    seated, or its entry found (`SPEC.md` §13.3), the join landed. If not, and the private vault holds another device's
    record for this invite that passes step 1's test, it adopts that (their roots differed). Otherwise it resends after a
@@ -696,10 +706,10 @@ joiner's floor, and a lookup returns nothing outside the asker's range (§9.3).
    drops expired invites (§6.1, §7.7), and a crossover invite, whose `s` the record holds (§7.3). The cart's state owes
    each, not one device's act, so each is composed afresh from the log, which says whether one landed.
 2. **The entry:** signed by the listed (old) key; new keys from the current root; proof by the new key; floor unchanged;
-   every `link` and `qr` invite removed; in version 3, its answer as it stands, with the assistants' keys the new root
-   gives if the account still has an assistant; slots for every seat, its own to its new HPKE key. **Whatever the
-   answer, or none,** the writer reads the log, as the old key up to the re-key that replaced it, then as the key that
-   entry lists (§9.2). Still listed by its old key, it writes a fresh one.
+   every `link` and `qr` invite removed; in version 3, its answer as it stands, a yes with the assistants' keys the new
+   root gives; slots for every seat, its own to its new HPKE key. **Whatever the answer, or none,** the writer reads the
+   log, as the old key up to the re-key that replaced it, then as the key that entry lists (§9.2). Still listed by its
+   old key, it writes a fresh one.
 3. **Until it lands, the account's devices seal nothing new in that cart** (§7.1).
 4. **The old key cannot undo it:** it only reads the log, up to that re-key (§9.2), and no entry may list it again (§6.4).
    Members check both.
@@ -742,7 +752,7 @@ membership ever listed, up to the entry that removed it. A removed member loses 
 | Race | What happens, and its cost |
 |---|---|
 | Two devices of one account create one cart | One vault id: the second meets `409` and carries on (§7.2). No cost. |
-| A share is interrupted by a root entry | Genesis with the root whose key gives the record's vault id, then a re-key at once (§7.2). No cost. |
+| A share is interrupted by a root entry | Genesis with the root whose key gives the record's vault id, then a re-key at once (§7.2). No cost. Where that entry gave the private vault its first upper secret, the record is ended, and the person shares again. |
 | Two devices of one account redeem one invite | Same root: one membership; the second finds itself seated. Different roots: the loser adopts the winner's record from the private vault (§7.5). No cost. |
 | Two people hold one invite | The second is told *"already used"* (reason 1), ends its record and asks again: visible. |
 | An invite expires mid-join | `403` reason 3, or `409` then a dropped invite. One more link. |
@@ -760,21 +770,17 @@ membership ever listed, up to the entry that removed it. A removed member loses 
 
 **Giving a yes, and taking it back.** A yes goes in a share's genesis or in a join, or later in an answer entry; an
 answer of none takes it back. Each is that membership's own, behind the owner's authentication or, in a join, the
-joiner's confirm. Assistants are out from the entry that closes the cart, which has no slot for them. An answer is sent
-as any entry (`SPEC.md` §13.3). **After a `409`, a yes is signed again only if the log shows no other answer by this
-membership since the head the person was shown;** otherwise the app says so and stops. A withdrawal is signed again
-until the log shows none.
+joiner's confirm. Assistants are out from the entry that closes the cart, which has no slot for them.
 
-**The keys follow the account.** Assistants' keys are listed only with a yes: from the first, where the account has an
-assistant, and otherwise once it adds one. So a full device that finds its membership's answer yes, an assistant in its
-private log and no assistants' keys listed writes an answer that lists them, still yes. It needs no new yes: the first
-covers it. It is owed, and composed afresh from the log each time, as a re-key is (§7.6 step 1), so it never restores a
-yes that was taken back.
+**A yes is given by someone who is there.** In a genesis or a join it goes with that act, and lands or fails with it. In
+an answer entry it is sent while the person's act lasts, and resent as any write (`SPEC.md` §13.3). After a `409` it is
+signed again only if the log shows no other answer by this membership since the head the person was shown; a re-key is
+no answer. **One that is not in the log when the act ends is dropped,** and the app says so: it is never sent later. A
+withdrawal is sent, and signed again, until the log shows none, whatever restarts come between.
 
-**Their names.** In the act that lists, replaces or drops the keys, or that adds a further assistant to the private log,
-the full device that writes it uploads the member's list of names (K9), and any full device that finds the list wrong
-writes it again. A removed assistant's name goes with that list. A reader shows a membership's list only while its
-assistants' keys are listed.
+**The assistants' names.** Each full device keeps its member's list of them (K9) as the private log has it: it uploads
+the list with a yes, and whenever an assistant is added or removed, and any that finds it wrong writes it again. A
+reader shows a membership's list only while its answer is yes.
 
 **What an assistant waits for.** It writes batches and nothing else: no entry, no snapshot, no check of one (§7.5), no
 record in the private vault. So where a member must act before it seals, an assistant waits until a full device has: for
@@ -784,16 +790,30 @@ tick,** keeps what it holds and its queued batches, and asks again at a later on
 not listed yet.
 
 **Before an assistant is added to an account** (`SPEC.md` §6.9 step 3), the full device that adds it fetches its private
-vault to the end, under a generation with an upper secret, and reads the log of every cart whose record there is not
-ended. Each must show the membership as a current seat, under a key that a root from an upper secret derives. A share or
-a join whose entry has not landed is not found, and holds the addition until it lands or its record is ended.
+vault to the end, under a generation with an upper secret, and reads the log of **every cart its records name, ended
+ones too,** trying each root (§7.5 step 1):
+
+| What the log says | Then |
+|---|---|
+| The membership is a seat, under a key that a root from an upper secret derives | It holds nothing back. |
+| It is a seat under an older key | It holds the addition. Where the record stands, the re-key ends that (§7.6). Where the record is ended, as when this account could not open an entry (§6.5), it lasts until another member removes the seat. |
+| It was a seat, and is over | It holds nothing back. |
+| No seat, and no entry ever listed the membership: a share or a join that did not land | **The act that adds the assistant ends the record first,** reads the log once more, and goes on. The person can share or join again. |
+
+**No device sends such an act later.** From version 3 on, a device sends a genesis or a join only when it has also
+fetched its private batches to the end in the same tick, beside the head §7.1 asks for. So it has read that the record
+is ended, and that the vault has an upper secret, under which it founds and joins by no older root (§7.2).
+
+**An account whose private log is version 3 takes up no relay cart and founds no crossover** (§7.3): what either writes
+in the private vault opens a cart, or another member's seat in one.
 
 **Nor while something a relay cart left in the private vault's history still opens a cart.** The history keeps what a
 record has since cleared (§7.3 step 6), and an assistant reads all of it. Two things can open one, and an account with
 no relay cart in its history has neither, and waits for nothing here:
 
 - **A relay key,** with which the relay serves the cart, or the mark and the member's own invite secret. An account that
-  ever held one waits until the relay has ended.
+  ever held one waits until the relay, the whole service, has ended: a date the build holds, since no build talks to it
+  after.
 - **A crossover secret,** while its invite is a seat. Only the account whose device drew them, the founding
   membership's, has them in its history. The log says which are seated: every invite of kind 3 in a cart vault the
   account founded. With the relay ended no one can be served such a secret any more, so **the act that adds the
@@ -875,8 +895,8 @@ Which of the authorisers above may do what is the service's to decide; a signatu
 membership, the version is its own (§5.1), and the vault id is the path's; (2) an identical envelope is stored: `201`
 with its sequence; (3) `(membership id, tag)` holds another envelope: `409` reason 2; (4) the generation is not current:
 `409` reason 1; (5) an assistant's `latest` is more than 60 seconds after the service's time: `409` reason 3, with what
-follows it in `SPEC.md` §10.1; (6) store. **Assistants have a share of the space here too,** counted for each
-assistants' id over the batches stored under it, as `SPEC.md` §13.3 has it. Bodies, pages, the 16 MiB limit, `413`, lost
+follows it in `SPEC.md` §10.1; (6) store. **The assistants of a cart have one share of the space here too,** all of them
+together, those of members since gone included, as `SPEC.md` §13.3 has it. Bodies, pages, the 16 MiB limit, `413`, lost
 answers and the waiting read are `SPEC.md` §13.3's, but for two rules. **For a removed requester, a page's head is its
 removal entry.** And since the service knows no devices, **a waiting read is held while no batch in the requester's
 range is after `seq`:** a device's own upload answers its own waiting read, one extra round trip, accepted.
@@ -901,7 +921,7 @@ out, and no entry has more than 32 slots.
 | Genesis | 124 + 64 + 1 + 96 + 64 = 349 |
 | **Join, 32 seats (the largest entry)** | 124 + 64 + 16 + 1 + 32 × 96 + 48 + 64 + 64 = **3,453** |
 | Invite; re-key; rotate; remove one, at 32 seats | 3,415; 3,437; 3,309; 3,229 |
-| Version 3 | 1 more in every entry, 65 more with assistants' keys: a join of 32 slots, 3,518; an answer, 3,374 |
+| Version 3 | 1 more in every entry, 65 more with a yes: a join of 32 slots, 3,518; a yes of 32 slots, 3,374; an answer of none, 3,310 |
 | Erase | 205, plus 16 per invite it removes |
 | Entry cap (service) | 4,096 |
 | Envelope | header 86, an assistant's 92; inner fixed 58 + 4 + signature 64; tag 16; a snapshot part 4 more, the last its coverage too; at least 4,096 |
@@ -953,7 +973,7 @@ crossover `not_after`, a value.
 | F23 | A link is a key; the costs in §2.2, §7.8 and §9.3 | Accepted. |
 | F24 | An assistant is its member's device, never a seat | It goes when its member goes, and removing it from the account reaches every cart by the re-key. |
 | F25 | Everyone says yes, once each, for every assistant | An assistant hands a cart to its maker: each member decides that for what they wrote. Asking again for each one would tire people. |
-| F26 | *Open* is derived, never written | Nothing can disagree with the answers. |
+| F26 | *Open* is derived, never written, and every yes lists keys | Nothing can disagree with the answers, and nothing has to follow an account that adds its first assistant or removes its last. |
 | F27 | Assistants have an id of their own, fixed by the membership's | The service and a reader know who signed from the bytes that already say so, and a lane outlives a re-key. |
 | F28 | The first yes starts version 3 | A cart where nobody says yes keeps working with every app. |
 
@@ -997,9 +1017,15 @@ crossover `not_after`, a value.
     `Busy`; its leave replaces the join (§7.7). **A check over a very long stretch between two snapshots,** about 16,000
     batches or 250 MB, may not finish within a run: the cart still syncs, and the check waits.
 11. **One member who never answers keeps assistants out,** and an app that does not know version 3 stops at a cart's
-    first yes, whoever gave it, and asks for an update.
+    first yes, whoever gave it, and asks for an update. **An open cart has 16 members at most,** and an invite counts
+    against it while it is seated: each yes takes a slot of its own.
 12. **An assistant removed from its account, on modified code, still works in open carts until each re-key lands,** as
     limit 1 has it for a removed device, but only as an assistant. **It can rewrite items,** as any member can, and its
     writes stand.
 13. **An assistant can wait long:** its batches stay queued while the cart waits for a full device (§7.10), or is
-    closed.
+    closed. **Once assistants have filled their share of a cart, none writes there again,** a new one included.
+14. **A member who leaves, or is removed, keeps a copy, and their assistants read it,** and any they add later, whatever
+    the others answered (§2.2). A yes covers the cart, and never what a member already holds.
+15. **A joiner may never get a batch of an assistant's that the inviter held** (§5.4). And a member whose app is older
+    than the inviter's can call an honest snapshot faulty over one: it then writes a fresh snapshot, which harms
+    nothing.

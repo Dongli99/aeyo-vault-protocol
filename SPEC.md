@@ -44,7 +44,7 @@ such as `"aeyo-vault/1 batch"` is its ASCII bytes, with no terminator.
 
 A person's devices keep their private data in sync through a server that can read none of it. This protocol defines
 what leaves a device, how it is sealed, which keys seal it and who holds them, how devices join and leave a vault, how
-a person recovers a vault after losing every device, and what the vault service sees, and why (§3).
+a person recovers a vault after losing every full device, and what the vault service sees, and why (§3).
 
 The merge layer hands this layer a batch as **opaque bytes**, and this layer relies on two facts about it: **`d`, its
 author,** the 16-byte id of the device that wrote it; and **`n`, its number,** 1 for the author's first batch, then
@@ -74,7 +74,7 @@ it is what this protocol needs of the merge layer once a vault has an assistant.
 | **M11** | No vault traffic timed by a relay delivery, and the reverse; no vault fetch begun by a relay delivery; acts that write both transports. | **Dropped,** so that an edit reaches the person's other devices in seconds, not minutes. The services still share no identifier, and both see the address and the time (§11). |
 | **M12** | A snapshot's record of the batches it reflects, and of every batch held unapplied. | **In a simpler form.** With no snapshot and no pruning, no device can mistake a pruned batch for a withheld one. |
 | **M13** | The horizon report reaches the person, not only a log. | As stated (§12). |
-| **M14** | **For assistants, the merge layer must:** mark every operation an assistant writes; let a marked operation do only what §6.9 says, and keep any other whole and unapplied; **hand this layer, with each batch an assistant writes, the latest time any of its operations is stamped with; and refuse whole an assistant's batch that holds an operation without the mark, or one stamped later than the batch names,** recording its `(d, n)` as applied and applying nothing of it. | This layer says whose batch it is, from the log's kind for `d` (§6.2), and hands over the time the batch names (§5.1). It reads no operation. |
+| **M14** | **For assistants, the merge layer must:** mark every operation an assistant writes; let a marked operation do only what §6.9 says, and keep any other whole and unapplied; **hand this layer, with each batch an assistant writes, the latest time any of its operations is stamped with; and refuse whole an assistant's batch that holds an operation without the mark, one stamped later than the batch names, or one stamped as another device's,** recording its `(d, n)` as applied and applying nothing of it. | This layer says whose batch it is, from the log's kind for `d` (§6.2), and hands over the time the batch names (§5.1). It reads no operation. |
 
 ### 1.3 Constraints on the design
 
@@ -98,13 +98,13 @@ it is what this protocol needs of the merge layer once a vault has an assistant.
 
 | Party | Trusted for | May learn | Promised against it | Not promised |
 |---|---|---|---|---|
-| **The person's own devices** (members) | Everything. They hold the keys and the plaintext. | Everything in the vault. | A member cannot write as another member, and cannot replace or remove the code (§6.1). | Protection from a member's own writes. A faulty member writes like any other, and what it writes stands. M13 is how the person hears that the vault stopped taking writes. |
+| **The person's own full devices** | Everything. They hold the keys and the plaintext. | Everything in the vault. | A member cannot write as another member, and cannot replace or remove the code (§6.1). | Protection from a member's own writes. A faulty member writes like any other, and what it writes stands. M13 is how the person hears that the vault stopped taking writes. |
 | **An assistant** (§6.9), whatever code it runs | Reading the vault, and writing items and purchases. | Everything in the vault, its history included; in a shared cart, what `CART.md` §2.2 says. | It adds, removes and erases nothing, and never holds the code or an upper secret (§4.2). It deletes nothing for good, and cannot stop the person's devices from saving (§10.1, §13.3). Once its removal has landed, it reads and writes nothing new. | Its writes, which stand, each marked as an assistant's: it can rewrite items, or add many. Forgetting what it read, or keeping it from whoever runs the assistant. |
 | **The vault service operator** (Aeyo, anyone who breaches the service, anyone who compels its operator) | Storing and serving ciphertext, in order. Keeping the device list, and refusing a removed device. Attesting the time. | §3's table, and nothing more. | It cannot read a batch or a device name, learn a generation secret or the code, or add a device or a key: every entry is signed by a member or the code, and members check (§6.5), unless a removed device lends its key while the service hides its removal (§2.3). | Availability, order, completeness and time (§2.3). Deletion: an erase removes ciphertext only as far as the operator honours it (§6.8). |
 | **The network** (anyone on the path) | Nothing. | That a device talks to the vault service, when, and how much. | The same as against the vault service. No guarantee of content or control rests on TLS. | Hiding the person's network address. The time: any certificate authority the person installs can shift the attested time (§9.1). |
 | **The relay operator** (the same company) | Nothing. | Nothing from this protocol. | The two services share no identifier: no vault id, key or device id reaches the relay, and no relay identifier reaches the vault service. | Unlinkability by network address and timing, since one operator can hold both logs (§11, O5). |
 | **A removed device** | Nothing, from its removal on. | What it held before its removal, and the entry that removed it, so that it can verify its removal (§6.7). | The service refuses its requests from its removal on. It reads nothing a member seals after the member has applied its removal, and cannot rewrite its own earlier batches. | Forgetting what it held: once it verifies its removal, it keeps its copy read-only (§6.7). Undoing what it wrote while a member. Its uploads in flight when its removal lands: they are refused. |
-| **A stolen device, unlocked, before its removal** | Whatever its thief can reach through it. | Everything in the vault, as any member. | Without its owner's authentication, it changes no membership, uses no code and erases nothing. With it, a passcode holder can remove the person's other devices, but the code outranks every device, and removes it (§6.1, §8.3). Where the platform's theft protection applies, the code needs the owner's biometry (§8.4). | Its ordinary writes until it is removed: they stand. So a passcode holder can destroy the person's data, by deleting it or by erasing the vault. Where the platform's theft protection does not apply, a passcode holder can reach the code (§8.4). A device it pairs under a borrowed name stays until the person removes it; the removal and recovery screens show who added each device, and offer its additions with it (§6.7). |
+| **A stolen full device, unlocked, before its removal** | Whatever its thief can reach through it. | Everything in the vault, as any member. | Without its owner's authentication, it changes no membership, uses no code and erases nothing. With it, a passcode holder can remove the person's other devices, but the code outranks every device, and removes it (§6.1, §8.3). Where the platform's theft protection applies, the code needs the owner's biometry (§8.4). | Its ordinary writes until it is removed: they stand. So a passcode holder can destroy the person's data, by deleting it or by erasing the vault. Where the platform's theft protection does not apply, a passcode holder can reach the code (§8.4). A device it pairs under a borrowed name stays until the person removes it; the removal and recovery screens show who added each device, and offer its additions with it (§6.7). |
 | **Apple or Google as escrow hosts** | Holding the escrowed code end to end encrypted, where the platform states that it does. | That an item exists. | This layer escrows only where the platform states end-to-end encryption (§8.4). | Protection from anyone who controls the person's platform account and a device passcode. Escrow puts the code inside the platform's own account security. |
 
 **Beyond this table, the person trusts** the app, which is closed source, and the device's operating system and
@@ -127,7 +127,7 @@ A breached or dishonest service is trusted for these, each a door a later versio
 | | |
 |---|---|
 | **Denial of service** | The service can delete, withhold or refuse anything. Devices keep working offline, and never wipe because the vault is missing (M7). |
-| **A member running modified code** (a compromised device is removed), side channels on the device, a compromised operating system, and quantum adversaries | The primitives in §4 are classical. |
+| **A full device running modified code** (a compromised one is removed), side channels on the device, a compromised operating system, and quantum adversaries | The primitives in §4 are classical. |
 | **Content read after a member is compromised** | Members keep every generation's key, so that a device can read the vault's history. Removal and rotation protect only what is written after a removal. |
 
 ## 3. What the vault service sees, and why
@@ -141,7 +141,7 @@ activity: which device, when, and how much. They never see what."*
 | The vault id | To name the vault in every request. It is derived from the first code's public key, which the service holds anyway (§6.2), so it carries nothing and is linked to nothing else. | The vault's life, and the tombstone |
 | Which device made each request | To refuse a removed device the moment it is removed, and to enforce who may change the membership. | Each request |
 | When each request arrives, and what it asks for: its method, path and cursor, and any `(d, n)` it looks up | To serve it. It keeps what it stores in arrival order, so that a device resumes where it stopped and the log has one order. A cursor or a lookup shows how far a device has read. | As long as what the request stored |
-| The device list: each device's id, public keys and kind, a full device or an assistant, and when each was added or removed | To check each request's signature under its P-256 key, and to refuse a removed device. The kind, to refuse an entry an assistant writes, and to hold an assistant to its share of the space (§13.3). Each id is derived from its device's P-256 key (§4.1), so it carries nothing of its own. The HPKE keys are in the log because members wrap to them; the service never uses them. | The vault's life |
+| The device list: each device's id, public keys and kind, a full device or an assistant, and when each was added or removed | To check each request's signature under its P-256 key, and to refuse a removed device. The kind, to refuse an entry an assistant writes, and to hold assistants to their share of the space (§13.3). Each id is derived from its device's P-256 key (§4.1), so it carries nothing of its own. The HPKE keys are in the log because members wrap to them; the service never uses them. | The vault's life |
 | When the membership changes, and whether the code acted: each log entry's clear part | It orders those changes, and checks each against who may make it. Only the code may replace the code (O2). The slots' labels let each device find its own slot. | The vault's life |
 | The code's two public keys | To accept the code's acts at any time, by R, and to find the vault at recovery. RH is in the log because members wrap to it; the service never uses it. | The vault's life |
 | Each batch's author, number and generation | The author is the device that made the request. The number lets it refuse a second, different batch at one place in an author's sequence, so a cloned install surfaces at once (§10.3), and serve a gap fill. The generation lets it refuse a batch sealed under a key a removed device holds. | Until erased |
@@ -509,7 +509,7 @@ device the service has no need to see (§3), so it alone is sealed, and padded s
 |---|---|
 | **It continues the head** | Its index is the head's plus one, its `prev` is the head's hash, and its vault id is the one in the request's path. Genesis comes only through `POST /vaults`, and nothing follows an erase. |
 | **Its generation** | The current one, whoever writes it. |
-| **Its version** | §6.2's: `1` until the first entry of version 3, which adds no device and whose previous upper secret is zeros, and `3` from then on. |
+| **Its version** | §6.2's: `1` until the first entry of version 3, which adds no device, and `3` from then on. The previous upper secret is 48 zero bytes in that first entry, and in no other. |
 | **Its layout** | §6.2's: the counts match the fields, the fields §6.2 makes zero are zero, and in genesis and change the slot labels are exactly the members after the entry and the code's, in order. |
 | **Its keys** | In genesis, the vault id is the one the R it sets derives (§6.2). The added device's P-256 key is a point of the curve other than the identity, in SEC1 uncompressed form; its HPKE key and any new RH are valid X25519 keys (§4.4); a new R is held by no vault. |
 | **Its actor** | The party that authenticated the request (§13.2): a current device, or the code. Its signature verifies under that device's P-256 key from the device list, or under R, by §4.5's rules; genesis's, under the R it sets. |
@@ -593,14 +593,16 @@ included, and can do less.
 | | |
 |---|---|
 | **It may** | Read the log and every batch, and write batches under its own id. In them, by M14's mark: create an item, and write an item's facts and this person's notes on one; and record a purchase, which counts only while no full device has recorded or retracted the same one. |
-| **It may not** | Write a log entry (§6.1). Hold the code: it is never shown one, and puts none in escrow (§8.4). Hold an upper secret (§4.2). Delete anything, or write anything else: the merge layer never applies it (M14). |
-| **Moves** | Moving an item from one vault to another is a person's act. No device carries out a move that an assistant's write asks for: to add to a shared cart, an assistant writes in that cart. |
+| **It may not** | Write a log entry (§6.1). Hold the code: it is never shown one, and puts none in escrow (§8.4). Hold an upper secret (§4.2). Delete anything, or write anything else: the merge layer never applies it (M14). **So a person will find that it cannot** remove an item, take back a purchase it recorded, make a list, a store or a category, or move an item into a shared cart. |
+| **Moves** | Moving an item from one vault to another is a person's act. An assistant's own app refuses to write one, and no device carries one out that an assistant's write asks for: to add to a shared cart, an assistant writes in that cart. |
 | **Its share of the space** | §13.3. |
 | **Its end** | A removal like any other (§6.7). The vault's last full device removes the assistants with itself (§6.4). |
 
 **An assistant is added in three steps, in this order,** the first two once for a vault:
 
-1. a full device writes the first entry of version 3 (§6.2), which gives the vault its first upper secret;
+1. a full device writes the first entry of version 3 (§6.2), which gives the vault its first upper secret. **The app
+   first says what that costs:** the person's devices whose app does not know version 3 stop there until it is updated,
+   and send nothing to any shared cart either (`CART.md` §7.1);
 2. it re-keys every shared cart of the account, since that entry starts a new account root (`CART.md` §4.3, §7.6);
 3. it adds the assistant (§6.6), once `CART.md` §7.10's check holds: nothing the assistant could find in this vault or
    derive from it, its history included, still opens a shared cart. The writer alone makes that check, before every
@@ -632,10 +634,10 @@ included, and can do less.
    makes the code a link,** so a member's own camera opens the app. The bytes follow the `#`, a URL's fragment, which a
    browser never sends: a phone without the app that opens the link sends aeyo.app none of them.
 
-   **An assistant sends the same text as a link,** since it may have no screen a phone can scan. **A link that reaches
-   the app from outside, by a tap or another app's camera, adds nothing, of either version:** it opens the app at the
-   place where a device is added, and nothing is taken from it. The person starts there, and scans the code with the
-   app's own scanner, or, for an assistant, pastes its link.
+   **An assistant sends the same text as a link,** since it may have no screen a phone can scan. Its name has the same 1
+   to 24 bytes. **A link that reaches the app from outside, by a tap or another app's camera, adds nothing, of either
+   version:** it opens the app at the place where a device is added, and nothing is taken from it. The person starts
+   there, and scans the code with the app's own scanner, or, for an assistant, pastes its link.
 3. **The member scans it, or the person pastes an assistant's link.** It refuses a pasted text of version 1, since a
    full device is added only by a code the app's own scanner reads; and it refuses a text that does not start with the
    prefix, a code whose HPKE key is not a valid X25519 key (§4.4), whose P-256 key does not decompress to a valid point
@@ -674,7 +676,7 @@ followed by the ciphertext, with `pkR` the new device's HPKE public key from the
 
 | Field | Size | Meaning |
 |---|---|---|
-| version | 1 | `1` |
+| version | 1 | `1`, whichever kind is added |
 | entry length | 2 | `u16` |
 | change entry | variable | the entry that adds the new device, all its bytes (§6.2) |
 | member name length | 1 | `u8`, 1 to 64 |
@@ -856,11 +858,11 @@ a write another device stamped ahead by a fault, until that stamp's time.
 
 A clone is two installs writing under one `d`. Hardware-bound keys cannot be carried onto another phone (§4.1), so a
 clone needs a software fault, or a restore of a device onto itself that §4.1's rule fails to catch. **The service
-refuses a second, different envelope at one `(d, n)`** (§10.1), so a clone surfaces at once, at the install whose
-upload comes second. That install stops writing under `d`, tells the person that this device needs to pair again, and
-pairs as a new device; its writes from that batch on are not in the vault. **Where a member is handed two different
-batches at one `(d, n)` anyway, or a `prev` that disagrees (§10.2),** the merge layer or this layer reports it (M2),
-and the member tells the person that the device appears to be running twice, names it, and offers to remove it.
+refuses a second, different envelope at one `(d, n)`** (§10.1), so a clone surfaces at once, at the install whose upload
+comes second. That install stops writing under `d`, tells the person that this device needs to pair again, and pairs as
+a new device; its writes from that batch on are not in the vault. **Where a member is handed two different batches at
+one `(d, n)` anyway, or a `prev` that disagrees (§10.2),** the merge layer or this layer reports it (M2), and the member
+tells the person that the device appears to be running twice, names it, and, on a full device, offers to remove it.
 
 ### 10.4 What version 1 does not detect, and what the person sees
 
@@ -887,13 +889,13 @@ The vault service writes no client address to disk (§3).
 
 ## 12. The horizon report (M13)
 
-When the merge layer reports that a device can no longer write, **every affected device shows a notice that stays until
-the person acts on it,** and is never only a log line. Calmly, with the app still readable, it says that this device
-cannot save changes, because one of the person's devices wrote with a date far in the future, and names that device,
-from the log, when the merge layer identifies the author. It offers to **remove that device** (§6.7), or to **start a
-new vault from this device's data**, since the write stays in the old vault for good; a new vault (genesis, then
-pairing) needs nothing new in this protocol. An assistant's write cannot bring this about while the service keeps true
-time (§10.1).
+When the merge layer reports that a device can no longer write, **every affected full device shows a notice that stays
+until the person acts on it,** and is never only a log line. Calmly, with the app still readable, it says that this
+device cannot save changes, because one of the person's devices wrote with a date far in the future, and names that
+device, from the log, when the merge layer identifies the author. It offers to **remove that device** (§6.7), or to
+**start a new vault from this device's data**, since the write stays in the old vault for good; a new vault (genesis,
+then pairing) needs nothing new in this protocol. An assistant's write cannot bring this about while the service keeps
+true time (§10.1).
 
 ## 13. The vault service's API
 
@@ -988,10 +990,11 @@ device writes no envelope over 16 MiB: that act stays unsynced, and the person i
 one vault cannot fill the storage every vault shares; a device treats that as any refused batch: **the batch stays
 queued and the person is told, but a refused upload never stops the device receiving.** A tick that finds its next batch
 refused goes on to fetch and apply what the other devices wrote, and reports the refusal at its end. The stalled uploads
-are the accepted cost of an over-quota vault; a stalled fetch never was. **It holds each assistant to a smaller limit of
-its own,** counted over the batches that assistant has stored, and answers `413` past it in the same way, so no
-assistant can use up the space the person's devices need. The assistant's batch stays queued, and it goes on reading. A
-`409` is not a refusal in this sense: §10.1 and §10.3 say what follows it.
+are the accepted cost of an over-quota vault; a stalled fetch never was. **It holds all the assistants a vault has had,
+removed ones included, to one smaller limit together,** counted over the batches they have stored, and answers `413`
+past it in the same way. So no number of them can use up the space the person's devices need. An assistant's refused
+batch stays queued, and it goes on reading; since nothing is pruned, no assistant writes in that vault again, a new one
+included. A `409` is not a refusal in this sense: §10.1 and §10.3 say what follows it.
 
 **A `5xx`, or a response without `Aeyo-Time`, is no answer,** whatever its status: every response of the service carries the
 time (§9.1), so something in front of the service sent that one, such as a proxy's block page. The device waits and sends
