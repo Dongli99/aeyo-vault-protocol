@@ -14,7 +14,7 @@ use aeyo_vault::{
     writer::{self, Added, Plan},
 };
 use common::{
-    Script, hex,
+    Draws, Script, hex,
     vecgen::{seed, sign_raw, stream},
     vecgen_log::{secret, world},
 };
@@ -111,4 +111,43 @@ fn no_type_that_holds_a_secret_prints_it() {
         .map(|b| aeyo_vault::recovery::ALPHABET.iter().position(|a| a == b).unwrap())
         .collect();
     assert!(!shown.contains(&format!("{indices:?}")), "Code shows its symbols as numbers: {shown}");
+}
+
+/// Version 3's upper secret and the key it is derived with, and every type that holds them.
+#[test]
+fn no_type_prints_an_upper_secret() {
+    let w = world();
+    let st = &w.chain.states[3];
+    let prev = GenerationKeys::from_secret(st.vault_id(), st.generation(), &secret("3"));
+    let plan = Plan::change(Party::Device(w.a.id), &prev).starting_version3();
+    let first = writer::write(st, &plan, &mut Draws(40)).unwrap();
+    let message = first.message();
+    let first = first.finish_device(&sign_raw(&w.a.sk, &message)).unwrap();
+    let upper = first.upper.clone().unwrap();
+    let change = Plan::change_v3(Party::Device(w.a.id), &upper);
+    let draft = writer::write(&first.state, &change, &mut Draws(50)).unwrap();
+    let draft_shown = format!("{draft:?}");
+    let message = draft.message();
+    let written = draft.finish_device(&sign_raw(&w.a.sk, &message)).unwrap();
+    let second = written.upper.clone().unwrap();
+    let a = NewDevice::restore(&w.a.p256, &w.a.hpke_sk).unwrap();
+    let outcome = log::member_verdict(&first.state, &written.bytes, &Reader::device(&a));
+    let Outcome::Apply { secrets: Some(secrets), .. } = &outcome else { panic!("{outcome:?}") };
+    let log: Vec<&[u8]> =
+        w.chain.bytes[..3].iter().map(Vec::as_slice).chain([first.bytes.as_slice(), &written.bytes]).collect();
+    let anchor = aeyo_vault::log::Anchor::Entry { index: 4, hash: aeyo_vault::envelope::hash(&written.bytes) };
+    let opened = aeyo_vault::log::open_log(*st.vault_id(), &log, &anchor, &Reader::device(&a)).unwrap();
+
+    let held = [upper.secret(), upper.uprk(), second.secret(), second.uprk()];
+    for (what, shown) in [
+        ("UpperKeys", format!("{upper:?}")),
+        ("Plan", format!("{change:?}")),
+        ("Draft", draft_shown),
+        ("Written", format!("{written:?}")),
+        ("EntrySecrets", format!("{secrets:?}")),
+        ("Outcome", format!("{outcome:?}")),
+        ("OpenLog", format!("{opened:?}")),
+    ] {
+        assert_no_secret(what, &shown, &held.map(|s| s.as_slice()));
+    }
 }
