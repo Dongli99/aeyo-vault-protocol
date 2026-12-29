@@ -913,10 +913,12 @@ membership, the version is its own (§5.1), and the vault id is the path's; (2) 
 with its sequence; (3) `(membership id, tag)` holds another envelope: `409` reason 2; (4) the generation is not current:
 `409` reason 1; (5) an assistant's `latest` is more than 60 seconds after the service's time: `409` reason 3, with what
 follows it in `SPEC.md` §10.1; (6) store. **The assistants of a cart have one share of the space here too,** all of them
-together, those of members since gone included, as `SPEC.md` §13.3 has it. Bodies, pages, the 16 MiB limit, `413`, lost
-answers and the waiting read are `SPEC.md` §13.3's, but for two rules. **For a removed requester, a page's head is its
-removal entry.** And since the service knows no devices, **a waiting read is held while no batch in the requester's
-range is after `seq`:** a device's own upload answers its own waiting read, one extra round trip, accepted.
+together, those of members since gone included, as `SPEC.md` §13.3 has it. **An assistant's envelope is at most 1 MiB here too:**
+a member's snapshot carries every operation whole, so one longer than a part can hold would end every invite. Bodies,
+pages, the 16 MiB limit, `413`, lost answers and the waiting read are `SPEC.md` §13.3's, but for two rules. **For a
+removed requester, a page's head is its removal entry.** And since the service knows no devices, **a waiting read is
+held while no batch in the requester's range is after `seq`:** a device's own upload answers its own waiting read, one
+extra round trip, accepted.
 
 **The service refuses** whatever breaks §5.1, §6.4, §8 or §9.2.
 
@@ -941,7 +943,7 @@ out, and no entry has more than 32 slots.
 | Version 3 | 1 more in every entry, 65 more with a yes: a join of 32 slots, 3,518; a yes of 32 slots, 3,374; an answer of none, 3,310 |
 | Erase | 205, plus 16 per invite it removes |
 | Entry cap (service) | 4,096 |
-| Envelope | header 86, an assistant's 92; inner fixed 58 + 4 + signature 64; tag 16; a snapshot part 4 more, the last its coverage too; at least 4,096 |
+| Envelope | at most 16 MiB, an assistant's 1 MiB; header 86, an assistant's 92; inner fixed 58 + 4 + signature 64; tag 16; a snapshot part 4 more, the last its coverage too; at least 4,096 |
 | Coverage | 4, plus per lane 66 and 16 per range; 50 lanes of one range: 4,104 |
 | Link | at most 141 bytes; at most 207 characters with the prefix |
 

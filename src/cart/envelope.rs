@@ -16,7 +16,7 @@ use crate::{
     },
     eddsa,
     entry::DeviceKind,
-    envelope::{Hold, LATEST_MAX, MAX_ENVELOPE, hash, size_class},
+    envelope::{Hold, LATEST_MAX, hash, max_envelope, size_class},
 };
 use rand_core::CryptoRng;
 
@@ -230,7 +230,7 @@ pub fn seal_batch(
 }
 
 /// `seal_batch` for an assistant's batch, signed with its assistants' key, in an envelope of version 3 (§5.1). Refuses
-/// also a `latest` past `LATEST_MAX`, and a snapshot part.
+/// also a `latest` past `LATEST_MAX`, a snapshot part, and an envelope past `MAX_ASSISTANT_ENVELOPE` once padded.
 pub fn seal_assistant_batch(
     batch: &AssistantBatch,
     keys: &GenerationKeys,
@@ -268,7 +268,7 @@ fn seal(
     let header_len = if latest.is_some() { ASSISTANT_HEADER_LEN } else { HEADER_LEN };
     let unpadded = (header_len + inner.len() + aead::TAG_LEN) as u64;
     let class = size_class(unpadded);
-    if class > MAX_ENVELOPE {
+    if class > max_envelope(latest) {
         return Err(Error::EnvelopeTooLarge);
     }
     let mut r = [0u8; 32];

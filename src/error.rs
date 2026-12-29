@@ -58,7 +58,7 @@ pub enum Error {
     FirstBatchPrevNotZero,
     /// §5.1: the keys given to seal belong to another vault than the batch's.
     KeysOfAnotherVault,
-    /// §13.3: the padded envelope is longer than 16 MiB, which no device writes.
+    /// §13.3: the padded envelope is longer than 16 MiB, or an assistant's than 1 MiB, which no device writes.
     EnvelopeTooLarge,
 
     /// §13.1: a base64url character outside the alphabet, which includes `=` padding.

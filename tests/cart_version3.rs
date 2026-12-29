@@ -1076,6 +1076,17 @@ fn an_assistants_envelope_is_version_3_and_a_memberships_is_not() {
     };
     assert_eq!((got.header.latest, got.batch_hash), (Some(1_800_000_000_000), theirs.hash().unwrap()));
 
+    // `SPEC.md` §13.3: at most 1 MiB, and a membership's envelope of the same payload goes.
+    let most = aeyo_vault::envelope::MAX_ASSISTANT_ENVELOPE as usize - (92 + 62 + 64 + 16);
+    for (len, fits) in [(most, true), (most + 1, false)] {
+        let payload = vec![7; len];
+        let theirs = AssistantBatch { batch: Batch { payload: &payload, ..batch(aid) }, latest: 0 };
+        let sealed = envelope::seal_assistant_batch(&theirs, &keys, &a.assistants, &mut Draws(1)).map(|e| e.len());
+        assert_eq!(sealed, if fits { Ok(1 << 20) } else { Err(aeyo_vault::Error::EnvelopeTooLarge) });
+        let ours = Batch { payload: &payload, ..batch(member_id) };
+        assert!(envelope::seal_batch(&ours, &keys, &a.member, &mut Draws(2)).is_ok());
+    }
+
     let ours = envelope::seal_batch(&batch(member_id), &keys, &a.member, &mut Draws(2)).unwrap();
     assert_eq!(ours[0], 2);
     let other_way = |sealed: &[u8], id: [u8; 16]| envelope::open_batch(sealed, &vault_id, |_| lookup(&id), |_| None);

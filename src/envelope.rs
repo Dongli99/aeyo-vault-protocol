@@ -22,6 +22,15 @@ const SIGNATURE_LEN: usize = 64;
 pub const FLOOR: u64 = 4096;
 /// §13.3: the service accepts every envelope up to 16 MiB, and a device writes none longer.
 pub const MAX_ENVELOPE: u64 = 16 << 20;
+/// §13.3: an assistant's envelope is at most 1 MiB, in both formats: the service refuses a longer one `413`, and an
+/// assistant closes its batches under it. So no operation of its is too large for a snapshot part of a member's
+/// (`CART.md` §5.4).
+pub const MAX_ASSISTANT_ENVELOPE: u64 = 1 << 20;
+
+/// §13.3: the longest envelope its author may write: an assistant's names `latest`.
+pub(crate) fn max_envelope(latest: Option<u64>) -> u64 {
+    if latest.is_some() { MAX_ASSISTANT_ENVELOPE } else { MAX_ENVELOPE }
+}
 
 /// §5.4: the length an envelope of unpadded length `l` is padded to. `l` is below `2^62`: a payload is a `u32`.
 pub fn size_class(l: u64) -> u64 {
@@ -225,7 +234,8 @@ pub fn seal_batch(
 }
 
 /// `seal_batch` for an assistant's batch, in an envelope of version 3 (§5.1). `signature` is over
-/// `AssistantBatch::signed_message`. Refuses also a `latest` past `LATEST_MAX`.
+/// `AssistantBatch::signed_message`. Refuses also a `latest` past `LATEST_MAX`, and an envelope past
+/// `MAX_ASSISTANT_ENVELOPE` once padded.
 pub fn seal_assistant_batch(
     batch: &AssistantBatch,
     keys: &GenerationKeys,
@@ -259,7 +269,7 @@ fn seal(
     let header_len = if latest.is_some() { ASSISTANT_HEADER_LEN } else { HEADER_LEN };
     let unpadded = (header_len + inner.len() + aead::TAG_LEN) as u64;
     let class = size_class(unpadded);
-    if class > MAX_ENVELOPE {
+    if class > max_envelope(latest) {
         return Err(Error::EnvelopeTooLarge);
     }
     let mut r = [0u8; 32];

@@ -994,8 +994,9 @@ page     = head || u16 count, then each as u64 arrival sequence || u32 length ||
   before any batch in the page. **`409` with the head** has the `head` structure in its body.
 
 **The service guarantees** §6.4's rules and their one-step landing, §10.1's order, and a unique R, so a lookup finds
-exactly one vault. **It accepts every envelope up to 16 MiB;** above that, its limit and rate limits are operational. A
-device writes no envelope over 16 MiB: that act stays unsynced, and the person is told, as of a refused batch (§10.4).
+exactly one vault. **It accepts every envelope up to 16 MiB, an assistant's up to 1 MiB,** and answers a longer one of an assistant's `413`;
+above 16 MiB, its limit and rate limits are operational. A device writes no envelope over 16 MiB, and an assistant none
+over 1 MiB: that act stays unsynced, and the person is told, as of a refused batch (§10.4).
 **It may also refuse a batch with `413` once the vault's stored batches would pass a limit it sets for one vault,** so
 one vault cannot fill the storage every vault shares; a device treats that as any refused batch: **the batch stays
 queued and the person is told, but a refused upload never stops the device receiving.** A tick that finds its next batch
