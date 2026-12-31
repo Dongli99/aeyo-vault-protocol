@@ -1027,8 +1027,10 @@ crossover `not_after`, a value.
    removal, revocation or expiry, or when its account is found already seated. Until then an uncrossed member's slot, and
    the relay operator's silent read (§2.2), stay.
 5. **A joiner reads state, not history.** The snapshot holds the state of §8 at the inviter's `F`: a joiner reads whole
-   every object the snapshot carries whole, never an earlier edit, and never the content of what a person deleted by hand.
-   This rests on a create carrying no user text (K4).
+   every object the snapshot carries whole, never an earlier edit, and never the content of what a person deleted for good.
+   **A thing in the trash is not deleted yet:** the snapshot carries it whole, with its mark, and an honest app does not
+   show a joiner what was marked before they joined. Emptying the trash before an invite keeps it from them. This rests on
+   a create carrying no user text (K4).
 6. **A removed member can come back with its own unused crossover invite,** which a removal keeps (§6.1): one who
    joined by a link and has not used its own secret can join again, once and visibly, and reads from floor 0. An honest
    device does not (§7.5). Removing it again ends it, since that invite is spent.
